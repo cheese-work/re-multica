@@ -66,8 +66,8 @@ WITH target AS (
       AND w.deletion_pending_at IS NULL
     FOR KEY SHARE
 )
-INSERT INTO member (workspace_id, user_id, role)
-SELECT target.id, sqlc.arg(user_id), sqlc.arg(role) FROM target
+INSERT INTO member (workspace_id, user_id, role, join_source, join_source_id, invited_by)
+SELECT target.id, sqlc.arg(user_id), sqlc.arg(role), sqlc.narg(join_source), sqlc.narg(join_source_id), sqlc.narg(invited_by) FROM target
 RETURNING *;
 
 -- name: UpdateMemberRole :one
@@ -90,7 +90,10 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: DeleteMember :exec
-DELETE FROM member WHERE id = $1;
+WITH deleted_access AS (
+    DELETE FROM team_connection_access WHERE member_id = sqlc.arg(id)
+)
+DELETE FROM member WHERE id = sqlc.arg(id);
 
 -- name: DeleteLegacyLarkUserBindingsByMember :exec
 -- Replaces the ON DELETE CASCADE of lark_user_binding's (workspace_id,

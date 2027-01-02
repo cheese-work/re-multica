@@ -312,7 +312,8 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
-       COALESCE(active_provider_limit(w.settings->'provider_limits', rt.provider, $1::timestamptz)->>'mode','')::text AS limit_mode,
+       COALESCE(policy.active_limit->>'mode', '')::text AS limit_mode,
+       COALESCE((policy.active_limit->'hold_agents') ? a.id::text, false)::bool AS brake_held,
        p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
@@ -321,6 +322,13 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       EXISTS (
+           SELECT 1 FROM runtime_rate_limit rl, jsonb_array_elements(
+               CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) sample
+           WHERE rl.runtime_id = rt.id
+             AND (sample->>'status' = 'rejected' OR (sample->>'used_percent')::float8 >= 100)
+             AND (sample->>'resets_at')::timestamptz > $1::timestamptz
+       ) AS quota_capped,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < $1::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, $1::timestamptz), false)::bool AS cache_held,
@@ -332,6 +340,7 @@ FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
 JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+CROSS JOIN LATERAL (SELECT active_provider_limit(w.settings->'provider_limits', rt.provider, $1::timestamptz) AS active_limit) policy
 WHERE p.position IS NOT NULL
   AND ($2::uuid IS NULL OR p.agent_id = $2::uuid)
   AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
@@ -352,6 +361,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Model              pgtype.Text        `json:"model"`
 	ExclusiveTags      []string           `json:"exclusive_tags"`
 	LimitMode          string             `json:"limit_mode"`
+	BrakeHeld          bool               `json:"brake_held"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -364,6 +374,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Paused             bool               `json:"paused"`
 	Provider           string             `json:"provider"`
 	Exhausted          bool               `json:"exhausted"`
+	QuotaCapped        bool               `json:"quota_capped"`
 	ProviderHeld       bool               `json:"provider_held"`
 	CacheHeld          bool               `json:"cache_held"`
 	OwnerID            pgtype.UUID        `json:"owner_id"`
@@ -403,6 +414,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Model,
 			&i.ExclusiveTags,
 			&i.LimitMode,
+			&i.BrakeHeld,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,
@@ -415,6 +427,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Paused,
 			&i.Provider,
 			&i.Exhausted,
+			&i.QuotaCapped,
 			&i.ProviderHeld,
 			&i.CacheHeld,
 			&i.OwnerID,

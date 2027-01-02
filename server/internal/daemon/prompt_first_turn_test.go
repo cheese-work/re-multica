@@ -193,7 +193,7 @@ func TestFreshOpeningGuidanceGating(t *testing.T) {
 
 func TestStartPackFreshFallbackRestoresReads(t *testing.T) {
 	task := Task{IssueID: "i", TriggerCommentID: "c", PriorSessionID: "prior", FirstTurnIssue: json.RawMessage(`{"issue":{"id":"i"},"comments":[]}`)}
-	got := BuildPrompt(task, "codex", WithFreshFallbackContext())
+	got := BuildPrompt(freshFallbackTask(task), "codex")
 	if !strings.Contains(got, "multica issue comment list") || strings.Contains(got, "Do not repeat issue") {
 		t.Fatalf("fallback waived cold reads: %s", got)
 	}
@@ -237,5 +237,17 @@ func TestStartPackLegacyPromptParity(t *testing.T) {
 	}
 	if string(raw) != string(want) {
 		t.Fatal("default-off prompt differs from main")
+	}
+}
+
+func TestCodeVerificationPromptIsolatedFromFirstTurn(t *testing.T) {
+	task := Task{
+		CodeVerification:  true,
+		QuickCreatePrompt: "Review only the supplied shell block.",
+		FirstTurnIssue:    json.RawMessage(`{"issue":{"id":"issue-1"}}`),
+		WakeupID:          "wake-1",
+	}
+	if got := buildPromptBody(task, "codex"); got != task.QuickCreatePrompt {
+		t.Fatalf("verification received extra context: %q", got)
 	}
 }

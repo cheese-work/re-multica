@@ -1,7 +1,10 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
+
+	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"net/http"
 	"strings"
 	"testing"
@@ -54,6 +57,9 @@ func TestCreateCommentQuestionQuality(t *testing.T) {
 			body := exportQuestionBody(f.triggerID)
 			q := body["question"].(map[string]any)
 			q["gate"], q["details"] = tc.gate, tc.details
+			if tc.gate == "preview" {
+				q["concept_decision_url"] = "https://example.test/issues/design"
+			}
 			if (tc.gate == "product" || tc.gate == "design") && tc.mode == "" && (len(tc.missing) == 0 || tc.name == "design requires a recommendation") {
 				options := q["questions"].([]map[string]any)[0]["options"].([]map[string]any)
 				for _, option := range options {
@@ -114,6 +120,39 @@ func TestCreateCommentQuestionQuality(t *testing.T) {
 				if n := dbfx.Count(t, `SELECT count(*) FROM attachment WHERE id = $1`, id); n != 0 {
 					t.Errorf("refusal left upload %s", id)
 				}
+			}
+		})
+	}
+}
+
+func TestPreviewAnswerKeepsScopeAndRoutesWrongConcept(t *testing.T) {
+	defineCheeseDecision(t)
+	for _, tc := range []struct{ option, status, message string }{
+		{"filtered", "in_progress", "Answered the appearance review only"},
+		{"wrong_concept", "cheese_decision", "Return the proposal to design"},
+	} {
+		t.Run(tc.option, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere(`issue_id = $1`), f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+			body := exportQuestionBody(f.triggerID)
+			question := body["question"].(map[string]any)
+			question["decision_kind"] = "gate2_preview"
+			question["concept_decision_url"] = "https://example.test/issues/design#owner"
+			card := postAgentComment(t, f.issueID, f.agentID, f.taskID, body)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			var result AnswerCommentQuestionResponse
+			answerQuestion(t, card.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{tc.option}}}).
+				Want(http.StatusCreated).JSON(&result)
+			var stored agentquestion.AnswerPayload
+			if err := json.Unmarshal(result.Answer.QuestionAnswer, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if !result.AgentStarted || stored.DecisionScope != "appearance" || !strings.Contains(result.Answer.Content, tc.message) {
+				t.Fatalf("unexpected answer receipt: %+v", result)
+			}
+			if got := issueStatusOf(t, f.issueID); got != tc.status {
+				t.Fatalf("issue status = %q, want %q", got, tc.status)
 			}
 		})
 	}

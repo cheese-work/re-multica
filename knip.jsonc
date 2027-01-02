@@ -13,9 +13,8 @@
   // reads as "unused" from inside its own workspace.
   "include": ["files", "dependencies", "unlisted"],
 
-  // Go, and a workspace with its own Expo toolchain, lint pipeline, and React
-  // version (see apps/mobile/CLAUDE.md). Neither is covered by this config.
-  "ignoreWorkspaces": ["apps/mobile"],
+  // RC-128 limits frontend checks to the web client and its supporting workspaces.
+  "ignoreWorkspaces": ["apps/desktop", "apps/mobile"],
 
   "workspaces": {
     ".": {
@@ -32,19 +31,6 @@
       // JSDoc annotation in postcss.config.mjs. Declaring it would add a
       // runtime dependency to satisfy a type comment.
       "ignoreDependencies": ["postcss-load-config"]
-    },
-
-    "apps/desktop": {
-      // bundle-cli.node-test.mjs runs by hand with node --test.
-      // test/electron-guard.ts is an alias target in vitest.config.ts.
-      "entry": [
-        "eslint.config.mjs",
-        "scripts/*.node-test.mjs",
-        "test/electron-guard.ts"
-      ],
-      // Consumed by `extends` in tsconfig.node.json / tsconfig.web.json.
-      // knip follows `extends` from the default tsconfig.json only.
-      "ignoreDependencies": ["@multica/tsconfig"]
     },
 
     "apps/docs": {},

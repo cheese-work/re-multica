@@ -3,6 +3,8 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -122,5 +124,60 @@ func TestWorkspaceConfigPasskeyApproval(t *testing.T) {
 				t.Fatalf("unexpected recovered receipt: %v", receipt)
 			}
 		})
+	}
+}
+
+func TestProviderBrakeRequiresOwnerConfirmation(t *testing.T) {
+	enablePasskeys(t)
+	t.Setenv("MULTICA_CONFIG_WRITE_MODE", "off")
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "provider-brake-test")
+	owner, email := newTwoFactorUser(t)
+	dbfx.Member(t, testWorkspaceID, owner, "owner")
+	key, _ := enrollPasskey(t, owner, email)
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sid": "provider-brake-owner"}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newProposalFixture(t)
+	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id=$1", f.taskID)
+	dbfx.Cleanup(t, "UPDATE workspace SET settings=settings-'provider_limits' WHERE id=$1", testWorkspaceID)
+	r := withURLParam(f.request(`{"settings":{"provider_limits":{"enabled":true,"codex":{"mode":"saver","reason":"Capacity","until":"2099-01-01T00:00:00Z"}}},"reason":"Review provider brake"}`), "id", testWorkspaceID)
+	r = r.WithContext(middleware.WithPrincipal(r.Context(), middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: testUserID}))
+	view, _ := proposalChanges(t, testutil.Call(t, testHandler.CreateWorkspaceConfigProposal, r).Want(http.StatusCreated))
+	call := func(fn http.HandlerFunc, method string, body any) *testutil.Response {
+		t.Helper()
+		r := withURLParams(sessionRequest(owner, method, "/", body), "id", testWorkspaceID, "proposalId", view.ID)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Workspace-ID", testWorkspaceID)
+		r = r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()),
+			middleware.Principal{CredentialType: middleware.CredentialSessionBearer, UserID: owner, Client: auth.SessionClientLogin}))
+		return testutil.Call(t, fn, r)
+	}
+	preview := call(testHandler.GetConfigApproval, http.MethodGet, nil).Want(http.StatusOK).Map()
+	impacted := preview["provider_brake_impacts"].([]any)
+	var confirmations []string
+	for _, row := range impacted {
+		agent := row.(map[string]any)
+		confirmations = append(confirmations, agent["provider"].(string)+"/"+agent["agent_id"].(string))
+	}
+	if !slices.Contains(confirmations, "codex/"+f.targetID) {
+		t.Fatalf("missing fixture agent: %v", impacted)
+	}
+	var ceremony passkeyCeremony
+	call(testHandler.BeginConfigApproval, http.MethodPost, nil).Want(http.StatusOK).JSON(&ceremony)
+	proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
+	refused := call(testHandler.ApplyConfigApproval, http.MethodPost, proof).Want(http.StatusConflict).Map()
+	if refused["code"] != "provider_brake_confirmation_required" || !reflect.DeepEqual(refused["provider_brake_impacts"], impacted) {
+		t.Fatalf("preview and refusal disagree: %v / %v", preview, refused)
+	}
+	var active bool
+	if err := testPool.QueryRow(t.Context(), "SELECT settings ? 'provider_limits' FROM workspace WHERE id=$1", testWorkspaceID).Scan(&active); err != nil || active {
+		t.Fatalf("brake applied without confirmation: %v, %v", active, err)
+	}
+	proof["provider_brake_confirmations"] = confirmations
+	call(testHandler.ApplyConfigApproval, http.MethodPost, proof).Want(http.StatusOK)
+	if err := testPool.QueryRow(t.Context(), `SELECT (settings #> '{provider_limits,codex,hold_agents}') ? $2
+        FROM workspace WHERE id=$1`, testWorkspaceID, f.targetID).Scan(&active); err != nil || !active {
+		t.Fatalf("confirmed brake did not hold the agent: %v, %v", active, err)
 	}
 }

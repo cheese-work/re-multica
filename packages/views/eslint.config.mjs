@@ -1,11 +1,14 @@
 import reactConfig from "@multica/eslint-config/react";
 import { ICON_LIBRARY_IMPORT_PATTERNS, REDUCED_MOTION_IMPORT } from "@multica/eslint-config/base";
 import { NO_ROUND_CONTROLS } from "@multica/eslint-config/control-shape";
+import { noRawSelect } from "@multica/eslint-config/raw-select";
 import { NO_RAW_CHECKBOX } from "@multica/eslint-config/raw-checkbox";
 import { NO_FULL_PAGE_NAVIGATION } from "@multica/eslint-config/full-page-navigation";
 import { NO_SYSTEM_ONLY_REDUCED_MOTION } from "@multica/eslint-config/reduced-motion";
+import { NO_TRANSITION_END_OVERFLOW } from "@multica/eslint-config/transition-end-overflow";
 import i18next from "eslint-plugin-i18next";
 import {
+  NO_IMPLICIT_LOCALE,
   NO_UNTRANSLATED_ATTRIBUTES,
   NO_UNTRANSLATED_TOAST,
 } from "./eslint-i18n-guard.mjs";
@@ -40,8 +43,29 @@ const NO_ROUTER_MOCK = {
     "Views tests must not mock next/* or react-router-dom. Provide a NavigationAdapter test wrapper instead.",
 };
 
+// Existing native controls. Lower the count when a control is replaced.
+const LEGACY_RAW_SELECTS = {
+  "apps/components/apps-page.tsx": 1,
+  "autopilots/components/schedule-editor/schedule-editor.test.tsx": 1,
+  "dev-toolbar/actions-panel.tsx": 1,
+  "dev-toolbar/realtime-panels.tsx": 1,
+  "pull-requests/page.tsx": 1,
+  "settings/components/channel-connect-dialog.tsx": 2,
+  "settings/components/repo-project.tsx": 1,
+  "settings/components/settings-page.tsx": 1,
+};
+
 export default [
   ...reactConfig,
+  {
+    files: ["**/*.tsx"],
+    plugins: { "multica-ui": { rules: { "no-raw-select": noRawSelect } } },
+    rules: { "multica-ui/no-raw-select": "error" },
+  },
+  ...Object.entries(LEGACY_RAW_SELECTS).map(([file, count]) => ({
+    files: [file],
+    rules: { "multica-ui/no-raw-select": ["error", count] },
+  })),
   {
     files: ["**/*.tsx"],
     ignores: ["**/*.test.tsx", "test/**"],
@@ -62,10 +86,12 @@ export default [
         "error",
         NO_UNTRANSLATED_ATTRIBUTES,
         NO_UNTRANSLATED_TOAST,
+        NO_IMPLICIT_LOCALE,
         NO_ROUND_CONTROLS,
         NO_RAW_CHECKBOX,
         NO_FULL_PAGE_NAVIGATION,
         NO_SYSTEM_ONLY_REDUCED_MOTION,
+        NO_TRANSITION_END_OVERFLOW,
       ],
       "no-restricted-imports": [
         "error",
@@ -97,7 +123,7 @@ export default [
     ignores: ["**/*.test.{ts,tsx}", "test/**"],
     rules: {
       "i18next/no-literal-string": "off",
-      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION],
+      "no-restricted-syntax": ["error", NO_ROUND_CONTROLS, NO_RAW_CHECKBOX, NO_FULL_PAGE_NAVIGATION, NO_SYSTEM_ONLY_REDUCED_MOTION, NO_TRANSITION_END_OVERFLOW],
     },
   },
 ];
