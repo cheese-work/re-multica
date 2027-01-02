@@ -25,7 +25,8 @@ import {
   useUpdateProjectResource,
 } from "@multica/core/projects";
 import { splitGithubUrlRef } from "@multica/core/github";
-import { RepoStatus } from "./repo-status";
+import { canVerifyRepoCheckout, RepoCheckout } from "./repo-status";
+import { useProjectFolders } from "../../extensions/project-folders";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { useCurrentWorkspace } from "@multica/core/paths";
 import type {
@@ -42,6 +43,7 @@ import {
 import { useConfigStore } from "@multica/core/config";
 import { isImeComposing } from "@multica/core/utils";
 import { Button } from "@multica/ui/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@multica/ui/components/ui/select";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import {
   Dialog,
@@ -184,7 +186,6 @@ export function ProjectResourcesSection({
   );
 
   const repos = resources.filter(isGithubRef);
-  const github = repos.filter(r => /^(?:https?:\/\/|ssh:\/\/git@|git@)github\.com[:/]/i.test(r.resource_ref.url));
   const folders = resources.filter(isLocalDirectoryRef);
   const others = resources.filter(
     (r) => !isGithubRef(r) && !isLocalDirectoryRef(r),
@@ -194,6 +195,7 @@ export function ProjectResourcesSection({
   // only rewrites the resource, which works from anywhere.
   const desktopMode = isDesktopShell();
   const canAddFolder = desktopMode && !readOnly;
+  const showCheckout = !readOnly && !desktopMode;
 
   const daemonStatus = useLocalDaemonStatus();
   const localDaemonId = daemonStatus.daemonId;
@@ -232,8 +234,6 @@ export function ProjectResourcesSection({
   const hasCurrentFolder = orderedFolders.some(isCurrent);
 
   return (
-    <>
-    {!readOnly && !desktopMode && github.length > 0 && <RepoStatus projectId={projectId} repos={github} />}
     <ObjectSection
       collapsible
       defaultOpen={defaultOpen}
@@ -265,7 +265,7 @@ export function ProjectResourcesSection({
           }
         />
       ) : (
-        <ObjectSectionCard>
+        <ObjectSectionCard className="@container/resources">
           {repos.map((resource) => (
             <GithubRepoRow
               key={resource.id}
@@ -275,6 +275,7 @@ export function ProjectResourcesSection({
                   ?.description
               }
               readOnly={readOnly}
+              showCheckout={showCheckout && canVerifyRepoCheckout(resource.resource_ref.url)}
             />
           ))}
           {orderedFolders.map((folder) => (
@@ -291,10 +292,12 @@ export function ProjectResourcesSection({
           {others.map((resource) => (
             <UnknownResourceRow key={resource.id} resource={resource} readOnly={readOnly} />
           ))}
+          {showCheckout && repos.some((repo) => canVerifyRepoCheckout(repo.resource_ref.url)) && (
+            <ProjectFolderRow projectId={projectId} />
+          )}
         </ObjectSectionCard>
       )}
     </ObjectSection>
-    </>
   );
 }
 
@@ -603,6 +606,7 @@ function ResourceRow({
   name,
   chip,
   aside,
+  checkout,
   menu,
 }: {
   icon: typeof FolderGit;
@@ -610,6 +614,7 @@ function ResourceRow({
   name: React.ReactNode;
   chip?: React.ReactNode;
   aside?: React.ReactNode;
+  checkout?: React.ReactNode;
   menu?: React.ReactNode;
 }) {
   return (
@@ -618,20 +623,64 @@ function ResourceRow({
       className={cn(
         "group/resource flex min-h-11 items-center gap-3 py-1.5 pr-2 pl-3 text-body",
         dim && "opacity-60",
+        checkout && "grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1 @min-[34rem]/resources:grid-cols-[auto_minmax(0,1fr)_minmax(0,1fr)_auto]",
       )}
     >
       <Icon className="size-4 shrink-0 text-muted-foreground" />
-      <div className="flex min-w-0 items-center gap-2">
+      <div className={cn(
+        "flex min-w-0 items-center gap-2",
+        checkout && "@max-[34rem]/resources:flex-col @max-[34rem]/resources:items-start @max-[34rem]/resources:gap-0.5",
+      )}>
         {name}
         {chip}
       </div>
       {/* Zero basis: takes only what the name leaves, so the name never truncates first.
           Safe alignment clips overflow on the right instead of spilling over the chip. */}
-      <div className="flex min-w-0 flex-1 items-center justify-end-safe gap-1 overflow-hidden text-caption text-muted-foreground">
+      <div className={cn(
+        "flex min-w-0 flex-1 items-center justify-end-safe gap-1 text-caption text-muted-foreground",
+        !checkout && "overflow-hidden",
+        checkout && "col-span-2 col-start-2 row-start-2 flex-col items-end @min-[34rem]/resources:col-span-1 @min-[34rem]/resources:col-start-3 @min-[34rem]/resources:row-start-1",
+      )}>
+        {checkout}
         {aside}
       </div>
       {menu ?? <span aria-hidden="true" className="size-6 shrink-0" />}
     </div>
+  );
+}
+
+function ProjectFolderRow({ projectId }: { projectId: string }) {
+  const { t } = useT("projects");
+  const folders = useProjectFolders(useWorkspaceId());
+  const items = [
+    { value: "", label: folders.labels.noFolder },
+    ...folders.folders.map((folder) => ({ value: folder.id, label: folder.name })),
+  ];
+  const folderId = folders.folderOf.get(projectId);
+
+  return (
+    <ResourceRow
+      icon={FolderOpen}
+      name={folders.labels.group || t(($) => $.resources.folder)}
+      aside={folders.canFile ? (
+        <Select
+          items={items}
+          value={folderId ?? ""}
+          onValueChange={(value) => folders.moveProject(projectId, value || null)}
+        >
+          <SelectTrigger
+            aria-label={folders.labels.group}
+            size="sm"
+            className="max-w-full [@media(pointer:coarse)]:min-h-11"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            {items.map(({ value, label }) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+      ) : <span>{t(($) => $.resources.unfiled)}</span>}
+    />
   );
 }
 
@@ -690,10 +739,12 @@ function GithubRepoRow({
   resource,
   description,
   readOnly,
+  showCheckout,
 }: {
   resource: GithubResource;
   description?: string | null;
   readOnly: boolean;
+  showCheckout: boolean;
 }) {
   const { t } = useT("projects");
   const ref = resource.resource_ref;
@@ -714,7 +765,7 @@ function GithubRepoRow({
                 href={ref.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-w-0 truncate font-medium hover:underline"
+                className="min-w-0 max-w-full truncate font-medium hover:underline"
               >
                 {display}
               </a>
@@ -724,7 +775,10 @@ function GithubRepoRow({
         </Tooltip>
       }
       chip={<GithubRefChip resource={resource} readOnly={readOnly} />}
-      aside={liveDescription ? <span className="truncate">{liveDescription}</span> : undefined}
+      aside={liveDescription ? <span className="max-w-full truncate">{liveDescription}</span> : undefined}
+      checkout={showCheckout ? (
+        <RepoCheckout key={ref.url} projectId={resource.project_id} resourceId={resource.id} />
+      ) : undefined}
       menu={
         readOnly ? undefined : (
           <ResourceRowMenu

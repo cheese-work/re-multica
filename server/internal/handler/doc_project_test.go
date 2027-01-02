@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -305,7 +306,7 @@ func TestProjectDocAttachmentOwnershipHistoryAndCapabilities(t *testing.T) {
 	testutil.Call(t, testHandler.DownloadAttachmentWithCapability, withURLParam(httptest.NewRequest("GET", oldCapability, nil), "id", old)).Want(404)
 	var signed AttachmentResponse
 	testutil.Call(t, testHandler.GetAttachmentByID, metadata(alice, old)).Want(200).JSON(&signed)
-	if !strings.Contains(signed.DownloadURL, "doc_user=") || strings.Contains(signed.URL, "cdn.example.com") {
+	if !strings.Contains(signed.DownloadURL, "uid=") || strings.Contains(signed.URL, "cdn.example.com") {
 		t.Fatalf("unguarded doc URL: %+v", signed)
 	}
 	redeem := func(path string, want int) {
@@ -314,17 +315,23 @@ func TestProjectDocAttachmentOwnershipHistoryAndCapabilities(t *testing.T) {
 		_ = response
 	}
 	redeem(signed.DownloadURL, 200)
+	exp := time.Now().Add(attachmentCapabilityTTL).Unix()
+	legacyQuery := url.Values{"doc_user": {alice}, "exp": {strconv.FormatInt(exp, 10)}}
+	legacyQuery.Set("sig", signAttachmentCapabilityIntent(old, exp, docCapabilityIntent("", legacyQuery)))
+	legacyCapability := "/api/attachments/" + old + "/signed-download?" + legacyQuery.Encode()
+	redeem(legacyCapability, 200)
 	parsed, err := url.Parse(signed.DownloadURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := parsed.Query()
-	q.Set("doc_user", bob)
+	q.Set("uid", bob)
 	parsed.RawQuery = q.Encode()
 	redeem(parsed.String(), 403)
 	// The same minted URL is denied after membership is removed.
 	dbfx.Exec(t, "DELETE FROM project_member WHERE workspace_id=$1 AND project_id=$2 AND user_id=$3", ws, project, alice)
 	redeem(signed.DownloadURL, 404)
+	redeem(legacyCapability, 404)
 	testutil.Call(t, testHandler.DownloadAttachment, withURLParam(req(alice, "GET", "/download", nil), "id", old)).Want(404)
 	dbfx.Exec(t, "INSERT INTO project_member(workspace_id,project_id,user_id) VALUES ($1,$2,$3)", ws, project, alice)
 	redeem(signed.DownloadURL, 200)

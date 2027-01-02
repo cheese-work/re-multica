@@ -30,6 +30,7 @@ func newIssueQuestionAskTestCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ask"}
 	cmd.Flags().String("file", "", "")
 	cmd.Flags().String("decision-kind", "", "")
+	cmd.Flags().String("concept-decision-url", "", "")
 	cmd.Flags().String("change-summary", "", "")
 	cmd.Flags().String("content", "", "")
 	cmd.Flags().Bool("content-stdin", false, "")
@@ -84,6 +85,7 @@ func TestRunIssueQuestionAskPostsQuestion(t *testing.T) {
 		_ = cmd.Flags().Set("content-file", "why.md")
 		_ = cmd.Flags().Set("parent", parentID)
 		_ = cmd.Flags().Set("decision-kind", "gate2_preview")
+		_ = cmd.Flags().Set("concept-decision-url", "https://example.test/issues/design#decision")
 		_ = cmd.Flags().Set("change-summary", "  Hai bản xem trước  ")
 		_ = cmd.Flags().Set("output", output)
 		stderr := captureStderr(t)

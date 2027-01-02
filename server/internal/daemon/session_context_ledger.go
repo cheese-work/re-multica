@@ -104,23 +104,11 @@ func buildSessionContextSnapshot(task Task, ghAuthMode ...execenv.GitHubCLIAuthM
 	if task.IsProjectMainChat {
 		memberLocale = execenv.BuildProjectChatMemberLanguageBlock(task.ProjectChatMemberLocale)
 	}
-	agentName := ""
-	if task.Agent != nil {
-		agentName = task.Agent.Name
-	}
 	mode := execenv.GitHubCLIAuthDefault
 	if len(ghAuthMode) > 0 {
 		mode = ghAuthMode[0]
 	}
-	gitIdentity := execenv.BuildGitIdentityBlockWithAuth(
-		task.AgentGitIdentityMode,
-		agentName,
-		task.InitiatorName,
-		task.InitiatorGitHubLogin,
-		task.IssueIdentifier,
-		task.AutopilotTitle,
-		mode,
-	)
+	gitIdentity := taskGitIdentityBlock(task, mode)
 	return sessionContextSnapshot{
 		OnBehalfOfHash:    hashNonEmptyContext(onBehalfOf),
 		MemberLocaleHash:  hashNonEmptyContext(memberLocale),

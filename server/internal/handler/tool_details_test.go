@@ -249,6 +249,7 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 	router.Use(middleware.Auth(testHandler.Queries, nil, nil))
 	router.Use(middleware.RequireWorkspaceMember(testHandler.Queries))
 	router.Get("/api/tasks/{taskId}/messages", testHandler.ListTaskMessagesByUser)
+	router.Get("/api/agents", testHandler.ListAgents)
 	router.Put("/api/agents/{id}", testHandler.UpdateAgent)
 	read := func(t *testing.T, credential string, full bool) {
 		t.Helper()
@@ -282,6 +283,34 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 		return updateToolDetails(t, readerID, user, map[string]bool{"may_read_restricted_tool_details": enabled}, nil)
 	}
 
+	assertListed := func(t *testing.T, user, credential string, canGrant, enabled bool) {
+		t.Helper()
+		r := newRequestAs(user, http.MethodGet, "/api/agents", nil)
+		r.Header.Set("X-Client-Capabilities", protocol.AppCapabilityAgentListSummaryV1)
+		h := http.Handler(router)
+		if credential == "" {
+			member, err := testHandler.getWorkspaceMember(t.Context(), user, testWorkspaceID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r = r.WithContext(middleware.WithLoginSession(middleware.SetMemberContext(r.Context(), testWorkspaceID, member)))
+			h = http.HandlerFunc(testHandler.ListAgents)
+		} else {
+			r.Header.Set("Authorization", "Bearer "+credential)
+		}
+		var rows []AgentResponse
+		testutil.Call(t, h.ServeHTTP, r).Want(http.StatusOK).JSON(&rows)
+		for _, row := range rows {
+			if row.ID == readerID {
+				if row.CanGrantRestrictedToolDetailsRead != canGrant || row.MayReadRestrictedToolDetails != enabled {
+					t.Errorf("list row can grant = %t, enabled = %t; want %t, %t", row.CanGrantRestrictedToolDetailsRead, row.MayReadRestrictedToolDetails, canGrant, enabled)
+				}
+				return
+			}
+		}
+		t.Fatal("reader agent missing from list")
+	}
+
 	people(testUserID, testUserID)
 	t.Run("default off", func(t *testing.T) { read(t, token, false) })
 	t.Run("agent cannot grant itself", func(t *testing.T) {
@@ -293,6 +322,7 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 			t.Errorf("agent update = %d %s, want 403", w.Code, w.Body.String())
 		}
 		read(t, token, false)
+		assertListed(t, testUserID, token, false, false)
 	})
 	member := createTestUserAndMember(t, "member")
 	t.Run("agent owner without workspace admin role cannot grant", func(t *testing.T) {
@@ -301,6 +331,7 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 		if w := set(member, true); w.Code != http.StatusForbidden {
 			t.Errorf("member update = %d %s, want 403", w.Code, w.Body.String())
 		}
+		assertListed(t, member, "", false, false)
 	})
 
 	w := set(testUserID, true)
@@ -311,6 +342,7 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || !response.MayReadRestrictedToolDetails || !response.CanGrantRestrictedToolDetailsRead {
 		t.Errorf("enabled flag or grant eligibility missing from response, err = %v", err)
 	}
+	t.Run("owner reload after enabling", func(t *testing.T) { assertListed(t, testUserID, "", true, true) })
 	t.Run("allowed originator", func(t *testing.T) { read(t, token, true) })
 	t.Run("personal tokens cannot borrow agent access", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -325,6 +357,9 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 				t.Fatal(err)
 			}
 			read(t, pat, tc.full)
+			if tc.user == testUserID {
+				assertListed(t, tc.user, pat, false, true)
+			}
 		}
 	})
 	people(member, member)
@@ -358,4 +393,5 @@ func TestRestrictedToolDetailsForAgentRun(t *testing.T) {
 		t.Fatalf("admin update = %d %s", w.Code, w.Body.String())
 	}
 	t.Run("revoked on next read", func(t *testing.T) { read(t, token, false) })
+	t.Run("admin reload after disabling", func(t *testing.T) { assertListed(t, admin, "", true, false) })
 }

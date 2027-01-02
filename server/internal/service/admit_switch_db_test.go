@@ -237,8 +237,11 @@ func TestRunAdmissionWIPCountsQueuedRuns(t *testing.T) {
 func TestRunAdmissionDispatchLocksAdmissionBeforeIssue(t *testing.T) {
 	c := newWaitCase(t, `{"run_cap_7d": 9}`)
 	c.wait(t, "at")
-	ctx := t.Context()
-	tx, err := c.s.Tasks.TxStarter.Begin(ctx)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// Hold the competing lock on a separate pool so dispatch can obtain
+	// its fixture's single connection and reach the admission lock.
+	tx, err := c.Pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,16 +250,22 @@ func TestRunAdmissionDispatchLocksAdmissionBeforeIssue(t *testing.T) {
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
 		t.Fatal(err)
 	}
+	workspace := parseTestUUID(t, c.WorkspaceID)
 	done := make(chan struct{})
+	var dispatchErr error
 	go func() {
-		defer close(done)
-		_ = c.s.TickWorkspaces(context.Background(), parseTestUUID(t, c.WorkspaceID))
+		dispatchErr = c.s.TickWorkspaces(ctx, workspace)
+		close(done)
 	}()
-	defer func() { <-done }()
+	defer func() {
+		_ = tx.Rollback(context.Background())
+		cancel()
+		<-done
+	}()
 	for waiting := false; !waiting; {
 		select {
 		case <-done:
-			t.Fatal("dispatch ended without waiting for the admission lock")
+			t.Fatalf("dispatch ended without waiting for the admission lock: %v", dispatchErr)
 		default:
 		}
 		if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted

@@ -74,6 +74,13 @@ func TestGCScratchKeepsBareRepository(t *testing.T) {
 	scratch := filepath.Join(root, "workdir", ".cache", "scratch")
 	cache := filepath.Join(scratch, "chrome", "data")
 	writeFile(t, cache, 8)
+	retained := []string{
+		filepath.Join(scratch, "deliverable", "data"),
+		filepath.Join(filepath.Dir(scratch), "chrome", "data"),
+	}
+	for _, path := range retained {
+		writeFile(t, path, 8)
+	}
 	mirror := filepath.Join(scratch, "mirror.git")
 	runGitForGC(t, "", "init", "--bare", mirror)
 	tree := runGitForGC(t, mirror, "mktree")
@@ -84,6 +91,11 @@ func TestGCScratchKeepsBareRepository(t *testing.T) {
 
 	if _, err := os.Stat(cache); !os.IsNotExist(err) {
 		t.Fatalf("browser cache should be removed, stat: %v", err)
+	}
+	for _, path := range retained {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("unrecognized cache child should survive: %s: %v", path, err)
+		}
 	}
 	if got := runGitForGC(t, mirror, "rev-parse", "HEAD"); got != commit {
 		t.Fatalf("mirror HEAD = %s, want %s", got, commit)
