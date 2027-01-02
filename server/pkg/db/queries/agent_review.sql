@@ -71,3 +71,21 @@ SELECT p.* FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
 WHERE p.state = 'open' AND r.retry_at <= now()
 ORDER BY r.retry_at, p.id LIMIT 50;
+
+-- name: UpsertAgentReviewVerdict :exec
+INSERT INTO agent_review_verdict (
+    workspace_id, pull_request_id, reviewed_at, changes_head_sha, reviewer_provider, reviewer_model
+) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (workspace_id, pull_request_id) DO UPDATE
+SET (reviewed_at, changes_head_sha, reviewer_provider, reviewer_model) =
+    (EXCLUDED.reviewed_at, EXCLUDED.changes_head_sha, EXCLUDED.reviewer_provider, EXCLUDED.reviewer_model);
+
+-- name: GetRecordedAgentReview :one
+SELECT sqlc.embed(p),
+    COALESCE(NULLIF(v.changes_head_sha, ''), p.head_sha)::text AS verdict_head_sha,
+    CASE WHEN v.changes_head_sha <> '' THEN 'CHANGES' ELSE 'PASS' END::text AS verdict,
+    COALESCE(v.reviewer_provider, '')::text AS reviewer_provider,
+    COALESCE(v.reviewer_model, '')::text AS reviewer_model
+FROM agent_review_pass p
+LEFT JOIN agent_review_verdict v ON v.workspace_id = p.workspace_id AND v.pull_request_id = p.pull_request_id AND v.reviewed_at = p.created_at
+WHERE p.workspace_id = $1 AND p.pull_request_id = $2;

@@ -3431,11 +3431,30 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 	}
 }
 
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
+	recovery := context.WithoutCancel(ctx)
+	attempt, cancel := context.WithTimeout(recovery, batchClaimRecoveryTimeout)
+	requeued, err := h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		return requeued, err
+	}
+
+	// A row lock or WAL flush can outlast one recovery attempt. Retry the
+	// transaction once within the remaining request budget. The dispatch CAS
+	// also protects against replay when the first commit's result was lost.
+	deadline := time.Now().Add(batchClaimRecoveryTimeout)
+	if requestDeadline, ok := ctx.Deadline(); ok && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
+	}
+	attempt, cancel = context.WithDeadline(recovery, deadline)
+	defer cancel()
+	return h.writeClaimRetry(attempt, task, delay, backoff, reason, fields)
+}
+
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
-	defer cancel()
+func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
 	tx, err := h.TxStarter.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -6601,7 +6620,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask, req.BranchName); err != nil {
+	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask); err != nil {
 		slog.Warn("draft CI completion guard", "task_id", taskID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, "draft CI follow-up unavailable")
 		return

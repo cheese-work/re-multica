@@ -23,6 +23,7 @@ func init() {
 	f := issueRecordPassCmd.Flags()
 	f.String("head-sha", "", "Full reviewed head SHA (required)")
 	f.String("base-sha", "", "Full reviewed base SHA (required)")
+	f.String("verdict", "PASS", "Review verdict (PASS or CHANGES; CHANGES is supported for board review)")
 	f.StringArray("label", nil, "Reviewed label; repeat for each label")
 	f.String("same-lab-clean-session-reason", "", "Why another lab is unavailable; requires a daemon-confirmed fresh session")
 	for _, name := range []string{"head-sha", "base-sha"} {
@@ -47,6 +48,10 @@ func runIssueRecordPass(cmd *cobra.Command, args []string) error {
 		labels = []string{}
 	}
 	reason, _ := cmd.Flags().GetString("same-lab-clean-session-reason")
+	verdict, _ := cmd.Flags().GetString("verdict")
+	if verdict != "PASS" && verdict != "CHANGES" {
+		return fmt.Errorf("verdict must be PASS or CHANGES")
+	}
 	client, err := newAPIClient(cmd)
 	if err != nil {
 		return err
@@ -59,8 +64,12 @@ func runIssueRecordPass(cmd *cobra.Command, args []string) error {
 	}
 	var result map[string]any
 	path := issuePullRequestsPath(issue.ID) + "/" + url.PathEscape(args[1]) + "/agent-review-pass"
-	if err := client.PostJSON(ctx, path, map[string]any{"head_sha": head, "base_sha": base, "labels": labels, "same_lab_clean_session_reason": reason}, &result); err != nil {
-		return fmt.Errorf("record review PASS: %w", err)
+	body := map[string]any{"head_sha": head, "base_sha": base, "labels": labels, "same_lab_clean_session_reason": reason}
+	if verdict != "PASS" {
+		body["verdict"] = verdict
+	}
+	if err := client.PostJSON(ctx, path, body, &result); err != nil {
+		return fmt.Errorf("record review %s: %w", verdict, err)
 	}
 	return cli.PrintJSON(os.Stdout, result)
 }

@@ -298,15 +298,15 @@ func (h *Handler) firstTurnPack(ctx context.Context, task *db.AgentTaskQueue, is
 		snapshot := issuePullRequestRowToResponse(pr, true)
 		entry := map[string]any{"number": pr.PrNumber, "url": pr.HtmlUrl, "head_sha": pr.HeadSha, "draft": pr.State == "draft", "snapshot": snapshot,
 			"snapshot_head_sha": pr.SnapshotHeadSha, "snapshot_fetched_at": timestampToPtr(pr.SnapshotFetchedAt), "labels": nil, "last_pass": nil, "verdict_sha": nil}
-		pass, err := h.Queries.GetAgentReviewPass(ctx, db.GetAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID})
+		review, err := h.Queries.GetRecordedAgentReview(ctx, db.GetRecordedAgentReviewParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID})
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return p, err
 		}
-		if err == nil {
-			entry["labels"] = pass.Labels
-			entry["last_pass"] = "PASS"
-			entry["verdict_sha"] = pass.HeadSha
-			entry["verdict_at"] = timestampToString(pass.CreatedAt)
+		if err == nil && agentReviewSHA.MatchString(review.VerdictHeadSha) {
+			entry["labels"] = review.AgentReviewPass.Labels
+			entry["last_pass"] = review.Verdict
+			entry["verdict_sha"] = review.VerdictHeadSha
+			entry["verdict_at"] = timestampToString(review.AgentReviewPass.CreatedAt)
 		}
 		entry["labels_source"] = "last recorded review; not a live label lookup"
 		p.PullRequests = append(p.PullRequests, entry)
