@@ -28,6 +28,7 @@ type reviewRuntimeEvidence struct {
 type reviewRuntimeChoice struct {
 	id            pgtype.UUID
 	cleanSession  bool
+	capacity      bool
 	unknownAuthor bool
 }
 
@@ -164,7 +165,18 @@ func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.Age
 	}
 	// Keep the provider admission policy authoritative for saver, including
 	// direct requests and priority. A review route never overrides a stop.
-	rows, err := h.DB.Query(ctx, `SELECT r.id FROM agent_task_queue t
+	type reviewRuntimeMachine struct {
+		ID     pgtype.UUID
+		Owner  pgtype.UUID
+		Daemon pgtype.Text
+		Full   bool
+	}
+	rows, err := h.DB.Query(ctx, `SELECT r.id, r.owner_id, r.daemon_id,
+		CASE WHEN r.max_concurrent_tasks IS NOT NULL THEN
+			(SELECT count(*) FROM agent_task_queue active WHERE active.runtime_id=r.id
+			 AND active.status IN ('dispatched','running','waiting_local_directory')) >= r.max_concurrent_tasks
+		ELSE false END
+		FROM agent_task_queue t
 		JOIN agent_runtime r ON r.workspace_id=$2 AND r.id=ANY($3::uuid[])
 		WHERE t.id=$1 AND provider_wait_reason(t,r) IS NULL
 		AND NOT runtime_fallback_holds_task(t.agent_id,r.id,t.issue_id,t.chat_session_id,t.autopilot_run_id)`,
@@ -172,11 +184,68 @@ func (h *Handler) reviewRuntime(ctx context.Context, issue db.Issue, task db.Age
 	if err != nil {
 		return reviewRuntimeChoice{}, true, err
 	}
-	admitted, err := pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	admitted, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reviewRuntimeMachine])
+	if err != nil {
+		return reviewRuntimeChoice{}, true, err
+	}
+	machines := make(map[pgtype.UUID]reviewRuntimeMachine, len(admitted))
+	for _, machine := range admitted {
+		machines[machine.ID] = machine
+	}
 	entries = slices.DeleteFunc(entries, func(entry db.ListRuntimeFallbackEntriesRow) bool {
-		return !slices.Contains(admitted, entry.RuntimeID)
+		_, ok := machines[entry.RuntimeID]
+		return !ok
 	})
-	return chooseReviewRuntime(entries, evidence), true, err
+	choice := chooseReviewRuntime(entries, evidence)
+	source := machines[choice.id]
+	if source.Daemon.String == "" {
+		return choice, true, nil
+	}
+	slots := func(machine reviewRuntimeMachine) service.RuntimeSlotReport {
+		return h.runtimeSlotReport(ctx, db.AgentRuntime{WorkspaceID: issue.WorkspaceID, OwnerID: machine.Owner, DaemonID: machine.Daemon})
+	}
+	// A delivered claim already reserves a slot. Keep checking admission and
+	// lab eligibility at claim and start without counting that slot again.
+	queued := task.Status == "queued"
+	state := readReviewRuntimeState(task)
+	alreadyMoved := state.Capacity || (state.SpillReason != nil && task.CapacitySpillFromRuntimeID == choice.id)
+	sticky := alreadyMoved && task.RuntimeID != choice.id
+	spill := queued && slots(source).ShouldSpill()
+	if !sticky && !spill {
+		return choice, true, nil
+	}
+	var next reviewRuntimeChoice
+	afterSource := false
+	for _, entry := range entries {
+		if entry.RuntimeID == choice.id {
+			afterSource = true
+			continue
+		}
+		machine := machines[entry.RuntimeID]
+		if !afterSource || machine.Daemon.String == "" || machine.Daemon.String == source.Daemon.String {
+			continue
+		}
+		candidate := chooseReviewRuntime([]db.ListRuntimeFallbackEntriesRow{entry}, evidence)
+		if !candidate.id.Valid || candidate.cleanSession != choice.cleanSession {
+			continue
+		}
+		current := sticky && task.RuntimeID == candidate.id
+		if !current && (!spill || next.id.Valid) {
+			continue
+		}
+		if !(current && !queued) && (machine.Full || !slots(machine).CanClaim()) {
+			continue
+		}
+		candidate.capacity = true
+		if current {
+			return candidate, true, nil
+		}
+		next = candidate
+	}
+	if next.id.Valid {
+		return next, true, nil
+	}
+	return choice, true, nil
 }
 
 // A binding already admits normal work without an approved order. Use it
@@ -217,8 +286,10 @@ func reviewRuntimeIDs(entries []db.ListRuntimeFallbackEntriesRow) []pgtype.UUID 
 const reviewRuntimeCleanReason = "Other labs had no eligible runtime in the approved order. Record the review with --same-lab-clean-session-reason and cite the fresh-session receipt."
 
 type reviewRuntimeState struct {
-	Selected bool `json:"review_runtime_selected"`
-	Clean    bool `json:"review_runtime_clean"`
+	Selected    bool    `json:"review_runtime_selected"`
+	Clean       bool    `json:"review_runtime_clean"`
+	Capacity    bool    `json:"review_runtime_capacity"`
+	SpillReason *string `json:"capacity_spill_reason"`
 }
 
 func readReviewRuntimeState(task db.AgentTaskQueue) reviewRuntimeState {
@@ -402,7 +473,7 @@ func (h *Handler) moveQueuedReview(ctx context.Context, id pgtype.UUID) (bool, e
 	if !target.Valid {
 		return false, nil
 	}
-	if applicable && target == task.RuntimeID && state.Clean == choice.cleanSession {
+	if applicable && target == task.RuntimeID && state.Clean == choice.cleanSession && state.Capacity == choice.capacity {
 		return true, nil
 	}
 	if _, err := q.LockCapacitySpillTask(ctx, id); err != nil {
@@ -415,11 +486,11 @@ func (h *Handler) moveQueuedReview(ctx context.Context, id pgtype.UUID) (bool, e
   capacity_spill_from_runtime_id=CASE WHEN $2<>$3 THEN $3 END,
   capacity_spilled_at=CASE WHEN $2<>$3 THEN now() END,
   force_fresh_session=force_fresh_session OR $5,
-  context=context || jsonb_build_object('review_runtime_selected',$4::bool,'review_runtime_clean',$5::bool)
+  context=context || jsonb_build_object('review_runtime_selected',$4::bool,'review_runtime_clean',$5::bool,'review_runtime_capacity',$7::bool)
   WHERE id=$1 AND status='queued' AND started_at IS NULL AND pilot_runtime_id IS NULL
     AND runtime_id=$6
     AND lock_task_owner_rows(agent_id, issue_id, $2)`,
-		id, target, agent.RuntimeID, applicable, choice.cleanSession, task.RuntimeID)
+		id, target, agent.RuntimeID, applicable, choice.cleanSession, task.RuntimeID, choice.capacity)
 	if err != nil {
 		return false, err
 	}

@@ -63,6 +63,16 @@ func (r RuntimeSlotReport) known() bool {
 	return r.Max > 0 && r.Max <= protocol.MaxDaemonConcurrentTasks && r.Active >= 0
 }
 
+// ShouldSpill reports whether a known machine is full or persistently paused.
+func (r RuntimeSlotReport) ShouldSpill() bool {
+	return r.known() && r.spillable()
+}
+
+// CanClaim reports whether a known machine is accepting work and has a free slot.
+func (r RuntimeSlotReport) CanClaim() bool {
+	return r.known() && r.Reason == "" && !r.spillable()
+}
+
 func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db.ListRuntimeCapacityObservationWorkspacesRow, readSlots func(context.Context, db.AgentRuntime) RuntimeSlotReport) error {
 	runtimes, err := s.Queries.ListAgentRuntimes(ctx, workspace.ID)
 	if err != nil {
@@ -219,7 +229,7 @@ func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID,
 		}
 		sourceReport := readSlots(ctx, source)
 		report := readSlots(ctx, peer)
-		if !sourceReport.known() || !sourceReport.spillable() || !report.known() {
+		if !sourceReport.ShouldSpill() || !report.known() {
 			return nil
 		}
 		report.Active = max(report.Active, load.Active) + load.Reserved
