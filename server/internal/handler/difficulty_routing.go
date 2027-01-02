@@ -142,11 +142,15 @@ func (h *Handler) recordDifficultyRouting(ctx context.Context, task *db.AgentTas
 	}
 	usage := make([]TaskUsagePayload, 0, len(rows))
 	for _, row := range rows {
-		usage = append(usage, TaskUsagePayload{
+		payload := TaskUsagePayload{
 			Provider: row.Provider, Model: row.Model, InputTokens: row.InputTokens,
 			OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
 			CacheWriteTokens: row.CacheWriteTokens,
-		})
+		}
+		if row.CreditsMicros.Valid {
+			payload.CreditsMicros = &row.CreditsMicros.Int64
+		}
+		usage = append(usage, payload)
 	}
 	delta, usdReason := difficultyCostDelta(actual.Model, proposed.Model, usage)
 	return h.writeDifficultyCost(ctx, *task, delta, usdReason, true)

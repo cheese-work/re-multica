@@ -107,7 +107,7 @@ func (h *Handler) ListWorkspaceWakeups(w http.ResponseWriter, r *http.Request) {
 }
 
 func wakeupError(w http.ResponseWriter, err error) {
-	if writeSetupQuarantineError(w, err) {
+	if writePATCancelError(w, err) || writeSetupQuarantineError(w, err) {
 		return
 	}
 	var pgErr *pgconn.PgError

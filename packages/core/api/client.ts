@@ -3102,6 +3102,13 @@ export class ApiClient {
   }
 
   // Comments
+  async requestCodeBlockVerification(commentId: string, blockIndex: number, revision: number): Promise<void> {
+    await this.fetch<unknown>(`/api/comments/${commentId}/code-block-verifications`, {
+      method: "POST",
+      body: JSON.stringify({ block_index: blockIndex, revision }),
+    });
+  }
+
   async listComments(issueId: string, options?: { thread: string }): Promise<Comment[]> {
     const query = options ? `?${new URLSearchParams({ thread: options.thread })}` : "";
     const raw = await this.fetch<unknown>(`/api/issues/${issueId}/comments${query}`);

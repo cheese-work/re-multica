@@ -2278,18 +2278,19 @@ type OwnerDecision struct {
 }
 
 type PersonalAccessToken struct {
-	ID                     pgtype.UUID        `json:"id"`
-	UserID                 pgtype.UUID        `json:"user_id"`
-	Name                   string             `json:"name"`
-	TokenHash              string             `json:"token_hash"`
-	TokenPrefix            string             `json:"token_prefix"`
-	ExpiresAt              pgtype.Timestamptz `json:"expires_at"`
-	LastUsedAt             pgtype.Timestamptz `json:"last_used_at"`
-	Revoked                bool               `json:"revoked"`
-	CreatedAt              pgtype.Timestamptz `json:"created_at"`
-	Scopes                 []string           `json:"scopes"`
-	WorkspaceID            pgtype.UUID        `json:"workspace_id"`
-	WorkspaceLimitUndoable bool               `json:"workspace_limit_undoable"`
+	ID                     pgtype.UUID          `json:"id"`
+	UserID                 pgtype.UUID          `json:"user_id"`
+	Name                   string               `json:"name"`
+	TokenHash              string               `json:"token_hash"`
+	TokenPrefix            string               `json:"token_prefix"`
+	ExpiresAt              pgtype.Timestamptz   `json:"expires_at"`
+	LastUsedAt             pgtype.Timestamptz   `json:"last_used_at"`
+	Revoked                bool                 `json:"revoked"`
+	CreatedAt              pgtype.Timestamptz   `json:"created_at"`
+	Scopes                 []string             `json:"scopes"`
+	WorkspaceID            pgtype.UUID          `json:"workspace_id"`
+	WorkspaceLimitUndoable bool                 `json:"workspace_limit_undoable"`
+	CancelledRunTimes      []pgtype.Timestamptz `json:"cancelled_run_times"`
 }
 
 type PilotRuntimePin struct {

@@ -1,4 +1,5 @@
 import type { AgentQuestionFields, CommentAuthorType, CommentReplyActionFields, CommentSupplementReceipt, Reaction } from "./comment";
+import type { CodeBlockVerification } from "../api/schemas";
 import type { Attachment } from "./attachment";
 
 export interface TimelineEntry extends AgentQuestionFields, CommentReplyActionFields {
@@ -15,6 +16,7 @@ export interface TimelineEntry extends AgentQuestionFields, CommentReplyActionFi
   details?: Record<string, unknown>;
   // Comment fields
   content?: string;
+  code_block_verifications?: CodeBlockVerification[];
   parent_id?: string | null;
   updated_at?: string;
   revision?: number;

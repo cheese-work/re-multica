@@ -102,6 +102,7 @@ import {
   isRichFenceLanguage,
   resolveRichFenceMode,
 } from "./rich-code-block";
+import { CommentVerificationContext, matchCodeVerification } from "./comment-verification";
 import { RichTable, RichTableSourceContext } from "./rich-table";
 import { getTextContent } from "./rich-table-model";
 import { rendersAsPlainText } from "./markdown-limit";
@@ -129,6 +130,7 @@ export type RichContentPhase = "streaming" | "settled";
 interface FenceGateContextValue {
   fences: ReadonlyMap<number, FenceInfo>;
   phase: RichContentPhase;
+  originalOffsets?: ReadonlyMap<number, number>;
 }
 
 const EMPTY_FENCE_GATE: FenceGateContextValue = {
@@ -554,12 +556,14 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
 function readFencedCodeChild(children: ReactNode): {
   language?: string;
   offset?: number;
+  end?: number;
 } {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
     language: extractFenceLanguage(child.props.className),
     offset: nodeStartOffset(child.props.node),
+    end: child.props.node?.position?.end.offset,
   };
 }
 
@@ -571,8 +575,11 @@ function readFencedCodeChild(children: ReactNode): {
  * never matches.
  */
 function RichPre({ children }: RichPreProps) {
-  const { language, offset } = readFencedCodeChild(children);
+  const { language, offset, end } = readFencedCodeChild(children);
   const { fence, phase } = useFenceGate(offset);
+  const verification = useContext(CommentVerificationContext);
+  const { originalOffsets } = useContext(FenceGateContext);
+  const { source, rendered } = useContext(RichTableSourceContext);
 
   // Closed rich fences and still-streaming open rich fences both escape the
   // <pre><code> envelope to render inside the shared DynamicBlock frame.
@@ -582,10 +589,19 @@ function RichPre({ children }: RichPreProps) {
     return <>{children}</>;
   }
 
+  const code = getTextContent(children).replace(/\n$/, "");
+  const isShell = language != null && /^(bash|sh|shell|zsh|fish|ksh|dash|powershell|pwsh|cmd|batch)$/i.test(language);
+  const originalOffset = source === rendered ? offset : offset == null ? undefined : originalOffsets?.get(offset);
+  const blockSource = offset != null && end != null ? rendered.slice(offset, end) : "";
+  const record = verification && fence?.closed && isShell && originalOffset != null && blockSource &&
+    source.startsWith(blockSource, originalOffset)
+    ? matchCodeVerification(verification.records, originalOffset, blockSource, code)
+    : undefined;
   return (
     <CodeBlockShell
       language={language}
-      code={getTextContent(children).replace(/\n$/, "")}
+      code={code}
+      verification={verification && isShell && fence ? { ...verification, record } : undefined}
     >
       {children}
     </CodeBlockShell>
@@ -1011,10 +1027,18 @@ function MarkdownContent(props: RichContentProps) {
     () => (singlePass ? { source: content, rendered: singlePass.processed } : null),
     [content, singlePass],
   );
-  const fenceGate = useMemo<FenceGateContextValue | null>(
-    () => (singlePass ? { fences: singlePass.fences, phase } : null),
-    [singlePass, phase],
-  );
+  const verificationEnabled = useContext(CommentVerificationContext) !== null;
+  const fenceGate = useMemo<FenceGateContextValue | null>(() => {
+    if (!singlePass) return null;
+    const { processed, fences } = singlePass;
+    if (!verificationEnabled || content === processed) return { fences, phase };
+    const rawOffsets = [...computeFences(content).keys()];
+    const originalOffsets = new Map<number, number>();
+    if (rawOffsets.length === fences.size) {
+      [...fences.keys()].forEach((offset, index) => originalOffsets.set(offset, rawOffsets[index]!));
+    }
+    return { fences, phase, originalOffsets };
+  }, [content, singlePass, phase, verificationEnabled]);
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const hover = useLinkHover(wrapperRef);

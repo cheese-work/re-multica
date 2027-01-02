@@ -324,7 +324,7 @@ func extractToken(r *http.Request) (token string, fromCookie bool) {
 func resolvePAT(w http.ResponseWriter, r *http.Request, queries *db.Queries, patCache *auth.PATCache, tokenString, authPath string) (PATAuth, bool) {
 	hash := auth.HashToken(tokenString)
 
-	if entry, ok := patCache.GetEntry(r.Context(), hash); ok {
+	if entry, ok := patCache.GetEntry(r.Context(), hash); ok && entry.TokenID != "" {
 		if rejectDeniedUser(w, r, entry.UserID, "", authPath+"_cache") {
 			return PATAuth{}, false
 		}
