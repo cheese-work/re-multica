@@ -132,6 +132,17 @@
     "error_unknown": "Une erreur est survenue. Réessayez et, si le problème persiste, contactez l'administrateur de l'espace de travail."
   },
   "config_approval": {
+    "waiting_title": "En attente d’approbation",
+    "waiting_owner": "{{name}} · Propriétaire de l’espace de travail",
+    "ask_shared_issue": "Demander dans un ticket partagé",
+    "ask_shared_issue_hint": "Créez une demande dans un ticket que le propriétaire de l’espace de travail peut ouvrir.",
+    "remind": "Envoyer un rappel",
+    "remind_sending": "Envoi...",
+    "remind_retry": "Réessayer",
+    "remind_failed": "Impossible d’envoyer le rappel.",
+    "remind_sent": "Rappel envoyé.",
+    "remind_already": "Un rappel a déjà été envoyé.",
+    "remind_next": "Prochain rappel possible à partir de {{time}}.",
     "provider_limits": "Limites des fournisseurs",
     "clear_provider_limits": "Lever les limites des deux fournisseurs.",
     "provider_routes_changed": "Les routes des fournisseurs ont changé. Vérifiez-les à nouveau et confirmez la liste actualisée.",

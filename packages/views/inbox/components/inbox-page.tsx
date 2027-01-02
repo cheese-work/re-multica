@@ -216,6 +216,7 @@ export function InboxPage() {
   const { t: tCommon } = useT("common");
   const { t: tIssues } = useT("issues");
   const { t: tAgents } = useT("agents");
+  const { t: tRuntimes } = useT("runtimes");
   const { searchParams, replace, push } = useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
   const wsPaths = useWorkspacePaths();
@@ -1922,10 +1923,19 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
-      {detailItem.type === "runtime_queue_notice" && detailItem.details?.agent_id && (
-        <AppLink className="mt-4 inline-block text-body underline" href={wsPaths.agentDetail(detailItem.details.agent_id)}>
-          {tAgents(($) => $.creation_studio.done.open_agent)}
-        </AppLink>
+      {detailItem.type === "runtime_queue_notice" && (detailItem.details?.runtime_id || detailItem.details?.agent_id) && (
+        <div className="mt-4 flex flex-wrap gap-4 text-body">
+          {detailItem.details?.runtime_id && (
+            <AppLink className="underline" href={wsPaths.runtimeDetail(detailItem.details.runtime_id)}>
+              {tRuntimes(($) => $.page.title)}
+            </AppLink>
+          )}
+          {detailItem.details?.agent_id && (
+            <AppLink className="underline" href={wsPaths.agentDetail(detailItem.details.agent_id)}>
+              {tAgents(($) => $.creation_studio.done.open_agent)}
+            </AppLink>
+          )}
+        </div>
       )}
       {detailItem.type === "account_security" && (
         <AppLink className="mt-4 inline-block text-body underline" href={`${wsPaths.settings()}?tab=profile&section=two-step-verification`}>
