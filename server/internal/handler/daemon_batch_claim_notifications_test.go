@@ -217,6 +217,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
 	}
+	const claimPath = "/api/daemon/tasks/claim"
 	for _, transport := range []string{"http", "ws"} {
 		t.Run(transport, func(t *testing.T) {
 			ctx := context.Background()
@@ -257,6 +258,10 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 					hub.HandleWebSocket(w, r, identity)
 					return
 				}
+				if r.Method != http.MethodPost || r.URL.Path != claimPath {
+					http.NotFound(w, r)
+					return
+				}
 				defer close(completed)
 				// The production logger and metrics both wrap the HTTP writer.
 				wrapped := chimw.NewWrapResponseWriter(chimw.NewWrapResponseWriter(w, r.ProtoMajor), r.ProtoMajor)
@@ -276,7 +281,7 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			var conn *websocket.Conn
 			if transport == "http" {
 				client := &http.Client{Timeout: 5 * time.Second}
-				resp, err := client.Post(server.URL, "application/json", bytes.NewReader(body))
+				resp, err := client.Post(server.URL+claimPath, "application/json", bytes.NewReader(body))
 				clientErr = err
 				if resp != nil {
 					clientErr = json.NewDecoder(resp.Body).Decode(&response)
@@ -312,6 +317,9 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 				}
 			}
 			elapsed := time.Since(start)
+			if clientErr != nil {
+				t.Fatalf("%s claim response: %v", transport, clientErr)
+			}
 			// No wall-clock ceilings: recovery either publishes the event (and
 			// blocks in it) or finishes without it; go test -timeout bounds a hang.
 			select {
@@ -321,8 +329,8 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 			}
 			releaseEvent()
 			<-completed
-			if clientErr != nil || elapsed >= 5*time.Second {
-				t.Fatalf("%s payload waited for recovery notifications: elapsed=%s error=%v", transport, elapsed, clientErr)
+			if elapsed >= 5*time.Second {
+				t.Fatalf("%s payload waited for recovery notifications: elapsed=%s", transport, elapsed)
 			}
 			if len(response.Tasks) != 1 || response.Tasks[0].ID != taskA || response.Tasks[0].AuthToken == "" {
 				t.Fatalf("successful payload missing: %+v", response)

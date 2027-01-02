@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Gates and records .github/workflows/cd-qualification.yml: `gate`, `host`, `completed`,
+// Gates and records .github/workflows/cd-qualification.yml: `gate`, `host`, `build-host`, `completed`,
 // `probe <ref>`, `stamp <package.json>`, `evidence` and `verify <file>` read the environment. Installation names
-// (repository, runner label, actors) come from repository variables only.
+// (repository, actors) come from repository variables only.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -10,9 +10,6 @@ import { fileURLToPath } from "node:url";
 const SHA = /^[0-9a-f]{40}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const VERSION = /^\d+\.\d+\.\d+-\d{8}-\d{4}$/;
-const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-// Labels any self-hosted or hosted runner may carry; they cannot pin a host.
-const GENERIC_LABELS = new Set(["self-hosted", "linux", "x64", "arm64", "windows", "macos"]);
 // Stock release image names; qualification images must never overwrite them.
 const RELEASE_IMAGES = new Set(["multica-backend", "multica-web", "multica-collab"]);
 // Only the registry's own "<ref>: not found" line counts as absent; anything else is an error.
@@ -32,8 +29,6 @@ export function gate(env) {
   else if (env.TRUSTED_REPOSITORY !== repo) errors.push(`untrusted repository ${repo}`);
   if (env.GITHUB_REF !== "refs/heads/main") errors.push(`untrusted ref ${env.GITHUB_REF}: only refs/heads/main qualifies`);
   else if (env.GITHUB_REF_PROTECTED !== "true") errors.push("main is not protected by a branch rule or ruleset");
-  const label = env.RUNNER_LABEL ?? "";
-  if (!LABEL.test(label) || GENERIC_LABELS.has(label.toLowerCase())) errors.push("RUNNER_LABEL must be one host-specific runner label");
   const name = (repo.split("/")[1] ?? "").toLowerCase();
   if (RELEASE_IMAGES.has(`${name}-backend`)) errors.push(`${name}-backend would overwrite a release image`);
 
@@ -56,10 +51,10 @@ export function gate(env) {
   return { sha, backend: `${name}-backend`, web: `${name}-web` };
 }
 
-// Refuses any runner but a self-hosted Linux amd64 one with an amd64 Docker engine. Its label chose it.
-export function host(env) {
+// Deployment expects the E5 host, while the image build expects a GitHub-hosted runner.
+export function host(env, expectedEnvironment = "self-hosted") {
   const errors = [];
-  if (env.RUNNER_ENVIRONMENT !== "self-hosted") errors.push(`runner environment ${env.RUNNER_ENVIRONMENT} is not self-hosted`);
+  if (env.RUNNER_ENVIRONMENT !== expectedEnvironment) errors.push(`runner environment ${env.RUNNER_ENVIRONMENT} is not ${expectedEnvironment}`);
   if (env.RUNNER_OS !== "Linux") errors.push(`runner OS ${env.RUNNER_OS} is not Linux`);
   if (env.RUNNER_ARCH !== "X64") errors.push(`runner arch ${env.RUNNER_ARCH} is not X64`);
   if (env.MACHINE !== "x86_64") errors.push(`machine ${env.MACHINE} is not x86_64`);
@@ -175,6 +170,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
   const commands = {
     gate: () => output(Object.entries(gate(env)).map(([k, v]) => `${k}=${v}\n`).join("")),
     host: () => (host(env), "host ok"),
+    "build-host": () => (host(env, "github-hosted"), "host ok"),
     completed: async (run = "") => ((run = await completed(env)) ? fail([`${env.TARGET_SHA} was already qualified by run ${run}; nothing rebuilt`]) : "not qualified yet"),
     probe: () => probe(arg) || "absent",
     stamp: () => stamp(JSON.parse(readFileSync(arg, "utf8")).version, env.COMMIT_DATE),
@@ -183,7 +179,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToP
       (verify(JSON.parse(readFileSync(arg, "utf8")), { sha: env.TARGET_SHA, repository: env.GITHUB_REPOSITORY }, cli || undefined), "ok"),
   };
   try {
-    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|completed|probe <ref>|stamp <package.json>|evidence|verify <file>");
+    if (!commands[cmd]) throw new GateError("usage: cd-qualify.mjs gate|host|build-host|completed|probe <ref>|stamp <package.json>|evidence|verify <file>");
     console.log(await commands[cmd]());
   } catch (err) {
     if (!(err instanceof GateError)) throw err;

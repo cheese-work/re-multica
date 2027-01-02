@@ -1119,7 +1119,7 @@ const workflow = () => readFileSync(workflowPath, "utf8");
 test("the workflow is off until configured and deploys only on the listed E5 runner", { skip: workflowSkip }, () => {
   const wf = workflow();
   assert.match(wf, /vars\.CD_DEPLOY_REPOSITORY != '' && vars\.CD_DEPLOY_REPOSITORY == github\.repository/);
-  assert.match(wf, /runs-on: \[self-hosted, linux, x64, "\$\{\{ vars\.CD_DEPLOY_RUNNER_LABEL \}\}"\]/);
+  assert.equal((wf.match(/runs-on: \[self-hosted, linux, x64, cheese-e5\]/g) ?? []).length, 5);
   assert.match(wf, /environment:\n +name: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");

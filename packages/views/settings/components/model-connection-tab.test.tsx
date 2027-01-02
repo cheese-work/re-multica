@@ -274,7 +274,7 @@ it("explains why the saved machine blocks the Test action", async () => {
   await screen.findByText(copy.check_models);
   const testButton = button(copy.test);
   expect(testButton.disabled).toBe(true);
-  expect(screen.getByRole("button", { name: copy.test, description: copy.machine_unavailable })).toBe(testButton);
+  expect(screen.getByRole("button", { name: copy.test, description: copy.test_saved_machine })).toBe(testButton);
 });
 
 it("gives the setup navigation and its actions distinct accessible names", async () => {
