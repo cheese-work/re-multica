@@ -1,0 +1,111 @@
+<!doctype html><html lang="en" data-doop-theme="dark"><head><style data-doop-tokens>:root{--appNav:oklch(0.978 0.001 286.375);--appPage:oklch(0.992 0 0);--appText:oklch(0.265 0.005 285.823);--appMuted:oklch(0.495 0.012 285.938);--appHair:oklch(0 0 0 / 8%);--appHover:oklch(0.945 0.002 286.375);--appBrand:oklch(0.56 0.194 256.4);--appWarn:oklch(0.495 0.145 72);--radius-sm:6px;--radius-md:8px;--radius-pill:999px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--font-sans:"Helvetica Neue",Arial,"Liberation Sans","DejaVu Sans",sans-serif;--font-mono:"Liberation Mono","DejaVu Sans Mono",monospace}
+:root[data-doop-theme="dark"],[data-doop-theme="dark"]{--appNav:oklch(0.154 0.005 285.823);--appPage:oklch(0.168 0.005 285.823);--appText:oklch(0.945 0.004 286);--appMuted:oklch(0.705 0.015 286.067);--appHair:oklch(1 0 0 / 10%);--appHover:oklch(0.286 0.006 286.033);--appBrand:oklch(0.65 0.16 255);--appWarn:oklch(0.79 0.145 78);--radius-sm:6px;--radius-md:8px;--radius-pill:999px;--space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--font-sans:"Helvetica Neue",Arial,"Liberation Sans","DejaVu Sans",sans-serif;--font-mono:"Liberation Mono","DejaVu Sans Mono",monospace}</style><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RC-1279 · motion</title><style>/* Hallmark · shape: app screen · existing Multica tokens · v2.0.0 */
+/* Critique: compare five groups within one window and keep the recovery action adjacent. */
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:clip}
+body{background:var(--appPage);color:var(--appText);font:14px/1.5 var(--font-sans)}
+h1,h2,h3{min-width:0;overflow-wrap:break-word}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.028em;font-weight:650}
+h2{font-size:16px;line-height:1.35;font-weight:650}
+h3{font-size:14px;font-weight:650}
+small,.muted,.meta,dt,caption,th{color:var(--appMuted)}
+a{color:var(--appBrand)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--appBrand);outline-offset:3px}
+svg.icon{width:18px;height:18px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.top{padding:0 var(--space-5);min-height:56px;display:flex;align-items:center;gap:var(--space-3);border-bottom:1px solid var(--appHair);background:var(--appNav)}
+.top strong{font-weight:600}
+.top .mode{margin-left:auto;font-size:12px;color:var(--appMuted)}
+.top .back{display:none}
+.report{max-width:1008px;margin-inline:auto;padding:var(--space-6) var(--space-6) var(--space-5)}
+.lead{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);margin-bottom:var(--space-5)}
+.lead .meta{margin-top:var(--space-2)}
+.rule{display:inline-flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);background:var(--appHover);color:var(--appWarn);border-radius:var(--radius-sm);font-size:13px;font-weight:650;white-space:nowrap}
+.window{display:grid;grid-template-columns:1fr .8fr 1.8fr;gap:var(--space-4);padding:var(--space-4) 0;border-top:1px solid var(--appHair);border-bottom:1px solid var(--appHair)}
+.window div+div{border-left:1px solid var(--appHair);padding-left:var(--space-4)}
+.window dt,.identity dt{font-size:12px}
+.window dd{font-size:22px;font-weight:650;letter-spacing:-.022em;line-height:1.35}
+.window .time{font-size:17px;line-height:1.75;letter-spacing:0}
+.window dd,.num{font-variant-numeric:tabular-nums}
+.section{margin-top:var(--space-5)}
+.identity{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:var(--space-3);margin-top:var(--space-3)}
+.identity dd{overflow-wrap:anywhere}
+.identity dd strong{display:block;font-weight:620}
+.identity dd small{display:block;font-size:12px}
+.api{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:var(--space-2)}
+.api col.name{width:66%}
+.api col.measure{width:18%}
+.api col.count{width:16%}
+.api caption{text-align:left;font-size:13px;padding-bottom:var(--space-2)}
+.api tr{border-bottom:1px solid var(--appHair)}
+.api th,.api td{padding:var(--space-2) 0;text-align:right}
+.api th{font-size:12px;font-weight:600}
+.api th:first-child{text-align:left}
+.api tbody th{color:var(--appText);font-size:13px;font-weight:600;padding-right:var(--space-2)}
+.api code{display:inline;font:11px/1.35 var(--font-mono);color:var(--appMuted);overflow-wrap:anywhere}
+.groupcell{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);min-width:0}
+.api .num{white-space:nowrap;font-size:13px}
+.api .volume{font-weight:650}
+.measure-track{width:24%;max-width:132px;flex:none;height:4px;background:var(--appHover);border-radius:var(--radius-pill);display:block}
+.measure-fill{display:block;width:var(--value);height:100%;background:var(--appBrand);border-radius:inherit}
+.actions{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
+.actionzone{margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--appHair)}
+.actionzone p{margin-bottom:var(--space-3)}
+.ctrl{display:inline-flex;min-width:0}
+.ctrl .srv-action,.direct{min-height:44px;display:inline-flex;align-items:center;gap:var(--space-2);border:1px solid var(--appHair);border-radius:var(--radius-sm);background:var(--appNav);color:var(--appText);padding:0 var(--space-3);font:600 13px/1.35 var(--font-sans);cursor:pointer;text-decoration:none;text-align:left}
+.ctrl:has([data-tone=primary]) .srv-action,.direct.primary{background:var(--appText);color:var(--appPage);border-color:var(--appText)}
+.ctrl .srv-action:hover,.direct:hover{background:var(--appHover);color:var(--appText);opacity:1}
+.ctrl .srv-action:focus-visible,.ctrl [data-state=focus] .srv-action{outline:2px solid var(--appBrand);outline-offset:3px}
+.ctrl .srv-action:disabled{background:var(--appHover);color:var(--appMuted);cursor:default}
+.note{padding:var(--space-3) var(--space-4);border:1px solid var(--appHair);border-radius:var(--radius-sm);background:var(--appNav)}
+.note p{margin-top:var(--space-1);color:var(--appMuted)}
+.b .overview{display:grid;grid-template-columns:1.1fr 1fr;gap:var(--space-6);border-top:1px solid var(--appHair);border-bottom:1px solid var(--appHair);padding:var(--space-4) 0}
+.b .window{border:0;grid-template-columns:1fr 1fr;padding:0;gap:var(--space-3)}
+.b .window .period{grid-column:1/-1;border:0;padding:0}
+.b .who{margin:0;border-left:1px solid var(--appHair);padding-left:var(--space-5)}
+.b .identity{grid-template-columns:1fr 1fr}
+.sheet{padding:var(--space-5);max-width:900px;margin:auto}
+.sheet h1{font-size:25px;margin-bottom:var(--space-2)}
+.sheet h2{margin-top:var(--space-4)}
+.sheet p{max-width:74ch}
+.sheet h2+p,.sheet h3+p{margin-top:var(--space-1)}
+.sheet .actions{margin-top:var(--space-4)}
+.panelrow{border-bottom:1px solid var(--appHair);padding:var(--space-3) 0}
+.panelrow:first-of-type{margin-top:var(--space-3);border-top:1px solid var(--appHair)}
+.panelrow p{color:var(--appMuted);font-size:12px}
+.outcome{margin-top:var(--space-4);border:1px solid var(--appHair);padding:var(--space-4);border-radius:var(--radius-md)}
+.links{list-style:none;padding:0;margin-top:var(--space-3)}
+.links a{display:flex;align-items:center;min-height:44px;border-bottom:1px solid var(--appHair);text-underline-offset:3px}
+.links a:hover{color:var(--appText)}
+.stategrid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3);margin-top:var(--space-3)}
+.preview{display:flex;flex-wrap:wrap;align-items:flex-end;gap:var(--space-4);margin-top:var(--space-3)}
+.preview p{margin-bottom:var(--space-2)}
+.skel{display:block;height:12px;margin-top:var(--space-2);background:var(--appHover);border-radius:var(--radius-sm);max-width:280px}
+.tokens{font:12px/1.5 var(--font-mono);margin-top:var(--space-2);color:var(--appMuted)}
+.time-table{width:100%;margin-top:var(--space-4);border-collapse:collapse;text-align:left;font-size:13px}
+.time-table th,.time-table td{padding:var(--space-2);border-bottom:1px solid var(--appHair)}
+.legacy .actions{margin-top:var(--space-4)}
+@media(max-width:650px){
+  .top{padding-inline:var(--space-4)}
+  .top .back{display:inline-flex}
+  .report{padding:var(--space-5) var(--space-4)}
+  h1{font-size:24px}
+  .lead{display:block;margin-bottom:var(--space-4)}
+  .lead .rule{margin-top:var(--space-3)}
+  .window,.b .window{grid-template-columns:1fr 1fr;gap:var(--space-3)}
+  .window .period{grid-column:1/-1;border:0;padding:var(--space-2) 0 0;border-top:1px solid var(--appHair)}
+  .window dd{font-size:20px}
+  .window .time{font-size:15px}
+  .identity{grid-template-columns:1fr 1fr;gap:var(--space-3)}
+  .groupcell{display:block}
+  .groupcell code{display:block}
+  .measure-track{display:none}
+  .api col.name{width:59%}
+  .api col.measure{width:23%}
+  .api col.count{width:18%}
+  .b .overview{display:block}
+  .b .who{border:0;padding:var(--space-4) 0 0}
+  .actions .ctrl:has([data-tone=primary]){flex-basis:100%}
+  .stategrid{grid-template-columns:1fr}
+}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}.ctrl .srv-action:active{transform:none}}
+</style></head><body><header class="top"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 5h16l2 9v5H2v-5l2-9Z"/><path d="M2 14h6l2 3h4l2-3h6"/></svg><strong>Doop review</strong><span class="mode">Sample data</span></header><main class="sheet"><h1>RC-1279 · motion</h1><table class="time-table"><thead><tr><th scope="col">Trigger</th><th scope="col">Property</th><th scope="col">Duration</th><th scope="col">Easing</th><th scope="col">Reduced motion</th></tr></thead><tbody><tr><td>Open or go back</td><td>Destination and focus</td><td>0 ms</td><td>None</td><td>Instant</td></tr><tr><td>Archive, mark unread or Undo</td><td>Outcome, live status</td><td>0 ms</td><td>None</td><td>Instant</td></tr><tr><td>Hover, focus, active</td><td>Fill, outline, press offset</td><td>0 ms</td><td>None</td><td>Fill and outline only</td></tr></tbody></table></main></body></html>

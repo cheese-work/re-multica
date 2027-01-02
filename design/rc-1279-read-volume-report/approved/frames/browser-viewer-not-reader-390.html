@@ -1,0 +1,86 @@
+<!doctype html><html lang="en" data-doop-theme="dark"><head><style data-doop-tokens>:root{--appNav:oklch(0.978 0.001 286.375);--appPage:oklch(0.992 0 0);--appText:oklch(0.265 0.005 285.823);--appMuted:oklch(0.495 0.012 285.938);--appHair:oklch(0 0 0 / 8%);--appHover:oklch(0.945 0.002 286.375);--appPrimary:oklch(0.21 0.006 285.885);--appBrand:oklch(0.56 0.194 256.4);--appWarn:oklch(0.495 0.145 72);--radius-sm:6px;--radius-pill:999px;--small:6px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--pad:12px;--block:16px;--hit:44px;--font-sans:"Helvetica Neue",Arial,"Liberation Sans","DejaVu Sans",sans-serif;--font-mono:"Liberation Mono","DejaVu Sans Mono",monospace;--ui:Inter, sans-serif;--md:14px}
+:root[data-doop-theme="dark"],[data-doop-theme="dark"]{--appNav:oklch(0.154 0.005 285.823);--appPage:oklch(0.168 0.005 285.823);--appText:oklch(0.945 0.004 286);--appMuted:oklch(0.705 0.015 286.067);--appHair:oklch(1 0 0 / 10%);--appHover:oklch(0.286 0.006 286.033);--appPrimary:oklch(0.92 0.004 286.32);--appBrand:oklch(0.65 0.16 255);--appWarn:oklch(0.79 0.145 78);--radius-sm:6px;--radius-pill:999px;--small:6px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--pad:12px;--block:16px;--hit:44px;--font-sans:"Helvetica Neue",Arial,"Liberation Sans","DejaVu Sans",sans-serif;--font-mono:"Liberation Mono","DejaVu Sans Mono",monospace;--ui:Inter, sans-serif;--md:14px}</style><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Anomalous read volume</title><style>/* Hallmark · shape: app screen · existing Multica tokens · v2.0.0 */
+/* Critique: compare five groups within one window and keep the recovery action adjacent. */
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:clip}
+body{background:var(--appPage);color:var(--appText);font:14px/1.5 var(--font-sans)}
+h1,h2,h3{min-width:0;overflow-wrap:break-word}
+h1{font-size:30px;line-height:1.15;letter-spacing:-.028em;font-weight:650}
+h2{font-size:16px;line-height:1.35;font-weight:650}
+small,.muted,.meta,dt,caption,th{color:var(--appMuted)}
+svg.icon{width:18px;height:18px;flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.top{padding:0 var(--space-5);min-height:56px;display:flex;align-items:center;gap:var(--space-3);border-bottom:1px solid var(--appHair);background:var(--appNav)}
+.top strong{font-weight:600}
+.top .mode{margin-left:auto;font-size:12px;color:var(--appMuted)}
+.report{max-width:1008px;margin-inline:auto;padding:var(--space-6) var(--space-6) var(--space-5)}
+.lead{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--space-4);margin-bottom:var(--space-5)}
+.lead .meta{margin-top:var(--space-2)}
+.rule{display:inline-flex;align-items:center;gap:var(--space-2);padding:var(--space-2) var(--space-3);background:var(--appHover);color:var(--appWarn);border-radius:var(--radius-sm);font-size:13px;font-weight:650;white-space:nowrap}
+.window{display:grid;grid-template-columns:1fr .8fr 1.8fr;gap:var(--space-4);padding:var(--space-4) 0;border-top:1px solid var(--appHair);border-bottom:1px solid var(--appHair)}
+.window div+div{border-left:1px solid var(--appHair);padding-left:var(--space-4)}
+.window dt,.identity dt{font-size:12px}
+.window dd{font-size:22px;font-weight:650;letter-spacing:-.022em;line-height:1.35}
+.window .time{font-size:17px;line-height:1.75;letter-spacing:0}
+.window dd,.num{font-variant-numeric:tabular-nums}
+.section{margin-top:var(--space-5)}
+.identity{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:var(--space-3);margin-top:var(--space-3)}
+.identity dd{overflow-wrap:anywhere}
+.identity dd strong{display:block;font-weight:620}
+.identity dd small{display:block;font-size:12px}
+.api{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:var(--space-2)}
+.api col.name{width:66%}
+.api col.measure{width:18%}
+.api col.count{width:16%}
+.api caption{text-align:left;font-size:13px;padding-bottom:var(--space-2)}
+.api tr{border-bottom:1px solid var(--appHair)}
+.api th,.api td{padding:var(--space-2) 0;text-align:right}
+.api th{font-size:12px;font-weight:600}
+.api th:first-child{text-align:left}
+.api tbody th{color:var(--appText);font-size:13px;font-weight:600;padding-right:var(--space-2)}
+.api code{display:inline;font:11px/1.35 var(--font-mono);color:var(--appMuted);overflow-wrap:anywhere}
+.groupcell{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4);min-width:0}
+.api .num{white-space:nowrap;font-size:13px}
+.api .volume{font-weight:650}
+.measure-track{width:24%;max-width:132px;flex:none;height:4px;background:var(--appHover);border-radius:var(--radius-pill);display:block}
+.measure-fill{display:block;width:var(--value);height:100%;background:var(--appBrand);border-radius:inherit}
+.actions{display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap}
+.actionzone{margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--appHair)}
+.actionzone p{margin-bottom:var(--space-3)}
+.ctrl{display:inline-flex;min-width:0}
+.ctrl .srv-action{min-height:44px;display:inline-flex;align-items:center;gap:var(--space-2);border:1px solid var(--appHair);border-radius:var(--radius-sm);background:var(--appNav);color:var(--appText);padding:0 var(--space-3);font:600 13px/1.35 var(--font-sans);cursor:pointer;text-decoration:none;text-align:left}
+.ctrl .srv-action:hover{background:var(--appHover);color:var(--appText);opacity:1}
+.ctrl .srv-action:focus-visible{outline:2px solid var(--appBrand);outline-offset:3px}
+.ctrl .srv-action:disabled{background:var(--appHover);color:var(--appMuted);cursor:default}
+@media(max-width:650px){
+  .top{padding-inline:var(--space-4)}
+  .report{padding:var(--space-5) var(--space-4)}
+  h1{font-size:24px}
+  .lead{display:block;margin-bottom:var(--space-4)}
+  .lead .rule{margin-top:var(--space-3)}
+  .window{grid-template-columns:1fr 1fr;gap:var(--space-3)}
+  .window .period{grid-column:1/-1;border:0;padding:var(--space-2) 0 0;border-top:1px solid var(--appHair)}
+  .window dd{font-size:20px}
+  .window .time{font-size:15px}
+  .identity{grid-template-columns:1fr 1fr;gap:var(--space-3)}
+  .groupcell{display:block}
+  .groupcell code{display:block}
+  .measure-track{display:none}
+  .api col.name{width:59%}
+  .api col.measure{width:23%}
+  .api col.count{width:18%}
+}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}.ctrl .srv-action:active{transform:none}}
+.direct{min-height:44px;display:inline-flex;align-items:center;gap:var(--space-2);border:1px solid var(--appHair);border-radius:var(--radius-sm);background:var(--appNav);color:var(--appText);padding:0 var(--space-3);font:600 13px/1.35 var(--font-sans);cursor:pointer;text-decoration:none;text-align:left}
+.direct:hover{background:var(--appHover);color:var(--appText);opacity:1}
+</style><style data-doop-component-css="chnbgc0rmd">
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action, .srv-action:where([data-doop-instance="chnbgc0rmd"]) {min-height:var(--hit);padding:var(--pad) var(--block);border:1px solid var(--appHair);border-radius:var(--small);font:500 var(--md)/1.4 var(--ui);cursor:pointer;background:var(--appPrimary);color:var(--appPage)}
+:where([data-doop-instance="chnbgc0rmd"]) .srv-actions[data-tone=secondary] .srv-action, .srv-actions[data-tone=secondary]:where([data-doop-instance="chnbgc0rmd"]) .srv-action {background:var(--appPage);color:var(--appText)}
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action:hover, .srv-action:where([data-doop-instance="chnbgc0rmd"]):hover, :where([data-doop-instance="chnbgc0rmd"]) .srv-actions[data-state=hover] .srv-action, .srv-actions[data-state=hover]:where([data-doop-instance="chnbgc0rmd"]) .srv-action {opacity:.85}
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action:focus-visible, .srv-action:where([data-doop-instance="chnbgc0rmd"]):focus-visible, :where([data-doop-instance="chnbgc0rmd"]) .srv-actions[data-state=focus] .srv-action, .srv-actions[data-state=focus]:where([data-doop-instance="chnbgc0rmd"]) .srv-action {outline:2px solid var(--appBrand);outline-offset:3px}
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action:active, .srv-action:where([data-doop-instance="chnbgc0rmd"]):active, :where([data-doop-instance="chnbgc0rmd"]) .srv-actions[data-state=active] .srv-action, .srv-actions[data-state=active]:where([data-doop-instance="chnbgc0rmd"]) .srv-action {transform:translateY(1px)}
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action:disabled, .srv-action:where([data-doop-instance="chnbgc0rmd"]):disabled {background:var(--appHover);color:var(--appMuted);cursor:default}
+@media(prefers-reduced-motion:reduce) {
+:where([data-doop-instance="chnbgc0rmd"]) .srv-action:active, .srv-action:where([data-doop-instance="chnbgc0rmd"]):active {transform:none}
+}
+</style>
+</head><body><header class="top"><a class="direct back" href="#inbox" data-doop-on="click" data-doop-action="navigate:A9J18kvYxl"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Inbox</a><span class="mode">Sample data</span></header><main class="report"><div class="lead"><div><h1>Anomalous read volume</h1><p class="meta">Northstar workspace</p></div><span class="rule"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M10.3 4 2.8 17a1.6 1.6 0 0 0 1.4 2.4h15.6a1.6 1.6 0 0 0 1.4-2.4L13.7 4a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3h.01"/></svg>Sudden spike</span></div><div class="totals"><dl class="window"><div><dt>Workspace read volume</dt><dd>92.6 MB</dd></div><div><dt>Workspace reads</dt><dd>176</dd></div><div class="period"><dt>5-minute window</dt><dd class="time"><time datetime="2026-12-30T08:30:00+07:00">08:30</time> to <time datetime="2026-12-30T08:35:00+07:00">08:35</time> ICT</dd><small>30 Dec 2026</small></div></dl><p class="muted" style="margin-top:var(--space-2);font-size:13px">Totals through <time datetime="2026-12-30T08:34:00+07:00">08:34 ICT</time>, when the alert fired. Reads across this user’s sign-ins in this workspace count.</p></div><section class="section who" aria-labelledby="reader"><h2 id="reader">Request that triggered the alert</h2><dl class="identity"><div><dt>Reader</dt><dd><strong>Alex Rivera</strong><small>alex@example.com</small></dd></div><div><dt>Sign-in type</dt><dd>Browser session</dd></div><div><dt>Client</dt><dd>Multica Web</dd></div><div><dt>Browser</dt><dd>Chrome <small>Version 143</small></dd></div></dl></section><section class="section" aria-labelledby="api"><h2 id="api">Top 5 API groups</h2><table class="api"><caption>Workspace reads through alert time, sorted by volume.</caption><colgroup><col class="name"><col class="measure"><col class="count"></colgroup><thead><tr><th scope="col">Group and route template</th><th scope="col">Volume</th><th scope="col">Reads</th></tr></thead><tbody><tr><th scope="row"><span class="groupcell"><span>Issues <code>POST /api/issues/table/rows</code></span><span class="measure-track" aria-hidden="true"><span class="measure-fill" style="--value:100%"></span></span></span></th><td class="num volume">31.8 MB</td><td class="num">56</td></tr><tr><th scope="row"><span class="groupcell"><span>Search <code>GET /api/search-index/snapshot</code></span><span class="measure-track" aria-hidden="true"><span class="measure-fill" style="--value:83%"></span></span></span></th><td class="num volume">26.4 MB</td><td class="num">38</td></tr><tr><th scope="row"><span class="groupcell"><span>Documents <code>GET /api/docs/{id}</code></span><span class="measure-track" aria-hidden="true"><span class="measure-fill" style="--value:43%"></span></span></span></th><td class="num volume">13.7 MB</td><td class="num">25</td></tr><tr><th scope="row"><span class="groupcell"><span>Squad exports <code>POST /api/squads/{squadId}/export</code></span><span class="measure-track" aria-hidden="true"><span class="measure-fill" style="--value:30%"></span></span></span></th><td class="num volume">9.6 MB</td><td class="num">21</td></tr><tr><th scope="row"><span class="groupcell"><span>Inbox <code>GET /api/inbox</code></span><span class="measure-track" aria-hidden="true"><span class="measure-fill" style="--value:16%"></span></span></span></th><td class="num volume">5.2 MB</td><td class="num">14</td></tr></tbody></table></section><section class="actionzone" aria-label="Alert actions"><p class="muted">Ask Alex Rivera whether they made these reads. Signing out on your browser does not affect theirs.</p><div class="actions"><span class="ctrl" data-doop-on="click" data-doop-action="navigate:XmiqQpWap9"><span class="srv-actions" data-doop-instance="chnbgc0rmd" data-doop-rev="1" data-doop-id="o25gta" data-tone="secondary" data-state="default" data-doop-props="{&quot;label&quot;:&quot;Mark as unread&quot;,&quot;tone&quot;:&quot;secondary&quot;}"><button type="button" class="srv-action" data-doop-part="qqlo"><span data-doop-part="gfqw">Mark as unread</span></button></span></span><span class="ctrl" data-doop-on="click" data-doop-action="navigate:19t5L8eMqH"><span class="srv-actions" data-doop-instance="chnbgc0rmd" data-doop-rev="1" data-doop-id="dz02aa" data-tone="secondary" data-state="default" data-doop-props="{&quot;label&quot;:&quot;Archive&quot;,&quot;tone&quot;:&quot;secondary&quot;}"><button type="button" class="srv-action" data-doop-part="qqlo"><span data-doop-part="gfqw">Archive</span></button></span></span></div></section></main></body></html>
