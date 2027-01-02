@@ -277,6 +277,26 @@ func TestRuntimeWatchdogQueueIncidentSurvivesReviewRetryDelay(t *testing.T) {
 	f.queueIncident(false)
 }
 
+func TestRuntimeWatchdogActionIncludesUnknownAuthorReviewCount(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	old := f.now.Add(-12 * time.Minute)
+	review := f.fx.Issue(t, "review needs a runtime", testutil.Cols{"status": "agent_review", "status_changed_at": old})
+	f.queue("queued", testutil.Cols{
+		"issue_id": review, "created_at": old,
+		"context": []byte(`{"review_unknown_author_lab":true}`),
+	})
+	f.setOnline(0, false)
+	f.watchdog(1)
+	var body string
+	if err := f.pool.QueryRow(t.Context(), `SELECT body FROM inbox_item
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, "Queued reviews with an unknown author lab: 1.") {
+		t.Fatalf("stall notice body=%q", body)
+	}
+}
+
 func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string

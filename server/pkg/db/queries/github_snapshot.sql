@@ -61,7 +61,7 @@ SELECT (
 -- fetch can skip the rewrite and the broadcast (MUL-11316). The lock is the
 -- one UpdateGitHubPRSnapshot takes anyway, taken earlier so the comparison
 -- and the write see the same row.
-SELECT head_sha, snapshot_head_sha, snapshot_fetched_at,
+SELECT base_ref, head_sha, snapshot_head_sha, snapshot_fetched_at,
        api_mergeable, api_merge_state_status, checks_rollup_state, review_decision,
        state, pr_updated_at
 FROM github_pull_request
@@ -88,7 +88,8 @@ WHERE id = sqlc.arg('pr_id')
 -- in flight, mirrored by the pull_request webhook), 0 rows are updated and the
 -- caller discards the whole response — the per-check replace is skipped too.
 UPDATE github_pull_request
-SET api_mergeable          = sqlc.narg('api_mergeable'),
+SET base_ref = COALESCE(NULLIF(sqlc.arg('base_ref')::text,''),base_ref),
+    api_mergeable          = sqlc.narg('api_mergeable'),
     api_merge_state_status = sqlc.narg('api_merge_state_status'),
     checks_rollup_state    = sqlc.narg('checks_rollup_state'),
     review_decision        = sqlc.narg('review_decision'),

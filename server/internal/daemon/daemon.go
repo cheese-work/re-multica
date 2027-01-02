@@ -11406,6 +11406,9 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	if d.goCacheDir != "" && taskCacheDir == "" && agentEnv["GOCACHE"] == d.goCacheDir && !customEnvHasNonEmptyKey(agentCustomEnv, "GOCACHE") {
+		setSharedGoBuildFlags(agentEnv)
+	}
 	if _, overridden := agentEnv[repoCheckoutModeEnv]; !overridden {
 		if mode := repoCheckoutModeFor(provider, runtime.GOOS, agentEnv["CODEX_HOME"], codexSandboxArgs); mode != "" {
 			agentEnv[repoCheckoutModeEnv] = mode

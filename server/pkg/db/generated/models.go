@@ -1443,6 +1443,7 @@ type GithubPullRequest struct {
 	QueueState               pgtype.Text        `json:"queue_state"`
 	DequeueReason            pgtype.Text        `json:"dequeue_reason"`
 	ReviewDecision           pgtype.Text        `json:"review_decision"`
+	BaseRef                  string             `json:"base_ref"`
 }
 
 type GithubPullRequestCheckRun struct {
@@ -1536,6 +1537,7 @@ type Issue struct {
 	DescriptionRevision int64              `json:"description_revision"`
 	StatusChangedAt     pgtype.Timestamptz `json:"status_changed_at"`
 	ExperienceCard      []byte             `json:"experience_card"`
+	PrMilestone         []byte             `json:"pr_milestone"`
 }
 
 type IssueBlocker struct {

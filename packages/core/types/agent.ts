@@ -348,6 +348,7 @@ export interface TaskCancellationActor {
 }
 
 export interface AgentTask {
+  queue_wait?: { reason: string; attempts?: number; next_try_at?: string };
   provider_wait_reason?: string;
   capacity_spill_from_runtime_id?: string;
   capacity_spill_reason?: string;

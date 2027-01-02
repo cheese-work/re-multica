@@ -148,6 +148,9 @@ func deliverQueueAction(ctx context.Context, q *db.Queries, pending *inbox.Defer
 	title := change.AgentName + "'s queue is stalled"
 	body := pgtype.Text{String: fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
 		action, queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339)), Valid: true}
+	if queue.UnknownAuthorReviewCount > 0 {
+		body.String += fmt.Sprintf(" Queued reviews with an unknown author lab: %d.", queue.UnknownAuthorReviewCount)
+	}
 	id, restoreErr := q.RestoreRuntimeQueueNotice(ctx, db.RestoreRuntimeQueueNoticeParams{
 		WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,
 		IncidentID: util.UUIDToString(change.IncidentID), Title: title, Body: body, Details: details,
