@@ -101,6 +101,8 @@ Implantações self-hosted precisam definir `FRONTEND_ORIGIN`. Sem ela, links de
 
 Defina `MULTICA_SUPPORT_EMAIL` para exibir um endereço público de suporte nos e-mails e nas configurações da conta. Se deixar a variável em branco, os usuários serão orientados a entrar em contato com o proprietário do espaço de trabalho.
 
+Defina `MULTICA_EMAIL_OPERATOR_WORKSPACE_ID` como o UUID do espaço de trabalho cujos proprietários podem abrir **Configurações → E-mail**. O servidor mantém o remetente e a aparência atuais até um proprietário salvar uma alteração. Para trocar o remetente, é preciso enviar um teste com sucesso. Para salvar, é preciso usar uma chave de acesso.
+
 ### Resend
 
 | Variável | Padrão | Descrição |

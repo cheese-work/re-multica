@@ -33,7 +33,7 @@ func TestGHBoardReviewCurrent(t *testing.T) {
 }
 
 func TestGHBoardReviewReadyAndMerge(t *testing.T) {
-	const repo = "tevo-studio/fc001-ai-video"
+	const repo = "tevo-studio/example"
 	head, base := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	review := boardReview{State: "success", ReviewedAt: time.Now(), Labels: []string{}}
 	boardCalls := 0
@@ -60,7 +60,7 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 			read := func([]string) ([]byte, error) {
 				response := `{"data":{"repository":{"nameWithOwner":"` + repo + `","pullRequest":{
 					"number":7,"state":"OPEN","isDraft":` + strconv.FormatBool(action == "ready") + `,
-					"headRefOid":"` + head + `","baseRefOid":"` + base + `","mergeable":"MERGEABLE",
+					"headRefName":"agent/topic","baseRefName":"main","headRefOid":"` + head + `","baseRefOid":"` + base + `","mergeable":"MERGEABLE",
 					"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 					"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 					"commits":{"pageInfo":{"hasNextPage":false},"nodes":[{}]},

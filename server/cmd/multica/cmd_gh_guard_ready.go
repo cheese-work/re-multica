@@ -185,9 +185,6 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
 	owner, name, _ := strings.Cut(repo, "/")
-	if !merging && strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
-		return errors.New("a human must mark this tevo-studio pull request ready in GitHub")
-	}
 	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f", "query=" + readyQuery,
 		"-f", "owner=" + owner, "-f", "name=" + name, "-F", "n=" + strconv.Itoa(number)})
 	var response struct {
@@ -205,10 +202,13 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return errors.New("Multica could not read readiness evidence from GitHub")
 	}
 	pr := result.PullRequest
+	if pr.HeadRefName == "" || pr.BaseRefName == "" {
+		return errors.New("Multica could not read pull request branches from GitHub")
+	}
+	if !merging && strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
+		return errors.New("a human must mark a release pull request ready in GitHub")
+	}
 	if board {
-		if !merging && strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
-			return errors.New("a human must mark this release pull request ready in GitHub")
-		}
 		if merging {
 			expected, _ := call.Flag("match-head-commit")
 			if expected != pr.HeadRefOid {

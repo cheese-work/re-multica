@@ -53,6 +53,7 @@ export interface Attachment {
   markdown_url: string;
   content_type: string;
   size_bytes: number;
+  sha256?: string;
   created_at: string;
   /**
    * An image's displayed pixel size, so a body can reserve its box before the

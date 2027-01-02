@@ -3042,5 +3042,50 @@
       "4h": "4 時間後",
       "tomorrow": "明日の朝"
     }
+  },
+  "email": {
+    "title": "メール",
+    "description": "このサーバーが送信するメールを設定します。",
+    "fallback": "保存済みの送信元 {{saved}} で送信できず、{{active}} を使用しています。",
+    "reload": "保存済みの設定を再読み込み",
+    "reset_field": "{{field}}をリセット",
+    "reset": "リセット",
+    "override": "保存済みの値 · {{value}}",
+    "server": "サーバー設定 · {{value}}",
+    "preview": "メールのプレビュー",
+    "phone": "スマートフォン幅",
+    "dark": "ダーク表示",
+    "preview_error": "プレビューを表示するには入力を確認してください。",
+    "from": "差出人 {{name}} <{{address}}>",
+    "test": "自分にテスト送信",
+    "save": "パスキーで保存",
+    "passkey": "保存するにはプロフィールにパスキーを追加してください。",
+    "saved": "設定を保存しました。",
+    "sent": "メールサーバーがテストを受け付けました。",
+    "failed": "メール設定を更新できませんでした。",
+    "history": "変更履歴",
+    "empty_history": "変更はまだありません。",
+    "fields": {
+      "name": "差出人名",
+      "address": "送信元アドレス",
+      "support": "サポート窓口",
+      "logo": "ロゴ URL",
+      "footer": "フッター"
+    },
+    "fields_default": {
+      "name": "未設定",
+      "address": "未設定",
+      "support": "ワークスペースのオーナー",
+      "logo": "Multica のワードマーク",
+      "footer": "空欄"
+    },
+    "kinds": {
+      "verification": "ログインコード",
+      "invitation": "ワークスペースへの招待",
+      "deletion": "アカウント削除コード",
+      "deleted": "アカウント削除完了",
+      "setup": "2 段階認証設定コード",
+      "notice": "2 段階認証の通知"
+    }
   }
 }

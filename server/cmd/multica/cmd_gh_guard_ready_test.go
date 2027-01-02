@@ -51,14 +51,13 @@ esac
 	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const pass = `{"author":{"login":"re-cheese-dev","__typename":"Bot"},"createdAt":"2026-12-29T00:00:00Z","body":"ReviewMan (Claude) reviewed ` + head + `: PASS\nBase: ` + base + ` · Reviewer: ReviewMan (Anthropic, claude-sonnet-5-6) · Author: DevPool (OpenAI, Codex GPT-6)"}`
 	const fixture = `{"data":{"repository":{"nameWithOwner":"acme/app","pullRequest":{
-		"number":7,"state":"OPEN","isDraft":true,"headRefOid":"` + head + `","baseRefOid":"` + base + `","mergeable":"MERGEABLE",
+		"number":7,"state":"OPEN","isDraft":true,"headRefOid":"` + head + `","baseRefOid":"` + base + `","headRefName":"fix/example","baseRefName":"main","mergeable":"MERGEABLE",
 		"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 		"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":true}]},
 		"comments":{"nodes":[` + pass + `]},"timelineItems":{"nodes":[]},
 		"commits":{"pageInfo":{"hasNextPage":false},"nodes":[{"commit":{"author":{"name":"DevPool (Multica)"}}}]},
 		"head":{"nodes":[{"commit":{"oid":"` + head + `","statusCheckRollup":{"state":"SUCCESS"}}}]}
 	}}}}`
-	ready := []string{"pr", "ready", "7", "-R", "acme/app"}
 	changes := func(sha string) string {
 		return pass + "," + strings.Replace(pass, "reviewed "+head+": PASS", "reviewed "+sha+": CHANGES NEEDED", 1)
 	}
@@ -102,24 +101,30 @@ esac
 		{name: "unknown resolution", before: `"isResolved":true`, after: `"isResolved":null`, wantErr: "resolved", wantCalls: "read\n"},
 		{name: "partial evidence", before: `"hasNextPage":false`, after: `"hasNextPage":true`, wantErr: "complete list", wantCalls: "read\n"},
 		{name: "read error", before: fixture, after: `{"errors":[{"message":"not accessible"}]}`, wantErr: "could not read", wantCalls: "read\n"},
-		{name: "Tevo requires human", args: []string{"pr", "ready", "7", "-R", "tevo-studio/example"}, wantErr: "human"},
-		{name: "Tevo exception", args: []string{"pr", "ready", "7", "-R", "tevo-studio/fc001-ai-video"}, before: "acme/app", after: "tevo-studio/fc001-ai-video", wantCalls: "read\nmutate\n"},
+		{name: "lowercase release into default", before: `"headRefName":"fix/example"`, after: `"headRefName":"release/1.2"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "lowercase release into non-default", before: `"headRefName":"fix/example","baseRefName":"main"`, after: `"headRefName":"release/1.2","baseRefName":"staging"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "uppercase release into default", before: `"headRefName":"fix/example"`, after: `"headRefName":"RELEASE/1.2"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "uppercase release into non-default", before: `"headRefName":"fix/example","baseRefName":"main"`, after: `"headRefName":"RELEASE/1.2","baseRefName":"staging"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "missing head ref", before: `"headRefName":"fix/example",`, wantErr: "could not read", wantCalls: "read\n"},
+		{name: "missing base ref", before: `"baseRefName":"main",`, wantErr: "could not read", wantCalls: "read\n"},
 		{name: "undo without lookup", args: []string{"pr", "ready", "7", "--undo"}, wantCalls: "mutate\n"},
 		{name: "ambiguous ready", args: []string{"pr", "ready"}, wantErr: "identify the pull request"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := filepath.Join(t.TempDir(), "calls")
-			t.Setenv("GH_CALLS", calls)
-			t.Setenv("GH_READY_RESPONSE", strings.Replace(fixture, tc.before, tc.after, 1))
-			args := tc.args
-			if args == nil {
-				args = ready
-			}
-			_, err := ghGuard(args, env, nil, nil, nil)
-			got, _ := os.ReadFile(calls)
-			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) || string(got) != tc.wantCalls {
-				t.Fatalf("err=%v calls=%q, want err containing %q and calls=%q", err, got, tc.wantErr, tc.wantCalls)
-			}
-		})
+		for _, repo := range []string{"acme/app", "tevo-studio/example", "tevo-studio/fc001-ai-video"} {
+			t.Run(repo+"/"+tc.name, func(t *testing.T) {
+				calls := filepath.Join(t.TempDir(), "calls")
+				t.Setenv("GH_CALLS", calls)
+				t.Setenv("GH_READY_RESPONSE", strings.Replace(strings.Replace(fixture, tc.before, tc.after, 1), "acme/app", repo, 1))
+				args := tc.args
+				if args == nil {
+					args = []string{"pr", "ready", "7", "-R", repo}
+				}
+				_, err := ghGuard(args, env, nil, nil, nil)
+				got, _ := os.ReadFile(calls)
+				if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) || string(got) != tc.wantCalls {
+					t.Fatalf("err=%v calls=%q, want err containing %q and calls=%q", err, got, tc.wantErr, tc.wantCalls)
+				}
+			})
+		}
 	}
 }

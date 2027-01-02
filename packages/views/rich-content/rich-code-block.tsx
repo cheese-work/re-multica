@@ -112,9 +112,10 @@ const MemoHtmlBlockPreview = memo(HtmlBlockPreview);
 
 /**
  * Static lowlight-highlighted `<code>`, matching the editable Tiptap code
- * block's engine and `.hljs-*` CSS so a fence looks identical in every surface.
+ * block's engine and `.hljs-*` CSS. Memoization preserves the selected DOM text
+ * when an issue reference refresh rebuilds the surrounding Markdown tree.
  */
-export function StaticCodeBody({
+export const StaticCodeBody = memo(function StaticCodeBody({
   language,
   body,
   className,
@@ -148,7 +149,7 @@ export function StaticCodeBody({
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
-}
+});
 
 /**
  * `<pre>` shell with hover copy chrome, matching the editable code block's
