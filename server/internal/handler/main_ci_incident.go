@@ -1,0 +1,218 @@
+package handler
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+// Match the existing CI incident writer's project, owner, and issue title.
+const mainCIProject = "079d24d1-f35b-4d06-a32f-8a6f3bd94dbf"
+const mainCIOwner = "4fafa1d9-9de6-4f3f-91c5-ca09be6f7605"
+
+// Positive values store the latest failed run number; negative values store
+// the validating run number, so an out-of-order red delivery stays quiet.
+const mainCIFailureKey = "main_ci_failure"
+
+type mainCIWebhook struct {
+	Action     string `json:"action"`
+	Repository struct {
+		Name string `json:"full_name"`
+	} `json:"repository"`
+	Installation struct {
+		ID int64 `json:"id"`
+	} `json:"installation"`
+	Run mainCIRun `json:"workflow_run"`
+}
+
+func (h *Handler) queueMainCIIncident(ctx context.Context, body []byte) {
+	var event mainCIWebhook
+	if !h.PRRefresh.Enabled() || json.Unmarshal(body, &event) != nil || event.Action != "completed" ||
+		event.Repository.Name != mainCIRepo || event.Installation.ID <= 0 || !event.Run.mainPush() {
+		return
+	}
+	// GitHub's delivery deadline is shorter than the evidence collection.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Minute)
+		defer cancel()
+		if err := h.reconcileMainCIIncident(ctx, event); err != nil {
+			slog.Warn("github: main CI incident not reconciled", "run_id", event.Run.ID, "attempt", event.Run.Attempt, "err", err)
+		}
+	}()
+}
+
+func (h *Handler) reconcileMainCIIncident(ctx context.Context, event mainCIWebhook) error {
+	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, event.Installation.ID)
+	if err != nil || len(installs) != 1 {
+		return err
+	}
+	inst := installs[0]
+	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: parseUUID(mainCIProject), WorkspaceID: inst.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) || project.ArchivedAt.Valid {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && member.Role != "owner" && member.Role != "admin") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	github := newMainCIGitHub(h.PRRefresh.Client(), inst.InstallationID)
+	owner, err := h.Queries.GetAgent(ctx, parseUUID(mainCIOwner))
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if owner.WorkspaceID != project.WorkspaceID || owner.ArchivedAt.Valid {
+		owner.ID = pgtype.UUID{}
+	}
+	return h.processMainCIIncident(ctx, github, event.Run, project, inst.ConnectedByID, owner.ID)
+}
+
+func (h *Handler) processMainCIIncident(ctx context.Context, github mainCIGitHub, requested mainCIRun, project db.Project, creator, assignee pgtype.UUID) error {
+	var run mainCIRun
+	if err := github.get(ctx, fmt.Sprintf("%s/runs/%d", mainCIAPI, requested.ID), &run); err != nil {
+		return err
+	}
+	if !run.mainPush() || run.Number <= 0 || run.UpdatedAt.IsZero() || run.ID != requested.ID || run.Head != requested.Head || run.Attempt != requested.Attempt {
+		return nil
+	}
+	gates, jobs, err := github.effectiveMainCIGates(ctx, run)
+	if err != nil {
+		return err
+	}
+	red := mainCIFailed(gates[mainCIGateBackend].Conclusion) || mainCIFailed(gates[mainCIGateFrontend].Conclusion)
+	green := run.Conclusion == "success" && mainCIGreen(gates)
+	if !red && !green {
+		return nil
+	}
+	var failure mainCIFailure
+	if red {
+		failure = github.mainCIFailure(ctx, gates, jobs)
+	}
+
+	// Serialize lifecycle decisions. Read the latest validated gate state after
+	// obtaining the lock, so delayed red receipts cannot follow a recovery.
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('main-ci:' || $1::uuid::text, 0))`, project.ID); err != nil {
+		return err
+	}
+	latest, err := github.latestGreen(ctx, mainCIRun{})
+	if err != nil {
+		return err
+	}
+	if green && latest.Number < run.Number {
+		latest = run
+	}
+	if err := h.reportMainCIRecovery(ctx, project, latest); err != nil {
+		return err
+	}
+	if !red || latest.Number >= run.Number {
+		return nil
+	}
+	baseline := latest
+	if baseline.UpdatedAt.After(run.UpdatedAt) {
+		baseline, err = github.latestGreen(ctx, run)
+		if err != nil {
+			return err
+		}
+	}
+	return h.openMainCIIncident(ctx, github, project, creator, assignee, run, baseline, failure)
+}
+
+func mainCIIssueTitle(fingerprint string) string {
+	digest := sha256.Sum256([]byte(fingerprint))
+	return fmt.Sprintf("Main CI failure [main-ci-%x] %s", digest[:12], fingerprint)
+}
+
+func mainCINoticeID(issue pgtype.UUID, kind string, runNumber int64) pgtype.UUID {
+	id := uuid.NewSHA1(uuid.UUID(issue.Bytes), []byte(fmt.Sprintf("main-ci:%s:%d", kind, runNumber)))
+	return pgtype.UUID{Bytes: id, Valid: true}
+}
+
+func (h *Handler) openMainCIIncident(ctx context.Context, github mainCIGitHub, project db.Project, creator, assignee pgtype.UUID, run, baseline mainCIRun, failure mainCIFailure) error {
+	pending, err := h.mainCIActiveIssue(ctx, project, run.Number)
+	if err != nil || pending.run >= run.Number {
+		return err
+	}
+	var description strings.Builder
+	fmt.Fprintf(&description, "Main CI failed on [run %d, attempt %d](%s).\n\n", run.ID, run.Attempt, run.url())
+	fmt.Fprintf(&description, "Failure: %s\n", escapeMarkdownInline(failure.fingerprint))
+	if baseline.Head != "" {
+		fmt.Fprintf(&description, "Commit range: [`%s..%s`](%s/compare/%s...%s)\n", baseline.Head[:9], run.Head[:9], mainCIWeb, baseline.Head, run.Head)
+	} else {
+		fmt.Fprintf(&description, "Failing commit: `%s`. No earlier validated main run was found.\n", run.Head)
+	}
+	if failure.jobID > 0 {
+		fmt.Fprintf(&description, "[Failing job log](%s/actions/runs/%d/job/%d)\n", mainCIWeb, run.ID, failure.jobID)
+	}
+	prs, complete := github.mainCIMatchingPRs(ctx, failure)
+	if len(prs) == 0 {
+		description.WriteString("No open pull request was verified with this test failure.\n")
+	} else {
+		fmt.Fprintf(&description, "Open pull requests with the same verified failure: %s.\n", strings.Join(prs, ", "))
+	}
+	if !complete {
+		description.WriteString("Some pull request job evidence was unavailable.\n")
+	}
+	var issue db.Issue
+	if pending.id.Valid {
+		issue, err = h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: pending.id, WorkspaceID: project.WorkspaceID})
+		if err != nil {
+			return err
+		}
+	} else {
+		result, err := h.IssueService.Create(ctx, service.IssueCreateParams{
+			WorkspaceID: project.WorkspaceID, ProjectID: project.ID, Title: mainCIIssueTitle(failure.fingerprint),
+			Description: pgtype.Text{String: description.String(), Valid: true},
+			Status:      "todo", Priority: "urgent", CreatorType: "member", CreatorID: creator,
+			AssigneeType: pgtype.Text{String: "agent", Valid: assignee.Valid}, AssigneeID: assignee,
+		}, service.IssueCreateOpts{
+			SuppressRun: true,
+			InitialMetadata: map[string]json.RawMessage{
+				mainCIFailureKey: json.RawMessage(fmt.Sprint(run.Number)),
+			},
+		})
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, service.ErrActiveDuplicate) || result.DuplicateIssue == nil {
+			return err
+		}
+		issue = *result.DuplicateIssue
+		// An existing incident may already contain the exact run evidence.
+		if strings.Contains(issue.Description.String, run.url()) {
+			return h.setMainCIRun(ctx, issue, run.Number)
+		}
+	}
+	if err := h.noteIssueNotice(ctx, issue, description.String(), pgtype.UUID{}, mainCINoticeID(issue.ID, "red", run.Number)); err != nil {
+		return err
+	}
+	return h.setMainCIRun(ctx, issue, run.Number)
+}
+
+func (h *Handler) setMainCIRun(ctx context.Context, issue db.Issue, run int64) error {
+	value, _ := json.Marshal(run)
+	_, err := h.Queries.SetIssueMetadataKey(ctx, db.SetIssueMetadataKeyParams{
+		ID: issue.ID, WorkspaceID: issue.WorkspaceID, Key: mainCIFailureKey, Value: value,
+	})
+	return err
+}

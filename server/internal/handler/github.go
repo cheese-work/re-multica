@@ -1653,6 +1653,7 @@ func (h *Handler) HandleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "workflow_run":
+		h.queueMainCIIncident(ctx, body)
 		var payload struct {
 			Run struct {
 				ID         int64  `json:"id"`

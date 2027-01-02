@@ -376,6 +376,13 @@ func (c *Client) GetFreshJSON(ctx context.Context, installationID int64, path st
 	return json.Unmarshal(result.body, v)
 }
 
+// GetActionsJobLog reads one job's bounded log using the installation's existing Actions access.
+func (c *Client) GetActionsJobLog(ctx context.Context, installationID int64, repository string, jobID int64) ([]byte, error) {
+	path := fmt.Sprintf("/repos/%s/actions/jobs/%d/logs", repository, jobID)
+	result, err := c.restDo(ctx, installationID, http.MethodGet, path, nil, cachedRead{})
+	return result.body, err
+}
+
 // PostCommitStatus sets one commit status at path, only with a statuses:write grant.
 func (c *Client) PostCommitStatus(ctx context.Context, installationID int64, path, state, statusContext, description, targetURL string) error {
 	grant, err := c.installationGrant(ctx, installationID)
