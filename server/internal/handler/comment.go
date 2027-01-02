@@ -2421,6 +2421,10 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	// entity-encode Markdown syntax characters (>, ", &, <) and corrupt the
 	// source. See issue #1303 / discussion in MUL-1119, MUL-1125.
 
+	if refuseNonCanonicalAppLinks(w, authorType, req.Content, req.Question) {
+		return
+	}
+
 	// Idempotency is checked after every guard above, so a replay is only
 	// served to a request that would itself be allowed to post the comment.
 	idem, ok := commentIdempotencyFromRequest(w, r, issue, parentID, req.Type, authorType, authorID)

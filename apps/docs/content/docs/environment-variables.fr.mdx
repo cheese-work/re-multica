@@ -79,6 +79,7 @@ L'ajout de clés de données encapsulées par KMS, la rotation, le déploiement 
 |---|---|---|
 | `FRONTEND_ORIGIN` | vide | Origine du frontend visitée par les utilisateurs ; utilisée pour CORS, les cookies et les liens d'invitation |
 | `MULTICA_APP_URL` | se rabat sur `FRONTEND_ORIGIN` | URL web accessible aux utilisateurs ; utilisée par les URL de connexion du CLI et de liaison de compte |
+| `MULTICA_CANONICAL_APP_ORIGIN` | vide | Origine publique du navigateur pour les liens et les valeurs `MULTICA_APP_URL` dans les commentaires et les cartes de question des agents. Si elle est définie, les autres origines configurées par `MULTICA_APP_URL` ou `FRONTEND_ORIGIN` sont refusées à la création. |
 | `MULTICA_PUBLIC_URL` | vide | URL publique de l'API ; utilisée pour les URL de webhook et les instructions de connexion des runtimes |
 | `MULTICA_DAEMON_SERVER_URL` | se rabat sur `MULTICA_PUBLIC_URL`, puis sur `MULTICA_APP_URL` / `FRONTEND_ORIGIN` | URL du serveur que le processus API insère dans `multica setup self-host` ; définissez-la lorsque les daemons joignent l'API via une URL différente de l'URL publique des webhooks |
 | `CORS_ALLOWED_ORIGINS` | se rabat sur `FRONTEND_ORIGIN` | Origines navigateur autorisées, séparées par des virgules ; s’appliquent à la fois au CORS HTTP et à la vérification d’origine WebSocket. Une fois définie, elle remplace `FRONTEND_ORIGIN` : incluez aussi l’origine du frontend |
