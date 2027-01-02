@@ -455,15 +455,14 @@ export function useSettingsSearchIndex(
         keywords: [enSettings.access.tabs.tokens, "personal access tokens"],
       },
       // Workspace
-      { tab: "workspace", anchor: "workspace-stop", title: tr(($) => $.workspace_stop.title) },
-      { tab: "workspace", anchor: "name", title: tr(($) => $.workspace.name_label) },
-      { tab: "workspace", anchor: "description", title: tr(($) => $.workspace.description_label) },
       {
         tab: "workspace",
-        anchor: "dispatch-pause",
-        title: tr(($) => $.dispatch_pause.title),
-        description: tr(($) => $.dispatch_pause.description),
+        anchor: "agent-runs",
+        title: tr(($) => $.agent_runs.title),
+        keywords: [tr(($) => $.workspace_stop.title), tr(($) => $.dispatch_pause.title), "pause", "stop"],
       },
+      { tab: "workspace", anchor: "name", title: tr(($) => $.workspace.name_label) },
+      { tab: "workspace", anchor: "description", title: tr(($) => $.workspace.description_label) },
       {
         tab: "workspace",
         anchor: "context",

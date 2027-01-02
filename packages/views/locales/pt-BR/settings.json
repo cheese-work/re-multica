@@ -3056,6 +3056,24 @@
       "properties": "Propriedades"
     }
   },
+  "agent_runs": {
+    "pause": "Pausar execuções automáticas",
+    "pause_hint": "Bloqueia novas execuções automáticas. Execuções na fila e @menções ainda iniciam.",
+    "title": "Execuções de agentes",
+    "running": "Em execução",
+    "running_hint": "Os agentes podem iniciar novos trabalhos.",
+    "paused": "Execuções automáticas pausadas",
+    "stopped": "Tudo interrompido",
+    "open": "Pausar ou interromper…",
+    "stop_open": "Interromper tudo…",
+    "stop": "Interromper tudo",
+    "stop_confirm": "Interromper com chave de acesso",
+    "allow": "Permitir com chave de acesso",
+    "stop_hint": "As execuções em andamento terminam. A interrupção continua até um proprietário ou administrador desativá-la.",
+    "allow_hint": "Desativar a interrupção libera a fila e as leituras dos conectores.",
+    "pause_kept": "A pausa automática continua ativa.",
+    "passkey_cancelled": "Chave de acesso cancelada. Nada mudou."
+  },
   "workspace_stop": {
     "title": "Bloquear novas execuções e leituras de conectores",
     "off": "O bloqueio está desativado",

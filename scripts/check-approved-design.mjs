@@ -10,7 +10,7 @@ const screens = {
   ],
   "one-app": [
     /^packages\/views\/projects\/components\/(?:one-app|project-access)\.tsx$/,
-    /^packages\/views\/settings\/components\/workspace-stop-section\.tsx$/,
+    /^packages\/views\/settings\/components\/(?:workspace-stop-section|agent-runs-section|dispatch-pause-fields)\.tsx$/,
   ],
   "approval-waiting-remind": [/\/config-approval-card\.tsx$/],
   "google-analytics": [/^packages\/views\/apps\/components\/apps-page\.tsx$/],

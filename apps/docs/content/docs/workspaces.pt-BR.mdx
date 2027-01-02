@@ -40,13 +40,13 @@ Depois que o prefixo de tarefas muda, todas as tarefas passam imediatamente a us
 
 ## Parar novas execuções e leituras de conectores [#workspace-stop]
 
-Em **Configurações → Workspace**, proprietários e administradores podem ativar ou desativar a parada com uma chave de acesso. Enquanto a parada está ativa, o workspace recusa novas execuções manuais e automáticas e leituras de conectores. Execuções já enviadas ao runtime podem terminar. Proprietários e administradores podem ver quais execuções ainda estão terminando entre aquelas a que têm acesso. Outros membros podem ver o status.
+Em **Configurações → Geral → Execuções de agentes**, proprietários e administradores podem ativar ou desativar a parada com uma chave de acesso. Enquanto a parada está ativa, o workspace recusa novas execuções manuais e automáticas e leituras de conectores. Execuções já enviadas ao runtime podem terminar. Proprietários e administradores podem ver quais execuções ainda estão terminando entre aquelas a que têm acesso. Outros membros podem ver o status.
 
 Desativar a parada permite novas execuções e leituras, conforme os demais controles do workspace.
 
 ## Pausar execuções de agentes [#pause-agent-runs]
 
-`owner` e `admin` podem pausar as execuções em **Configurações → Workspace**, com um motivo opcional e um fim: até retomar, 1 hora, 4 horas ou amanhã às 09:00 (horário local). Todos no workspace (exceto convidados) veem um aviso enquanto a pausa estiver ativa.
+`owner` e `admin` podem pausar as execuções em **Configurações → Geral → Execuções de agentes**, com um motivo opcional e um fim: até retomar, 1 hora, 4 horas ou amanhã às 09:00 (horário local). Todos no workspace (exceto convidados) veem um aviso enquanto a pausa estiver ativa.
 
 A pausa recusa novas execuções automáticas, inclusive a que a atribuição de uma issue iniciaria. Execuções em andamento ou na fila não são interrompidas. A `@menção` ou o “acordar agora” de uma pessoa ainda funciona. Despertares únicos, e o que segue a conclusão de sub-issues ou bloqueios, são mantidos e tentados novamente; as demais execuções recusadas são ignoradas e não são feitas depois.
 

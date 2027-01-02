@@ -3059,6 +3059,24 @@
       "properties": "Propriétés"
     }
   },
+  "agent_runs": {
+    "pause": "Mettre en pause les exécutions automatiques",
+    "pause_hint": "Bloque les nouvelles exécutions automatiques. Les exécutions en file et les @mentions continuent de démarrer.",
+    "title": "Exécutions des agents",
+    "running": "En cours",
+    "running_hint": "Les agents peuvent commencer de nouvelles tâches.",
+    "paused": "Exécutions automatiques en pause",
+    "stopped": "Tout est arrêté",
+    "open": "Mettre en pause ou arrêter…",
+    "stop_open": "Tout arrêter…",
+    "stop": "Tout arrêter",
+    "stop_confirm": "Arrêter avec une clé d’accès",
+    "allow": "Autoriser avec une clé d’accès",
+    "stop_hint": "Les exécutions en cours se terminent. L’arrêt reste actif jusqu’à ce qu’un propriétaire ou un administrateur le désactive.",
+    "allow_hint": "Lever l’arrêt débloque la file et les lectures des connecteurs.",
+    "pause_kept": "La pause automatique reste active.",
+    "passkey_cancelled": "Clé d’accès annulée. Rien n’a changé."
+  },
   "workspace_stop": {
     "title": "Bloquer les nouvelles exécutions et lectures des connecteurs",
     "off": "Le blocage est désactivé",

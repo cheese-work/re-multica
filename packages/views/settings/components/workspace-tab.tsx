@@ -50,8 +50,7 @@ import type { Workspace } from "@multica/core/types";
 import { AvatarUploadControl } from "../../common/avatar-upload-control";
 import { useNavigation } from "../../navigation";
 import { DaemonMirrorSection } from "./daemon-mirror-section";
-import { WorkspaceStopSection } from "./workspace-stop-section";
-import { DispatchPauseSection } from "./dispatch-pause-section";
+import { AgentRunsSection } from "./agent-runs-section";
 import { privateProjectOverviewOptions } from "@multica/core/projects/queries";
 import { daemonMirrorOptions } from "@multica/core/runtimes";
 import { PrivateProjectsSection } from "./private-projects-section";
@@ -361,10 +360,6 @@ export function WorkspaceTab() {
         />
       }
     >
-      {membersFetched && user?.id ? (
-        <WorkspaceStopSection key={`${workspace.id}:${user.id}:${canManageWorkspace}`}
-          workspace={workspace} viewerId={user.id} canManage={canManageWorkspace} />
-      ) : null}
       {readOnly ? <SettingsReadOnlyNotice wsId={workspace.id} /> : null}
       <SettingsSection>
         <SettingsCard>
@@ -499,7 +494,10 @@ export function WorkspaceTab() {
         </SettingsCard>
       </SettingsSection>
 
-      {membersFetched ? <DispatchPauseSection workspace={workspace} canManage={canManageWorkspace} /> : null}
+      {membersFetched && user?.id ? (
+        <AgentRunsSection key={`${workspace.id}:${user.id}:${canManageWorkspace}`}
+          workspace={workspace} viewerId={user.id} canManage={canManageWorkspace} />
+      ) : null}
 
       <SettingsSection
         anchor="context"

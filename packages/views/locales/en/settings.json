@@ -3056,6 +3056,24 @@
       "properties": "Properties"
     }
   },
+  "agent_runs": {
+    "pause": "Pause automatic runs",
+    "pause_hint": "Blocks new automatic runs. Queued runs and @mentions still start.",
+    "title": "Agent runs",
+    "running": "Running",
+    "running_hint": "Agents can start new work.",
+    "paused": "Automatic runs paused",
+    "stopped": "Everything stopped",
+    "open": "Pause or stop...",
+    "stop_open": "Stop everything...",
+    "stop": "Stop everything",
+    "stop_confirm": "Stop with passkey",
+    "allow": "Allow with passkey",
+    "stop_hint": "Runs already at work finish. Stop stays on until an owner or admin turns it off.",
+    "allow_hint": "Clearing Stop releases queued runs and connector reads.",
+    "pause_kept": "The automatic pause stays set.",
+    "passkey_cancelled": "Passkey cancelled. Nothing changed."
+  },
   "workspace_stop": {
     "title": "Stop new runs and connector reads",
     "off": "Stop is off",

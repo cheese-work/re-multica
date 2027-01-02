@@ -3029,6 +3029,24 @@
       "properties": "自訂屬性"
     }
   },
+  "agent_runs": {
+    "pause": "暫停自動執行",
+    "pause_hint": "阻擋新的自動執行。排隊工作和 @提及仍可啟動。",
+    "title": "代理程式執行",
+    "running": "執行中",
+    "running_hint": "代理程式可以開始新工作。",
+    "paused": "自動執行已暫停",
+    "stopped": "已全部停止",
+    "open": "暫停或停止…",
+    "stop_open": "停止全部…",
+    "stop": "停止全部",
+    "stop_confirm": "使用通行密鑰停止",
+    "allow": "使用通行密鑰放行",
+    "stop_hint": "執行中的工作會繼續完成。停止狀態將持續到擁有者或管理員解除。",
+    "allow_hint": "解除停止後將放行排隊工作和連接器讀取。",
+    "pause_kept": "自動執行仍保持暫停。",
+    "passkey_cancelled": "已取消通行密鑰驗證，未做任何變更。"
+  },
   "workspace_stop": {
     "title": "停止新的執行和連接器讀取",
     "off": "停止開關已關閉",
