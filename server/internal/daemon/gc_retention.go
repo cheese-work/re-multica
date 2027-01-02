@@ -28,9 +28,8 @@ func (s *gcStats) keepCheckout(checkout workdirCheckoutInfo) {
 }
 
 func (d *Daemon) logGCRetention(ctx context.Context, stats *gcStats) {
-	seen := make(map[inodeKey]struct{})
-	kept := stats.retainedBytes(ctx, seen)
-	kept["loose"] = d.looseRetentionBytes(ctx, stats.inactiveTaskDirs, seen)
+	kept := stats.retainedBytes(ctx)
+	kept["loose"] = d.looseRetentionBytes(ctx, stats.inactiveTaskDirs)
 	free, _, known := d.diskSpace()
 	d.logger.Info("gc: retention",
 		"retained_bytes", kept,
@@ -39,7 +38,7 @@ func (d *Daemon) logGCRetention(ctx context.Context, stats *gcStats) {
 	)
 }
 
-func (s *gcStats) retainedBytes(ctx context.Context, seen map[inodeKey]struct{}) map[string]int64 {
+func (s *gcStats) retainedBytes(ctx context.Context) map[string]int64 {
 	totals := map[string]int64{
 		"active": 0, "nested_checkout": 0, "tracked": 0,
 		"undetermined": 0, "unpushed_or_dirty": 0, "unrecognized_cache_child": 0,
@@ -48,28 +47,35 @@ func (s *gcStats) retainedBytes(ctx context.Context, seen map[inodeKey]struct{})
 	for path := range s.retained {
 		paths = append(paths, path)
 	}
-	// Give more specific decisions precedence. Ancestor walks skip already
-	// accounted subtrees, and all paths share a hardlink set.
+	// Descendants sort after their ancestor. Attribute each descendant first
+	// and subtract its full size from its closest recorded ancestor.
 	slices.Sort(paths)
+	covered := make(map[string]int64)
 	for _, path := range slices.Backward(paths) {
 		if ctx.Err() != nil {
 			break
 		}
-		size, err := gcDirSize(ctx, path, seen, func(child string) bool {
-			return child != path && s.retained[child] != ""
-		})
+		size, err := dirSizeContext(ctx, path)
 		if err != nil {
 			break
 		}
-		totals[s.retained[path]] += size
+		totals[s.retained[path]] += max(0, size-covered[path])
+		for parent := filepath.Dir(path); parent != path; parent = filepath.Dir(path) {
+			if _, recorded := s.retained[parent]; recorded {
+				covered[parent] += size
+				break
+			}
+			path = parent
+		}
 	}
 	return totals
 }
 
 // looseRetentionBytes measures allocated bytes like du, after the deletion
 // decisions have been applied. It never adds a GC candidate.
-func (d *Daemon) looseRetentionBytes(ctx context.Context, tasks []string, seen map[inodeKey]struct{}) int64 {
+func (d *Daemon) looseRetentionBytes(ctx context.Context, tasks []string) int64 {
 	matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, nil)
+	seen := make(map[inodeKey]struct{})
 	var total int64
 	for _, task := range tasks {
 		if ctx.Err() != nil {
@@ -122,28 +128,17 @@ func (d *Daemon) looseRetentionBytes(ctx context.Context, tasks []string, seen m
 					return nil
 				}
 				physical := readFilePhysicalMeta(info, name)
-				if markGCInode(seen, physical) {
-					total += physical.allocatedBytes
+				if physical.valid && physical.ino != 0 && physical.nlink > 1 && info.Mode().IsRegular() {
+					key := inodeKey{dev: physical.dev, ino: physical.ino}
+					if _, exists := seen[key]; exists {
+						return nil
+					}
+					seen[key] = struct{}{}
 				}
+				total += physical.allocatedBytes
 				return nil
 			})
 		}
 	}
 	return total
-}
-
-func countGCInode(seen map[inodeKey]struct{}, info os.FileInfo, path string) bool {
-	return seen == nil || markGCInode(seen, readFilePhysicalMeta(info, path))
-}
-
-func markGCInode(seen map[inodeKey]struct{}, meta filePhysicalMeta) bool {
-	if !meta.valid || meta.ino == 0 || meta.nlink <= 1 {
-		return true
-	}
-	key := inodeKey{dev: meta.dev, ino: meta.ino}
-	if _, found := seen[key]; found {
-		return false
-	}
-	seen[key] = struct{}{}
-	return true
 }

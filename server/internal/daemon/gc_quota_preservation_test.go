@@ -156,34 +156,3 @@ func TestGCQuotaPreservesGitWorkAtDifferentDepths(t *testing.T) {
 		}
 	}
 }
-
-func TestGCQuotaAndRetentionCountHardlinksOnce(t *testing.T) {
-	d := newGCTestDaemon(t, http.NewServeMux())
-	task := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
-		Kind: execenv.GCKindIssue, IssueID: "issue1", TaskID: "task1", WorkspaceID: "ws1", CompletedAt: time.Now(),
-	})
-	checkout := filepath.Join(task, "workdir", "repo")
-	seed := createGCGitRepo(t)
-	runGitForGC(t, "", "clone", seed, checkout)
-	useLiveGCOrigin(t, checkout)
-	source := filepath.Join(checkout, ".git", "fixture")
-	const size = 64 << 10
-	if err := os.WriteFile(source, make([]byte, size), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(d.cfg.WorkspacesRoot, ".fixture-hardlink")
-	if err := os.Link(source, other); err != nil {
-		t.Skipf("hardlinks unavailable: %v", err)
-	}
-
-	stats := &gcStats{retained: map[string]string{checkout: "undetermined", filepath.Dir(source): "tracked", other: "active"}}
-	kept := stats.retainedBytes(t.Context(), make(map[inodeKey]struct{}))
-	if got, want := kept["undetermined"]+kept["tracked"]+kept["active"], dirSize(checkout); got != want {
-		t.Fatalf("retained bytes = %d, want %d", got, want)
-	}
-	limit := dirSize(d.cfg.WorkspacesRoot) - size
-	d.enforceDiskQuota(t.Context(), d.cfg.WorkspacesRoot, newGCRunContext(false, limit, nil), stats)
-	if _, err := os.Stat(checkout); err != nil {
-		t.Fatalf("quota evicted checkout under unique-byte limit: %v", err)
-	}
-}

@@ -127,10 +127,6 @@ func (d *Daemon) runGC(ctx context.Context) {
 
 // runGCWithContext runs one GC cycle and returns the bytes it reclaimed.
 func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
-	pass := newGCOriginPass(d)
-	defer pass.close()
-	defer pass.warn()
-	ctx = context.WithValue(ctx, gcOriginPassKey{}, pass)
 	dryRun := rc != nil && rc.dryRun
 	stats := &gcStats{byPattern: map[string]int{}}
 	if !dryRun {
@@ -2131,22 +2127,12 @@ func dirSize(root string) int64 {
 }
 
 func dirSizeContext(ctx context.Context, root string) (int64, error) {
-	return gcDirSize(ctx, root, nil, nil)
-}
-
-func gcDirSize(ctx context.Context, root string, seen map[inodeKey]struct{}, skip func(string) bool) (int64, error) {
 	var total int64
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(_ string, entry os.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return context.Cause(ctx)
 		}
 		if err != nil {
-			return nil
-		}
-		if skip != nil && skip(path) {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if entry.Type()&linkedDirModes != 0 {
@@ -2162,7 +2148,7 @@ func gcDirSize(ctx context.Context, root string, seen map[inodeKey]struct{}, ski
 		if infoErr != nil {
 			return nil
 		}
-		if info.Mode().IsRegular() && countGCInode(seen, info, path) {
+		if info.Mode().IsRegular() {
 			total += info.Size()
 		}
 		return nil

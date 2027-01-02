@@ -237,24 +237,21 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 		return
 	}
 
-	measure := func() (int64, error) {
-		trash := filepath.Join(root, gcTrashDirName)
-		return gcDirSize(ctx, root, make(map[inodeKey]struct{}), func(path string) bool {
-			if path == trash {
-				return true
-			}
-			if !rc.dryRun {
-				return false
-			}
-			_, artifact := rc.dryRunArtifactByte[path]
-			return artifact || rc.plannedRemovedDirs[path] || rc.plannedCheckouts[path]
-		})
-	}
-	currentBytes, err := measure()
+	totalBytes, err := dirSizeContext(ctx, root)
 	if err != nil {
 		return
 	}
-
+	// In dry-run mode, subtract bytes already planned for removal during the
+	// regular TTL pass so quota evaluation sees the post-GC footprint.
+	currentBytes := totalBytes
+	if rc.dryRun {
+		if rc.report != nil {
+			currentBytes -= rc.report.TotalBytesReclaimed
+			if currentBytes < 0 {
+				currentBytes = 0
+			}
+		}
+	}
 	// A low disk tightens the ceiling by what this cycle has yet to free, so
 	// the same tiers reclaim inactive task state before the disk fills rather
 	// than only once the root outgrows its quota. A disabled quota (handled
@@ -290,20 +287,9 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 		"dry_run", rc.dryRun,
 	)
 
-	// Per-removal byte reports can include links that remain elsewhere.
-	// Reconcile the estimate against the unique footprint at the stopping point.
-	reached := func() bool {
-		if currentBytes > rc.maxBytes {
-			return false
-		}
-		var err error
-		currentBytes, err = measure()
-		return err != nil || currentBytes <= rc.maxBytes
-	}
-
 	// Tier 1: terminal task directories.
 	for _, c := range candidates {
-		if ctx.Err() != nil || reached() {
+		if ctx.Err() != nil || currentBytes <= rc.maxBytes {
 			return
 		}
 		if rc.plannedRemovedDirs[c.taskDir] || !c.isTerminal {
@@ -327,7 +313,7 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 	matcher := newArtifactMatcher(d.cfg.GCArtifactPatterns, execenv.ManagedReclaimableArtifactSubpaths())
 	managedOnlyMatcher := newArtifactMatcher(nil, execenv.ManagedReclaimableArtifactSubpaths())
 	for _, c := range candidates {
-		if ctx.Err() != nil || reached() {
+		if ctx.Err() != nil || currentBytes <= rc.maxBytes {
 			return
 		}
 		if rc.plannedRemovedDirs[c.taskDir] {
@@ -345,7 +331,7 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 
 	// Tier 3: clean unchanged or merged worktrees.
 	for _, c := range candidates {
-		if ctx.Err() != nil || reached() {
+		if ctx.Err() != nil || currentBytes <= rc.maxBytes {
 			return
 		}
 		if rc.plannedRemovedDirs[c.taskDir] || (c.meta != nil && c.meta.LocalDirectory) {
@@ -353,13 +339,13 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 		}
 		freed := d.evictQuotaCheckouts(ctx, c.taskDir, rc, stats, func(s checkoutGitState) bool {
 			return s == checkoutStateUnchanged || s == checkoutStateMerged
-		}, "disk quota LRU tier 3", &currentBytes, reached)
+		}, "disk quota LRU tier 3", &currentBytes)
 		_ = freed
 	}
 
 	// Tier 4: oldest-idle inactive clean worktrees with no unpushed commits.
 	for _, c := range candidates {
-		if ctx.Err() != nil || reached() {
+		if ctx.Err() != nil || currentBytes <= rc.maxBytes {
 			return
 		}
 		if rc.plannedRemovedDirs[c.taskDir] || (c.meta != nil && c.meta.LocalDirectory) {
@@ -367,7 +353,7 @@ func (d *Daemon) enforceDiskQuota(ctx context.Context, root string, rc *gcRunCon
 		}
 		freed := d.evictQuotaCheckouts(ctx, c.taskDir, rc, stats, func(s checkoutGitState) bool {
 			return s == checkoutStatePushedUnmerged
-		}, "disk quota LRU tier 4", &currentBytes, reached)
+		}, "disk quota LRU tier 4", &currentBytes)
 		_ = freed
 	}
 }
@@ -526,8 +512,8 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 	return bytes
 }
 
-func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gcRunContext, stats *gcStats, match func(checkoutGitState) bool, tierLabel string, currentBytes *int64, reached func() bool) int64 {
-	if ctx.Err() != nil || reached() {
+func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gcRunContext, stats *gcStats, match func(checkoutGitState) bool, tierLabel string, currentBytes *int64) int64 {
+	if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
 		return 0
 	}
 	var release func()
@@ -553,7 +539,7 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 	checkouts, _ := inspectTaskWorkdirCheckouts(ctx, taskDir)
 	var totalFreed int64
 	for _, c := range checkouts {
-		if ctx.Err() != nil || reached() {
+		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
 			break
 		}
 		retryUnpushed := c.State == checkoutStateUnpushed && match(checkoutStatePushedUnmerged)
