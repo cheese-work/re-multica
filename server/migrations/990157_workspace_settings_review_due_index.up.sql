@@ -1,0 +1,1 @@
+CREATE INDEX CONCURRENTLY IF NOT EXISTS agent_config_proposal_review_due ON agent_config_proposal (review_next_at, id) WHERE status = 'pending' AND review_verdict IS NULL AND review_next_at IS NOT NULL;

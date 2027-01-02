@@ -5408,6 +5408,14 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			if failure := h.rejectClaimOnWorkspaceMismatch(r.Context(), task, resp.WorkspaceID, runtimeID, runtimeWorkspaceID, true); failure != nil {
 				return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, failure
 			}
+			if qc.ConfigReview != "" {
+				if !workspaceSettingsReviewEnabled() || !task.ForceFreshSession || !requestHasClientCapability(r, protocol.DaemonCapabilityConfigReview) {
+					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,
+						h.cancelClaimedTaskBeforeLaunch(r.Context(), task, "", "config_review_unavailable", "configuration review unavailable")
+				}
+				resp.ConfigReview, resp.QuickCreatePrompt, resp.ThreadName = true, workspaceSettingsReviewPrompt, "Workspace settings review"
+				resp.Agent.CustomArgs, resp.Agent.CustomEnv, resp.Agent.RuntimeConfig = nil, nil, nil
+			}
 			if qc.CodeVerification {
 				if !h.codeVerificationEnabled(r.Context()) || !requestHasClientCapability(r, protocol.DaemonCapabilityCodeVerificationV1) {
 					return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount,

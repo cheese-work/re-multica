@@ -14,6 +14,7 @@ import (
 
 func TestIssueContextProposalOwnerToken(t *testing.T) {
 	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "issue-context-test")
+	t.Setenv("MULTICA_WORKSPACE_SETTINGS_REVIEW", "true")
 	owner, _ := newTwoFactorUser(t)
 	dbfx.Member(t, testWorkspaceID, owner, "owner")
 	member, _ := newTwoFactorUser(t)

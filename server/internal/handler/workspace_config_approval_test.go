@@ -7,11 +7,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func TestWorkspaceConfigWaitsForIndependentReview(t *testing.T) {
@@ -230,4 +234,233 @@ func TestProviderBrakeRequiresOwnerConfirmation(t *testing.T) {
         FROM workspace WHERE id=$1`, testWorkspaceID, f.targetID).Scan(&active); err != nil || !active {
 		t.Fatalf("confirmed brake did not hold the agent: %v, %v", active, err)
 	}
+}
+
+func TestWorkspaceConfigStoresReviewIntentOnce(t *testing.T) {
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "review-intent")
+	t.Setenv("MULTICA_WORKSPACE_SETTINGS_REVIEW", "true")
+	f := newProposalFixture(t)
+	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id=$1", f.taskID)
+	for _, status := range []int{http.StatusCreated, http.StatusOK} {
+		r := withURLParam(f.request(`{"context":"New context","reason":"Update context","request_key":"one"}`), "id", testWorkspaceID)
+		r = r.WithContext(middleware.WithPrincipal(r.Context(),
+			middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: testUserID}))
+		testutil.Call(t, testHandler.CreateWorkspaceConfigProposal, r).Want(status)
+	}
+	var count int
+	err := testPool.QueryRow(t.Context(), `SELECT count(*) FROM agent_config_proposal p
+		WHERE p.task_id=$1 AND to_jsonb(p)->>'review_next_at' IS NOT NULL`, f.taskID).Scan(&count)
+	if err != nil || count != 1 {
+		t.Fatalf("want one persisted review intent, got %d (%v)", count, err)
+	}
+}
+
+func TestReviewedWorkspaceSettingsPasskey(t *testing.T) {
+	enablePasskeys(t)
+	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "reviewed-workspace")
+	t.Setenv("MULTICA_WORKSPACE_SETTINGS_REVIEW", "true")
+	f := newProposalFixture(t)
+	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id=$1", f.taskID)
+	dbfx.Exec(t, "UPDATE workspace SET context='original' WHERE id=$1", testWorkspaceID)
+	dbfx.Cleanup(t, "UPDATE workspace SET context=NULL WHERE id=$1", testWorkspaceID)
+	owner, email := newTwoFactorUser(t)
+	dbfx.Member(t, testWorkspaceID, owner, "owner")
+	key, _ := enrollPasskey(t, owner, email)
+	session, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{"sid": "review-owner"}).SignedString(auth.JWTSecret())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	propose := func(ctx string) string {
+		r := withURLParam(f.request(`{"context":"`+ctx+`","reason":"Update context"}`), "id", testWorkspaceID)
+		r = r.WithContext(middleware.WithPrincipal(r.Context(),
+			middleware.Principal{CredentialType: middleware.CredentialTaskToken, UserID: testUserID}))
+		proposal, _ := proposalChanges(t, testutil.Call(t, testHandler.CreateWorkspaceConfigProposal, r).Want(http.StatusCreated))
+		return proposal.ID
+	}
+	id := propose("revised")
+	ownerCall := func(fn http.HandlerFunc, proposal string, body any) *testutil.Response {
+		r := withURLParams(sessionRequest(owner, http.MethodPost, "/", body), "id", testWorkspaceID, "proposalId", proposal)
+		r.Header.Set("Authorization", "Bearer "+session)
+		r.Header.Set("X-Workspace-ID", testWorkspaceID)
+		r = r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()),
+			middleware.Principal{CredentialType: middleware.CredentialSessionBearer, UserID: owner, Client: auth.SessionClientLogin}))
+		return testutil.Call(t, fn, r)
+	}
+	waiting := func(proposal string) {
+		t.Helper()
+		for _, handler := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval} {
+			got := ownerCall(handler, proposal, nil).Want(http.StatusConflict)
+			if !strings.Contains(got.Body.String(), workspaceSettingsWaiting) {
+				t.Fatalf("expected waiting, got %s", got.Body)
+			}
+		}
+		var state string
+		dbfx.QueryRow(t, "SELECT context FROM workspace WHERE id=$1", testWorkspaceID).Scan(&state)
+		if state != "original" {
+			t.Fatalf("proposal changed the workspace while waiting: %q", state)
+		}
+	}
+	dispatch := func() {
+		t.Helper()
+		if err := testHandler.routeWorkspaceSettingsReviews(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assignment := func() string {
+		t.Helper()
+		var task string
+		err := testPool.QueryRow(t.Context(), "SELECT coalesce(review_task_id::text,'') FROM agent_config_proposal WHERE id=$1", id).Scan(&task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	receipt := func(task, runtime string, resumed bool) {
+		t.Helper()
+		dbfx.Exec(t, `INSERT INTO task_context_receipt(task_id,workspace_id,receipt)
+			VALUES ($1,$2,jsonb_build_object('schema_version',1,'runtime',$3::text,'resumed_session',$4::bool))
+			ON CONFLICT (task_id) DO UPDATE SET receipt=excluded.receipt`, task, testWorkspaceID, runtime, resumed)
+	}
+	waiting(id)
+	dispatch()
+	if assignment() != "" {
+		t.Fatal("unknown author lab was dispatched")
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET started_at=now() WHERE id=$1", f.taskID)
+	receipt(f.taskID, "codex", false)
+	dbfx.Cleanup(t, "DELETE FROM task_context_receipt WHERE task_id=$1", f.taskID)
+	dbfx.Exec(t, "UPDATE agent_config_proposal SET review_next_at=now() WHERE id=$1", id)
+	dispatch()
+	if assignment() != "" {
+		t.Fatal("proposal was dispatched without an eligible runtime")
+	}
+	dbfx.Exec(t, `UPDATE agent_runtime SET metadata='{"capabilities":["workspace-config-review-v1"]}' WHERE id=$1`, f.claudeRuntime)
+	reviewer := dbfx.Agent(t, "independent-workspace-reviewer", f.claudeRuntime)
+	dbfx.Exec(t, "UPDATE agent_config_proposal SET review_next_at=now() WHERE id=$1", id)
+	dispatch()
+	reviewTask := assignment()
+	if reviewTask == "" {
+		t.Fatal("a newly eligible reviewer was not dispatched")
+	}
+	dbfx.Cleanup(t, "DELETE FROM agent_task_queue WHERE id=$1", reviewTask)
+	dbfx.Cleanup(t, "DELETE FROM task_context_receipt WHERE task_id=$1", reviewTask)
+	dispatch()
+	var queued int
+	if err := testPool.QueryRow(t.Context(), "SELECT count(*) FROM agent_task_queue WHERE context->>'config_review'=$1 AND force_fresh_session", id).Scan(&queued); err != nil || queued != 1 || assignment() != reviewTask {
+		t.Fatalf("expected one fresh review, got %d (%v)", queued, err)
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running',started_at=now() WHERE id=$1", reviewTask)
+	mint := func(task, agent string) string {
+		t.Helper()
+		token, err := auth.GenerateAgentTaskToken()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = testHandler.Queries.CreateTaskToken(t.Context(), db.CreateTaskTokenParams{
+			TokenHash: auth.HashToken(token), TaskID: parseUUID(task), AgentID: parseUUID(agent),
+			WorkspaceID: parseUUID(testWorkspaceID), UserID: parseUUID(testUserID),
+			ExpiresAt: pgtype.Timestamptz{Valid: true, Time: time.Now().Add(time.Hour)},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		dbfx.Cleanup(t, "DELETE FROM task_token WHERE task_id=$1", task)
+		return token
+	}
+	reviewerToken := mint(reviewTask, reviewer)
+	filerToken := mint(f.taskID, f.requesterID)
+	authenticated := middleware.Auth(testHandler.Queries, nil, nil)
+	review := func(method, ws, task string, body any) *testutil.Response {
+		token := reviewerToken
+		if task == f.taskID {
+			token = filerToken
+		}
+		path := "/api/workspaces/" + ws + "/config-review"
+		r := withURLParam(testutil.JSONRequest(method, path, body), "id", ws)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Workspace-ID", ws)
+		return testutil.Call(t, authenticated(http.HandlerFunc(testHandler.WorkspaceSettingsReview)).ServeHTTP, r)
+	}
+	req := testutil.JSONRequest(http.MethodPost, "/api/issues", nil)
+	req.Header.Set("Authorization", "Bearer "+reviewerToken)
+	testutil.Call(t, authenticated(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("review credential reached an unrelated route")
+	})).ServeHTTP, req).Want(http.StatusForbidden)
+
+	review(http.MethodGet, testWorkspaceID, f.taskID, nil).Want(http.StatusNotFound)
+	review(http.MethodGet, testWorkspaceID, reviewTask, nil).Want(http.StatusForbidden)
+	waiting(id)
+	receipt(reviewTask, "claude", true)
+	review(http.MethodGet, testWorkspaceID, reviewTask, nil).Want(http.StatusForbidden)
+	waiting(id)
+	receipt(reviewTask, "unproven", false)
+	review(http.MethodGet, testWorkspaceID, reviewTask, nil).Want(http.StatusForbidden)
+	waiting(id)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", reviewTask, f.codexRuntime)
+	receipt(reviewTask, "codex", false)
+	review(http.MethodGet, testWorkspaceID, reviewTask, nil).Want(http.StatusForbidden)
+	waiting(id)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", reviewTask, f.claudeRuntime)
+	receipt(reviewTask, "claude", false)
+	input := review(http.MethodGet, testWorkspaceID, reviewTask, nil).Want(http.StatusOK).Map()
+	if !strings.Contains(string(mustJSONForReviewTest(t, input["changes"])), "revised") {
+		t.Fatalf("review did not return the stored change: %v", input)
+	}
+	digest := input["digest"].(string)
+	pass := map[string]string{"digest": digest, "decision": "pass"}
+	review(http.MethodPost, testWorkspaceID, reviewTask, map[string]string{"digest": strings.Repeat("0", 64), "decision": "pass"}).Want(http.StatusBadRequest)
+	waiting(id)
+	review(http.MethodPost, "ffffffff-ffff-4fff-bfff-ffffffffffff", reviewTask, pass).Want(http.StatusForbidden)
+	waiting(id)
+	review(http.MethodPost, testWorkspaceID, reviewTask, pass).Want(http.StatusOK)
+	another := propose("alternative")
+	waiting(another)
+	dbfx.Exec(t, `UPDATE agent_config_proposal
+		SET review_verdict=jsonb_set(review_verdict,'{expires_at}',to_jsonb(now()-interval '1 second')) WHERE id=$1`, id)
+	waiting(id)
+	dbfx.Exec(t, `UPDATE agent_config_proposal SET review_verdict=jsonb_set(review_verdict,'{expires_at}',to_jsonb(expires_at)) WHERE id=$1`, id)
+
+	// Try the reviewed digest against a new base. Neither handler may consume
+	// an assertion or make any change when the saved revision is stale.
+	dbfx.Exec(t, "UPDATE workspace SET context='changed base' WHERE id=$1", testWorkspaceID)
+	for _, h := range []http.HandlerFunc{testHandler.BeginConfigApproval, testHandler.ApplyConfigApproval} {
+		if got := ownerCall(h, id, nil).Want(http.StatusConflict); !strings.Contains(got.Body.String(), "no longer current") {
+			t.Fatalf("stale revision response = %s", got.Body)
+		}
+	}
+	dbfx.Exec(t, "UPDATE workspace SET context='original' WHERE id=$1", testWorkspaceID)
+
+	var ceremony passkeyCeremony
+	ownerCall(testHandler.BeginConfigApproval, id, nil).Want(http.StatusOK).JSON(&ceremony)
+	proof := map[string]any{"ceremony": ceremony.Ceremony, "credential": key.get(t, ceremony.Options)}
+	receipts := make(chan *testutil.Response, 2)
+	for range 2 {
+		go func() {
+			receipts <- ownerCall(testHandler.ApplyConfigApproval, id, proof)
+		}()
+	}
+	first := (<-receipts).Want(http.StatusOK).Body.String()
+	second := (<-receipts).Want(http.StatusOK).Body.String()
+	if replay := ownerCall(testHandler.ApplyConfigApproval, id, nil).Want(http.StatusOK).Body.String(); first != replay {
+		t.Fatalf("lost-response retry returned a different receipt: %s", replay)
+	}
+	if first != second {
+		t.Fatalf("Apply retry did not return the original receipt: %s / %s", first, second)
+	}
+	var state string
+	if err := testPool.QueryRow(t.Context(), "SELECT context FROM workspace WHERE id=$1", testWorkspaceID).Scan(&state); err != nil || state != "revised" {
+		t.Fatalf("workspace was not updated: %q (%v)", state, err)
+	}
+	ownerCall(testHandler.BeginConfigApproval, another, nil).Want(http.StatusConflict)
+	ownerCall(testHandler.ApplyConfigApproval, another, nil).Want(http.StatusConflict)
+}
+
+func mustJSONForReviewTest(t *testing.T, value any) []byte {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }

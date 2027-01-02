@@ -44,7 +44,7 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to read configuration proposal")
 		return
 	}
-	if locator.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(locator.Changes) {
+	if requiresWorkspaceSettingsReview(locator) && !workspaceSettingsReviewEnabled() {
 		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
 		return
 	}
@@ -126,6 +126,16 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 	task, ok := reviewConfigApprovalSource(w, r, q, tx, proposal, member, true, "configuration proposal not found")
 	if !ok {
 		return
+	}
+	if requiresWorkspaceSettingsReview(proposal) {
+		if proposal.Status == "applied" {
+			writeRecoveredAgentContinuationReceipt(w, r, q, proposal, task)
+			return
+		}
+		if !workspaceSettingsReviewAccepted(ctx, tx, proposal) {
+			writeError(w, http.StatusConflict, workspaceSettingsWaiting)
+			return
+		}
 	}
 	var settings approvedAgentSettings
 	var stored []workspaceRepoRef

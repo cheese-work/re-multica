@@ -587,7 +587,7 @@ func buildPromptBody(task Task, provider string) string {
 }
 
 func buildPromptBodyWithOptions(task Task, provider string, opts promptOpts) string {
-	if task.CodeVerification {
+	if task.CodeVerification || task.ConfigReview {
 		return task.QuickCreatePrompt
 	}
 	if !usableFirstTurnPack(task) {

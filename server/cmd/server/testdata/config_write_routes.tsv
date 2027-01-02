@@ -421,6 +421,7 @@ http	POST	/api/workspaces/	gated	CreateWorkspace
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/decide	gated	DecideCLIEnrollment
 http	POST	/api/workspaces/{id}/cli-login-code/enrollment/inspect	non-config	InspectCLIEnrollment
 http	POST	/api/workspaces/{id}/config-proposals	non-config	CreateWorkspaceConfigProposal
+http	POST	/api/workspaces/{id}/config-review	non-config	WorkspaceSettingsReview
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineWorkspaceConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginConfigApproval

@@ -282,6 +282,9 @@ func (h *Handler) saveAgentConfigProposal(r *http.Request, p db.CreateAgentConfi
 		})
 	}
 	var notices inbox.Deferred
+	if err == nil && code == http.StatusCreated && workspaceSettingsReviewEnabled() && requiresWorkspaceSettingsReview(row) {
+		_, err = tx.Exec(ctx, "UPDATE agent_config_proposal SET review_next_at=now() WHERE id=$1", row.ID)
+	}
 	if err == nil && code == http.StatusCreated && (p.Operation.String == agentProfileOperation ||
 		p.Operation.String == workspaceRepoAddOperation || p.Operation.String == machinePauseOperation ||
 		(p.Operation.String == workspaceSettingsOperation && providerBrakeOnly(p.Changes))) {

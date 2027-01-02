@@ -49,3 +49,41 @@ func TestConfigApprovalRendererCoverage(t *testing.T) {
 		t.Errorf("missing required card renderer for %s", agentProfileOperation)
 	}
 }
+
+// Workspace settings is covered by S0. Each other existing operation has an
+// explicit disposition until it adopts the independent review requirement.
+func TestConfigApprovalReviewCoverage(t *testing.T) {
+	dispositions := map[string]string{
+		workspaceSettingsOperation:    "required (provider limits alone are exempt)",
+		workspaceRepoAddOperation:     "S1",
+		agentTaskCapOperation:         "S1",
+		agentModelArgsOperation:       "S1",
+		agentModelArgsResendOperation: "S1",
+		agentRuntimeOrderOperation:    "S1",
+		agentProfileOperation:         "S1",
+		machinePauseOperation:         "S1",
+	}
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	operation := regexp.MustCompile(`\b\w+Operation\s*=\s*"([a-z0-9.-]+\.v[0-9]+)"`)
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		source, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, match := range operation.FindAllStringSubmatch(string(source), -1) {
+			if dispositions[match[1]] == "" {
+				t.Errorf("%s: %s needs an independent review disposition", name, match[1])
+			}
+			delete(dispositions, match[1])
+		}
+	}
+	if len(dispositions) != 0 {
+		t.Fatalf("review dispositions without a matching operation: %v", dispositions)
+	}
+}

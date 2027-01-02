@@ -2039,7 +2039,8 @@ func (s *TaskService) publishDeferredWorkflowHandoff(ctx context.Context, task d
 // onto the agent's Instructions, matching the behavior of issue-bound
 // tasks assigned to the squad.
 type QuickCreateContext struct {
-	CodeVerification bool `json:"code_verification,omitempty"`
+	CodeVerification bool   `json:"code_verification,omitempty"`
+	ConfigReview     string `json:"config_review,omitempty"`
 
 	Type          string   `json:"type"`
 	Prompt        string   `json:"prompt"`
@@ -6075,7 +6076,7 @@ func (s *TaskService) CompleteTaskWithTransition(ctx context.Context, taskID pgt
 	// new issue by querying for the most recent issue this agent created in
 	// the requester's workspace since the task started — more robust than
 	// parsing the agent's stdout for an identifier.
-	if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
+	if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification && qc.ConfigReview == "" {
 		s.notifyQuickCreateCompleted(ctx, task, qc, result)
 	}
 
@@ -6913,7 +6914,7 @@ func (s *TaskService) failTaskWithTransition(ctx context.Context, taskID pgtype.
 	// without losing their original prompt. Skipped when an auto-retry is
 	// pending — the new attempt will write its own outcome.
 	if retried == nil {
-		if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification {
+		if qc, ok := s.parseQuickCreateContext(task); ok && !qc.CodeVerification && qc.ConfigReview == "" {
 			attached, attachedErr := s.sourceContextAttachedByTask(ctx, task, qc)
 			switch {
 			case attachedErr != nil:

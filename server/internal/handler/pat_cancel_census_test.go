@@ -86,6 +86,7 @@ func TestPATCancellationWriterCensus(t *testing.T) {
 		handler/runtime_profile_binding.go:bindRuntimeProfileMachine
 		handler/runtime_sharing.go:applyRuntimeAccessRevocationWithOpts
 		handler/workspace_revoke.go:revokeMember
+		handler/workspace_settings_review.go:dispatchWorkspaceSettingsReview
 		service/chat_session_delete.go:deleteChatSession
 		service/issue_wakeup.go:Disable
 		service/issue_wakeup.go:StopClosedIssueWakeups
