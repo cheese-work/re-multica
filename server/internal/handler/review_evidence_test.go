@@ -402,10 +402,8 @@ func TestReviewRuntimeLockedDelayLimitsFallbackWrites(t *testing.T) {
 	testutil.Call(t, testHandler.StartTask, start).Want(http.StatusOK)
 }
 
-func TestReviewRuntimeNormalWaitClearsClaimSourceFailure(t *testing.T) {
+func TestReviewRuntimeWaitPreservesClaimSourceFailureUntilEvidenceLoads(t *testing.T) {
 	f := newReviewQueueFixture(t, 1, 0, 0)
-	t.Cleanup(func() { waitPrepared(t) })
-	dbfx.Exec(t, "UPDATE agent_task_queue SET trigger_evidence_kind='rerun' WHERE id=$1", f.review)
 	markDispatched := func() db.AgentTaskQueue {
 		dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched',dispatched_at=now(),not_before=NULL WHERE id=$1", f.review)
 		return f.task(t)
@@ -434,7 +432,35 @@ func TestReviewRuntimeNormalWaitClearsClaimSourceFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, _, err := testHandler.reviewRuntime(t.Context(), issue, task, reviewEvidenceForClaim); !errors.Is(err, errReviewEvidencePending) {
+		t.Fatalf("expected pending review evidence, got %v", err)
+	}
+	// Keep the background refresh from racing the assertions. Load evidence below.
+	if !testHandler.reviewEvidence.prepareOnce(task.ID) {
+		t.Fatal("review evidence preparation already started")
+	}
+	defer testHandler.reviewEvidence.prepared(task.ID)
+
 	failure := testHandler.checkReviewRuntime(t.Context(), issue, &task, reviewEvidenceForClaim)
+	if failure == nil || !failure.settled || failure.outcome != "review_runtime_wait" {
+		t.Fatalf("expected a pending review wait: %+v", failure)
+	}
+	var state struct {
+		Failures int    `json:"claim_source_failures"`
+		Error    string `json:"claim_source_error"`
+	}
+	task = f.task(t)
+	if err := json.Unmarshal(task.Context, &state); err != nil || state.Failures != 2 ||
+		state.Error != "load review runtime: context deadline exceeded" {
+		t.Fatalf("pending wait lost source failure: %s (decode: %v)", task.Context, err)
+	}
+
+	dbfx.Exec(t, "UPDATE agent_task_queue SET runtime_id=$2 WHERE id=$1", f.review, f.codex)
+	task = markDispatched()
+	if _, _, err := testHandler.reviewRuntime(t.Context(), issue, task, reviewEvidenceForSweep); err != nil {
+		t.Fatalf("load review evidence: %v", err)
+	}
+	failure = testHandler.checkReviewRuntime(t.Context(), issue, &task, reviewEvidenceForClaim)
 	if failure == nil || !failure.settled || failure.outcome != "review_runtime_wait" {
 		t.Fatalf("expected a normal review wait: %+v", failure)
 	}

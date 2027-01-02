@@ -322,7 +322,7 @@ func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *
 	}
 	// The write has its own time limit, so it also works after ctx expired.
 	mode := claimRetryClearFailure
-	if err != nil && !errors.Is(err, errReviewEvidencePending) {
+	if err != nil {
 		mode = claimRetryKeepFailure
 	}
 	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, mode, reason, fields)
