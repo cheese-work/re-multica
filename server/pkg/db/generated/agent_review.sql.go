@@ -58,6 +58,58 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 	return i, err
 }
 
+const getRecordedAgentReview = `-- name: GetRecordedAgentReview :one
+SELECT p.workspace_id, p.pull_request_id, p.issue_id, p.task_id, p.reviewer_agent_id, p.reviewer_lab, p.head_sha, p.base_sha, p.labels, p.created_at, p.retry_at, p.clean_session_reason, p.last_status_key, p.retry_attempts, p.generation, p.base_ref,
+    COALESCE(NULLIF(v.changes_head_sha, ''), p.head_sha)::text AS verdict_head_sha,
+    CASE WHEN v.changes_head_sha <> '' THEN 'CHANGES' ELSE 'PASS' END::text AS verdict,
+    COALESCE(v.reviewer_provider, '')::text AS reviewer_provider,
+    COALESCE(v.reviewer_model, '')::text AS reviewer_model
+FROM agent_review_pass p
+LEFT JOIN agent_review_verdict v ON v.workspace_id = p.workspace_id AND v.pull_request_id = p.pull_request_id AND v.reviewed_at = p.created_at
+WHERE p.workspace_id = $1 AND p.pull_request_id = $2
+`
+
+type GetRecordedAgentReviewParams struct {
+	WorkspaceID   pgtype.UUID `json:"workspace_id"`
+	PullRequestID pgtype.UUID `json:"pull_request_id"`
+}
+
+type GetRecordedAgentReviewRow struct {
+	AgentReviewPass  AgentReviewPass `json:"agent_review_pass"`
+	VerdictHeadSha   string          `json:"verdict_head_sha"`
+	Verdict          string          `json:"verdict"`
+	ReviewerProvider string          `json:"reviewer_provider"`
+	ReviewerModel    string          `json:"reviewer_model"`
+}
+
+func (q *Queries) GetRecordedAgentReview(ctx context.Context, arg GetRecordedAgentReviewParams) (GetRecordedAgentReviewRow, error) {
+	row := q.db.QueryRow(ctx, getRecordedAgentReview, arg.WorkspaceID, arg.PullRequestID)
+	var i GetRecordedAgentReviewRow
+	err := row.Scan(
+		&i.AgentReviewPass.WorkspaceID,
+		&i.AgentReviewPass.PullRequestID,
+		&i.AgentReviewPass.IssueID,
+		&i.AgentReviewPass.TaskID,
+		&i.AgentReviewPass.ReviewerAgentID,
+		&i.AgentReviewPass.ReviewerLab,
+		&i.AgentReviewPass.HeadSha,
+		&i.AgentReviewPass.BaseSha,
+		&i.AgentReviewPass.Labels,
+		&i.AgentReviewPass.CreatedAt,
+		&i.AgentReviewPass.RetryAt,
+		&i.AgentReviewPass.CleanSessionReason,
+		&i.AgentReviewPass.LastStatusKey,
+		&i.AgentReviewPass.RetryAttempts,
+		&i.AgentReviewPass.Generation,
+		&i.AgentReviewPass.BaseRef,
+		&i.VerdictHeadSha,
+		&i.Verdict,
+		&i.ReviewerProvider,
+		&i.ReviewerModel,
+	)
+	return i, err
+}
+
 const listAgentReviewRetries = `-- name: ListAgentReviewRetries :many
 SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.local_reporter_id, p.local_merged_head_sha, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision, p.base_ref FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
@@ -283,4 +335,34 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		&i.BaseRef,
 	)
 	return i, err
+}
+
+const upsertAgentReviewVerdict = `-- name: UpsertAgentReviewVerdict :exec
+INSERT INTO agent_review_verdict (
+    workspace_id, pull_request_id, reviewed_at, changes_head_sha, reviewer_provider, reviewer_model
+) VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (workspace_id, pull_request_id) DO UPDATE
+SET (reviewed_at, changes_head_sha, reviewer_provider, reviewer_model) =
+    (EXCLUDED.reviewed_at, EXCLUDED.changes_head_sha, EXCLUDED.reviewer_provider, EXCLUDED.reviewer_model)
+`
+
+type UpsertAgentReviewVerdictParams struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	PullRequestID    pgtype.UUID        `json:"pull_request_id"`
+	ReviewedAt       pgtype.Timestamptz `json:"reviewed_at"`
+	ChangesHeadSha   string             `json:"changes_head_sha"`
+	ReviewerProvider string             `json:"reviewer_provider"`
+	ReviewerModel    string             `json:"reviewer_model"`
+}
+
+func (q *Queries) UpsertAgentReviewVerdict(ctx context.Context, arg UpsertAgentReviewVerdictParams) error {
+	_, err := q.db.Exec(ctx, upsertAgentReviewVerdict,
+		arg.WorkspaceID,
+		arg.PullRequestID,
+		arg.ReviewedAt,
+		arg.ChangesHeadSha,
+		arg.ReviewerProvider,
+		arg.ReviewerModel,
+	)
+	return err
 }

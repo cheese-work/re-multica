@@ -4793,9 +4793,14 @@ export class ApiClient {
     return ModelChecksSchema.parse(raw);
   }
 
-  async getTaskModelSource(taskId: string): Promise<string> {
+  async getTaskModelSource(taskId: string) {
     const raw = await this.fetch(`/api/tasks/${taskId}/model-source`);
-    return z.object({ source: z.string().catch("") }).parse(raw).source;
+    return z.object({
+      source: z.string().catch(""),
+      model: z.string().nullable().catch(null),
+      requests: z.number().int().nonnegative().nullable().catch(null),
+      charge_microusd: z.number().int().nonnegative().nullable().catch(null),
+    }).catch({ source: "", model: null, requests: null, charge_microusd: null }).parse(raw);
   }
 
   async getTaskUsage(taskId: string): Promise<TaskUsage[]> {

@@ -32,6 +32,7 @@ vi.mock("@multica/core/api", () => ({
     purgeTaskTranscript: vi.fn(),
     listTimeline: vi.fn().mockResolvedValue([]),
     getTaskUsage: vi.fn().mockResolvedValue([]),
+    getTaskModelSource: vi.fn().mockResolvedValue({ source: "", model: null, requests: null, charge_microusd: null }),
   },
 }));
 
@@ -317,6 +318,7 @@ beforeEach(() => {
   vi.mocked(api.listRuntimes).mockResolvedValue([]);
   vi.mocked(api.listTimeline).mockResolvedValue([]);
   vi.mocked(api.getTaskUsage).mockReset().mockResolvedValue([]);
+  vi.mocked(api.getTaskModelSource).mockReset().mockResolvedValue({ source: "", model: null, requests: null, charge_microusd: null });
   vi.mocked(api.purgeTaskTranscript).mockReset();
   useAppearanceStore.setState({ ...DEFAULT_APPEARANCE });
   useTranscriptViewStore.setState({
@@ -1009,7 +1011,8 @@ describe("AgentTranscriptDialog", () => {
   it("cancels copy feedback timers when the dialog unmounts", async () => {
     vi.useFakeTimers();
     try {
-      // Usage passed in keeps React Query's own fetch scheduling out of the count.
+      // Keep React Query fetch scheduling out of the copy timer count.
+      vi.mocked(api.getTaskModelSource).mockImplementationOnce(() => new Promise(() => {}));
       const { unmount } = renderDialog(items, { task: { ...baseTask, usage: [] } });
 
       await act(async () => {
@@ -1810,4 +1813,14 @@ describe("steering replies in the full log", () => {
       view.unmount();
     }
   });
+});
+
+it("wires the run machine to the managed model panel", async () => {
+  const runtime = { ...runtimeFor("claude"), name: "Fixture machine" };
+  vi.mocked(api.listRuntimes).mockResolvedValue([runtime]);
+  vi.mocked(api.getTaskModelSource).mockResolvedValue({
+    source: "multica", model: "claude-sonnet-5-6", requests: null, charge_microusd: null,
+  });
+  renderDialog(items, { task: { ...baseTask, runtime_id: runtime.id, status: "failed", error: "command failed" } });
+  expect(await screen.findByText("Machine: Fixture machine")).toBeInTheDocument();
 });

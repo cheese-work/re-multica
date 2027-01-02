@@ -110,25 +110,13 @@ func (pass *gcOriginPass) snapshot(ctx context.Context, url string, hashLen int)
 }
 
 func (probe gcOriginProbe) git(ctx context.Context, input string, args ...string) (string, error) {
-	return probe.run(ctx, "", input, args...)
-}
-
-func (probe gcOriginProbe) run(ctx context.Context, alternate, input string, args ...string) (string, error) {
 	gitArgs := []string{"-C", probe.dir, "-c", "protocol.allow=never",
 		"-c", "protocol.http.allow=always", "-c", "protocol.https.allow=always",
 		"-c", "protocol.ssh.allow=always", "-c", "protocol.git.allow=always",
 		"--config-env=remote.origin.url=MULTICA_GC_ORIGIN_URL"}
-	if alternate != "" {
-		gitArgs = append(gitArgs, "-c", "remote.origin.promisor=false")
-	}
 	cmd := exec.Command("git", append(gitArgs, args...)...)
 	cmd.Env = append(gitguard.HardenedEnv(os.Environ()), gitReadOnlyEnv...)
 	cmd.Env = append(cmd.Env, "MULTICA_GC_ORIGIN_URL="+probe.url, "GIT_CEILING_DIRECTORIES="+filepath.Dir(probe.dir))
-	if alternate != "" {
-		// Git accepts C-style quoted alternate paths, including list separators.
-		escaped := strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(alternate)
-		cmd.Env = append(cmd.Env, `GIT_ALTERNATE_OBJECT_DIRECTORIES="`+escaped+`"`)
-	}
 	cmd.Stdin = strings.NewReader(input)
 	return runGitGCProcess(ctx, cmd, gitCmdTimeout)
 }

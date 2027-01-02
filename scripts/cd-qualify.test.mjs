@@ -31,7 +31,6 @@ const slot = (over = {}) => ({
   GITHUB_ACTOR: "owner",
   GITHUB_TRIGGERING_ACTOR: "owner",
   GITHUB_RUN_ATTEMPT: "1",
-  RUNNER_LABEL: "builder-1",
   ...over,
 });
 const dispatch = (over = {}) =>
@@ -76,9 +75,6 @@ for (const [name, env, msg] of [
   ["push event", slot({ GITHUB_EVENT_NAME: "push" }), /untrusted event/],
   ["pull request event", slot({ GITHUB_EVENT_NAME: "pull_request" }), /untrusted event/],
   ["pull_request_target event", slot({ GITHUB_EVENT_NAME: "pull_request_target" }), /untrusted event/],
-  ["missing runner label", slot({ RUNNER_LABEL: "" }), /host-specific runner label/],
-  ["generic runner label", slot({ RUNNER_LABEL: "self-hosted" }), /host-specific runner label/],
-  ["label with spaces", slot({ RUNNER_LABEL: "a b" }), /host-specific runner label/],
   ["short slot SHA", slot({ DISPATCH_SHA: "eeadfcbe" }), /not a full lowercase commit SHA/],
   ["repository named like the release images", slot({ GITHUB_REPOSITORY: "acme/multica", TRUSTED_REPOSITORY: "acme/multica" }), /overwrite a release image/],
   ["manual run of a branch name", dispatch({ DISPATCH_SHA: "main" }), /not a full lowercase commit SHA/],
@@ -119,6 +115,11 @@ for (const [name, over, msg] of [
 ]) {
   test(`host refuses: ${name}`, () => assert.throws(() => host({ ...goodHost, ...over }), msg));
 }
+
+test("the build host check requires GitHub-hosted Linux amd64", () => {
+  assert.doesNotThrow(() => host({ ...goodHost, RUNNER_ENVIRONMENT: "github-hosted" }, "github-hosted"));
+  assert.throws(() => host(goodHost, "github-hosted"), /not github-hosted/);
+});
 
 test("verify accepts one commit, two digests and a checksummed CLI", () => {
   assert.doesNotThrow(() => verify(tuple(), { sha: SHA, repository: "acme/fork" }));
@@ -417,7 +418,7 @@ const WORKFLOW = repoFile(".github/workflows/cd-qualification.yml");
 const workflowSkip = !existsSync(WORKFLOW) && "workflow patch not applied";
 test("the workflow admits only protected main before scheduling on a build runner", { skip: workflowSkip }, () => {
   const wf = readFileSync(WORKFLOW, "utf8");
-  const admit = wf.match(/^  build:\n    if: \$\{\{ (.*) \}\}\n    runs-on: \[self-hosted/m)?.[1] ?? "";
+  const admit = wf.match(/^  build:\n    if: \$\{\{ (.*) \}\}\n    runs-on: ubuntu-24\.04$/m)?.[1] ?? "";
   for (const term of ["vars.CD_QUALIFY_REPOSITORY == github.repository", "github.ref == 'refs/heads/main'", "github.ref_protected"]) {
     assert.ok(admit.split(" && ").includes(term), `job admission lacks ${term}`);
   }
@@ -496,7 +497,7 @@ function extractWorkflowBlock(startPattern, endPattern) {
   return (end === -1 ? tail : tail.slice(0, end)).trim();
 }
 
-function replayBuilderAndCleanup({ dockerEnv = {}, failBuildxCreate = false } = {}) {
+function replayBuilderAndCleanup({ failBuildxCreate = false } = {}) {
   const setupStep = extractWorkflowBlock(/^ *export DOCKER_CONFIG="\$RUNNER_TEMP\/docker-config"/m, /\n\n      - name: Build or reuse/);
   const cleanupStep = extractWorkflowBlock(/^ *if \[ -d "\$DOCKER_CONFIG" \]; then$/m, null);
   const dir = mkdtempSync(join(tmpdir(), "cd-qualify-builder-"));
@@ -527,13 +528,11 @@ exit 0
     PATH: `${bin}:${baseEnv.PATH ?? "/usr/bin:/bin"}`,
     HOME: home,
     RUNNER_TEMP: runnerTemp,
-    RUNNER_NAME: "42-1",
-    BUILDER: "cd-qualify-42-1",
+    BUILDER: "cd-qualify",
     GITHUB_ENV: join(dir, "github-env"),
     GH_TOKEN: "test-token",
     GITHUB_ACTOR: "owner",
     FAIL_BUILDX_CREATE: failBuildxCreate ? "1" : "0",
-    ...dockerEnv,
   };
   const setup = spawnSync("bash", ["-euo", "pipefail", "-c", setupStep], { cwd: dir, encoding: "utf8", env });
   const setupCalls = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n").filter(Boolean) : [];
@@ -549,42 +548,20 @@ exit 0
   return { dir, runnerTemp, dockerConfig: join(runnerTemp, "docker-config"), setup, setupCalls, cleanup, cleanupCalls };
 }
 
-test("the builder setup creates and passes a job-scoped Docker context on DinD TLS runners", { skip: workflowSkip }, () => {
-  for (const tlsEnv of [
-    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
-    { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_CERT_PATH: "/certs/client" },
-  ]) {
-    const r = replayBuilderAndCleanup({ dockerEnv: tlsEnv });
-    assert.equal(r.setup.status, 0, r.setup.stderr);
-    assert.deepEqual(r.setupCalls, [
-      `${r.dockerConfig}|context create cd-qualify-42-1-ctx`,
-      `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap cd-qualify-42-1-ctx`,
-      `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
-    ]);
-  }
-});
-
-test("the builder setup keeps the original buildx create command on non-TLS runners", { skip: workflowSkip }, () => {
+test("the builder setup creates a job-scoped BuildKit builder", { skip: workflowSkip }, () => {
   const r = replayBuilderAndCleanup();
   assert.equal(r.setup.status, 0, r.setup.stderr);
   assert.deepEqual(r.setupCalls, [
-    `${r.dockerConfig}|buildx create --name cd-qualify-42-1 --driver docker-container --bootstrap`,
+    `${r.dockerConfig}|buildx create --name cd-qualify --driver docker-container --bootstrap`,
     `${r.dockerConfig}|login ghcr.io -u owner --password-stdin`,
   ]);
 });
 
-test("the cleanup step removes the builder, context and job Docker config after a builder failure", { skip: workflowSkip }, () => {
-  const r = replayBuilderAndCleanup({
-    dockerEnv: { DOCKER_HOST: "tcp://127.0.0.1:2376", DOCKER_TLS_VERIFY: "1" },
-    failBuildxCreate: true,
-  });
+test("the cleanup step removes the builder and job Docker config after a builder failure", { skip: workflowSkip }, () => {
+  const r = replayBuilderAndCleanup({ failBuildxCreate: true });
   assert.notEqual(r.setup.status, 0, "simulated buildx create failure must fail setup");
   assert.equal(r.cleanup.status, 0, r.cleanup.stderr);
-  assert.deepEqual(r.cleanupCalls, [
-    `${r.dockerConfig}|buildx prune --builder cd-qualify-42-1 --force --keep-storage 20gb`,
-    `${r.dockerConfig}|buildx rm --keep-state cd-qualify-42-1`,
-    `${r.dockerConfig}|context rm -f cd-qualify-42-1-ctx`,
-  ]);
+  assert.deepEqual(r.cleanupCalls, [`${r.dockerConfig}|buildx rm cd-qualify`]);
   assert.equal(existsSync(r.dockerConfig), false, "job DOCKER_CONFIG must be removed");
   assert.equal(existsSync(join(r.runnerTemp, "cli")), false, "temp cli dir must be removed");
   assert.equal(existsSync(join(r.dir, "out")), false, "out dir must be removed");
@@ -620,12 +597,6 @@ test("only the qualification build skips the type check that CI did for the comm
 
 test("a cold cache can be seeded without any settings change, and a variable tightens the limit", { skip: workflowSkip }, () => {
   assert.ok(readFileSync(WORKFLOW, "utf8").includes("\n    timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}\n"));
-});
-
-test("the builder keeps one name per runner so later jobs reattach its cache", { skip: workflowSkip }, () => {
-  const wf = readFileSync(WORKFLOW, "utf8");
-  assert.match(wf, /BUILDER="cd-qualify-\$\{RUNNER_NAME\}"/);
-  assert.doesNotMatch(wf, /BUILDER: cd-qualify-\$\{\{ github\.run_id/);
 });
 
 // Replays the image step with a stub Docker that holds each build until the other has started.

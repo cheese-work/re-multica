@@ -608,7 +608,12 @@ func (c *Client) StartTask(ctx context.Context, task Task, capabilities ...strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, startTaskTimeout)
 	defer cancel()
+	model := ""
+	if task.Agent != nil {
+		model = task.Agent.Model
+	}
 	err := c.postJSONWithRetry(ctx, path, map[string]any{
+		"model":         model,
 		"runtime_id":    task.RuntimeID,
 		"capabilities":  capabilities,
 		"dispatched_at": task.DispatchedAt,

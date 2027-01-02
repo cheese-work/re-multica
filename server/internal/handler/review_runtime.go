@@ -321,9 +321,13 @@ func (h *Handler) checkReviewRuntime(ctx context.Context, issue db.Issue, task *
 		outcome, reason = "no_eligible_review_runtime", "no eligible review runtime"
 	}
 	// The write has its own time limit, so it also works after ctx expired.
-	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, false, reason, fields)
+	mode := claimRetryClearFailure
+	if err != nil && !errors.Is(err, errReviewEvidencePending) {
+		mode = claimRetryKeepFailure
+	}
+	requeued, delayErr := h.delayClaimRetry(ctx, task, time.Minute, mode, reason, fields)
 	if delayErr != nil {
-		return h.rejectClaimSourceLoad(ctx, task, fmt.Errorf("defer review runtime: %w", delayErr), "review runtime", uuidToString(issue.ID))
+		return h.deferClaimSourceLoad(ctx, task, fmt.Errorf("defer review runtime: %w", delayErr), "review runtime", uuidToString(issue.ID), false)
 	}
 	if requeued {
 		slog.Info("task returned to the queue", "reason", reason, "task_id", uuidToString(task.ID))

@@ -84,6 +84,7 @@ func checkManagedGHReady(args []string, prefix ...string) error {
 }
 
 var readyRepo = regexp.MustCompile(`^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$`)
+var githubMergePRURL = regexp.MustCompile(`(?i)^https://github\.com/([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+)/pull/([0-9]+)/?(?:[?#].*)?$`)
 var readySHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 // Recognize revocations by SHA prefix before requiring the full head for PASS.
@@ -152,20 +153,48 @@ func checkGHReady(args []string, getenv func(string) string, read func([]string)
 
 func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func([]string) ([]byte, error), loadPolicy func(string, string, string) *readyBillingPolicy) error {
 	call, err := prtitle.ParseGH(args)
-	if call.Command != "ready" || call.Help {
+	if (call.Command != "ready" && call.Command != "merge") || call.Help {
 		return nil
 	}
 	undo, _ := call.Flag("undo")
-	if on, _ := strconv.ParseBool(undo); on && err == nil {
+	if on, _ := strconv.ParseBool(undo); call.Command == "ready" && on && err == nil {
 		return nil
 	}
 	repo, _ := call.Flag("repo")
-	number := 0
-	if len(call.Args) == 1 {
-		number, _ = strconv.Atoi(call.Args[0])
-	}
+	boardRepo := getenv("MULTICA_BOARD_REVIEW_REPO")
+	merging := call.Command == "merge"
 	host := ghDefaultHost(getenv)
-	if err != nil || number <= 0 || call.Args[0] != strconv.Itoa(number) || !readyRepo.MatchString(repo) ||
+	var selector string
+	if len(call.Args) == 1 {
+		selector = call.Args[0]
+	}
+	if merging && boardRepo != "" {
+		if disable, _ := call.Flag("disable-auto"); disable == "true" {
+			return nil
+		}
+		repoHost, name := upstreampr.Split(repo)
+		if match := githubMergePRURL.FindStringSubmatch(selector); match != nil {
+			if repo != "" && (!strings.EqualFold(name, match[1]) || (repoHost != "" && repoHost != "github.com")) {
+				return errors.New("the pull request URL and --repo identify different repositories")
+			}
+			repoHost, name, selector = "github.com", strings.ToLower(match[1]), match[2]
+		}
+		if repoHost != "" {
+			host = repoHost
+		}
+		repo = name
+		if repo == "" {
+			return errors.New("use gh pr merge <number> -R <owner>/<repo> to identify the board review target")
+		}
+	}
+	board := (host == "" || strings.EqualFold(host, "github.com")) &&
+		strings.HasPrefix(strings.ToLower(repo), "tevo-studio/") &&
+		(strings.EqualFold(repo, boardRepo) || strings.EqualFold(boardRepo, "tevo-studio/*"))
+	if merging && !board {
+		return nil
+	}
+	number, _ := strconv.Atoi(selector)
+	if err != nil || number <= 0 || selector != strconv.Itoa(number) || !readyRepo.MatchString(repo) ||
 		(host != "" && !strings.EqualFold(host, "github.com")) {
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
@@ -190,8 +219,23 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 	if pr.HeadRefName == "" || pr.BaseRefName == "" {
 		return errors.New("Multica could not read pull request branches from GitHub")
 	}
-	if strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
+	if !merging && strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
 		return errors.New("a human must mark a release pull request ready in GitHub")
+	}
+	if board {
+		if merging {
+			expected, _ := call.Flag("match-head-commit")
+			if expected != pr.HeadRefOid {
+				return errors.New("board-reviewed merges require --match-head-commit with the current full head SHA")
+			}
+			if auto, _ := call.Flag("auto"); auto == "true" {
+				return errors.New("board-reviewed merges require a current verdict at merge time")
+			}
+		}
+		if err := pr.readinessChecks(!merging); err != nil {
+			return err
+		}
+		return checkBoardReview(getenv, result.NameWithOwner, pr)
 	}
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
@@ -202,9 +246,9 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 	return err
 }
 
-func (p readyPR) readiness() error {
-	if p.State != "OPEN" || !p.IsDraft || !readySHA.MatchString(p.HeadRefOid) || !readySHA.MatchString(p.BaseRefOid) {
-		return errors.New("Multica requires an open draft with a readable head and base")
+func (p readyPR) readinessChecks(draft bool) error {
+	if p.State != "OPEN" || p.IsDraft != draft || !readySHA.MatchString(p.HeadRefOid) || !readySHA.MatchString(p.BaseRefOid) {
+		return errors.New("Multica requires an open pull request in the expected draft state with a readable head and base")
 	}
 	if p.Mergeable != "MERGEABLE" || !p.Labels.complete() || !p.ReviewThreads.complete() {
 		return errors.New("Multica requires a conflict-free PR and a complete list of labels and review threads")
@@ -225,6 +269,13 @@ func (p readyPR) readiness() error {
 	if len(p.Head.Nodes) != 1 || p.Head.Nodes[0].Commit.OID != p.HeadRefOid ||
 		p.Head.Nodes[0].Commit.StatusCheckRollup.State != "SUCCESS" {
 		return errReadyCI
+	}
+	return nil
+}
+
+func (p readyPR) readiness() error {
+	if err := p.readinessChecks(true); err != nil {
+		return err
 	}
 	if !p.passed() {
 		return errors.New("Multica requires a current cross-lab PASS or a same-lab clean-session PASS on this head and base")

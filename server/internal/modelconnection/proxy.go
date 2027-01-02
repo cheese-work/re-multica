@@ -9,7 +9,9 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/http/httptrace"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -254,14 +256,17 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if route == "messages" {
 		reservation = profile.reservation()
 	}
-	charge := reservation
+	charge, confirmed := reservation, -1
+	var sent atomic.Bool
 	slot := uuid.New()
 	tag, err := s.db.Exec(ctx, `
-		UPDATE model_run_budget b SET reserved_microusd=b.reserved_microusd+$2,
+		WITH reserved AS (UPDATE model_run_budget b SET reserved_microusd=b.reserved_microusd+$2,
 			busy_id=$4, busy_until=clock_timestamp()+interval '6 minutes'
 		WHERE b.run_id=(SELECT l.budget_id`+activeLease+`)
-		  AND reserved_microusd <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp())`,
-		digest, reservation, Budget-reservation, slot)
+		  AND reserved_microusd <= $3 AND (busy_until IS NULL OR busy_until<=clock_timestamp()) RETURNING 1
+		), marked AS (UPDATE model_run_attempt SET pending=pending+1
+			WHERE task_id=$5 AND claim_at=$6 AND $2>0 AND EXISTS (SELECT 1 FROM reserved))
+		SELECT 1 FROM reserved`, digest, reservation, Budget-reservation, slot, l.task, l.claim)
 	if err != nil {
 		proxyError(w, 503, "api_error", "model run budget is unavailable")
 		return
@@ -281,8 +286,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {
 		release, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer stop()
-		_, _ = s.db.Exec(release, `UPDATE model_run_budget SET reserved_microusd=LEAST(reserved_microusd::bigint-$3, $4),
-			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2`, l.budget, slot, reservation-charge, maxRecordedCharge)
+		_, _ = s.db.Exec(release, `WITH released AS (UPDATE model_run_budget SET reserved_microusd=LEAST(reserved_microusd::bigint-$3, $4),
+			busy_id=NULL, busy_until=NULL WHERE run_id=$1 AND busy_id=$2)
+			UPDATE model_run_attempt SET pending=pending-1, requests=requests+($5::boolean)::int,
+				charge_microusd=charge_microusd+NULLIF($6::bigint,-1)
+			WHERE task_id=$7 AND claim_at=$8 AND $9::boolean`, l.budget, slot, reservation-charge, maxRecordedCharge,
+			sent.Load(), confirmed, l.task, l.claim, reservation > 0)
 	}()
 	done := make(chan struct{})
 	go func() {
@@ -306,15 +315,17 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	defer func() { cancel(); <-done }()
 
-	response, err := s.request(ctx, http.MethodPost, route, key, body)
+	trace := &httptrace.ClientTrace{WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) }}
+	response, err := s.request(httptrace.WithClientTrace(ctx, trace), http.MethodPost, route, key, body)
 	if err != nil {
 		proxyError(w, 502, "api_error", "model gateway is unavailable")
 		return
 	}
+	sent.Store(true)
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
 		if reservation != 0 && gatewayRejectedBeforeDispatch(response) && ctx.Err() == nil {
-			charge = 0
+			charge, confirmed = 0, 0
 		}
 		switch response.StatusCode {
 		case 401, 403:
@@ -348,7 +359,10 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_ = controller.Flush()
 		}
 		return nil
-	})
+	}, &confirmed)
+	if ctx.Err() != nil {
+		confirmed = -1
+	}
 	if reservation != 0 && ctx.Err() == nil {
 		charge = measured
 	}

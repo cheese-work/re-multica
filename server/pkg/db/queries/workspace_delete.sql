@@ -236,6 +236,9 @@ batch AS MATERIALIZED (
 deleted_task_usage AS (
     DELETE FROM task_usage WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_model_run_attempts AS (
+    DELETE FROM model_run_attempt WHERE task_id IN (SELECT id FROM batch)
+),
 deleted_model_run_leases AS (
     DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM batch)
 ),
@@ -485,6 +488,9 @@ deleted_agent_task_run_preset_attempts AS (
 ),
 deleted_agent_config_proposals AS (
     DELETE FROM agent_config_proposal WHERE workspace_id = $1
+),
+deleted_agent_review_verdicts AS (
+    DELETE FROM agent_review_verdict WHERE workspace_id = $1
 ),
 deleted_agent_review_passes AS (
     DELETE FROM agent_review_pass WHERE workspace_id = $1
