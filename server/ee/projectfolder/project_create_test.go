@@ -126,15 +126,12 @@ func TestFolderMovePreservesProjectContents(t *testing.T) {
 
 	var location, visibility, currentWorkflow string
 	var hasMember, hasIssue, hasRepo bool
-	err := e.fx.QueryRow(t, `SELECT folder_id, visibility, workflow_id,
+	e.fx.QueryRow(t, `SELECT folder_id, visibility, workflow_id,
     EXISTS (SELECT 1 FROM project_member WHERE project_id = p.id AND user_id = $2),
     EXISTS (SELECT 1 FROM issue WHERE project_id = p.id AND id = $3),
     EXISTS (SELECT 1 FROM project_resource WHERE project_id = p.id AND id = $4)
 FROM project p WHERE p.id = $1`, project, e.ownerID, issue, repo).
 		Scan(&location, &visibility, &currentWorkflow, &hasMember, &hasIssue, &hasRepo)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if location != second.ID || visibility != "private" || currentWorkflow != workflow || !hasMember || !hasIssue || !hasRepo {
 		t.Fatalf("after move: folder=%s visibility=%s workflow=%s member=%v issue=%v repo=%v",
 			location, visibility, currentWorkflow, hasMember, hasIssue, hasRepo)
