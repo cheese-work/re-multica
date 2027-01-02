@@ -137,6 +137,7 @@
     "update_agent_context": "更新智能体上下文",
     "context_change_count_other": "{{count}} 处文本更改",
     "context_whitespace_count_other": "{{count}} 处更改（仅空白字符）",
+    "context_spacing_also_changed": "空白字符也有更改。请检查标记的文本。",
     "another_context_pending": "此问题还有一项待处理的智能体上下文提案。",
     "waiting_for_review": "你暂时无法批准此请求。它需要先经过独立审核，而该步骤尚不可用。",
     "filed_via": "提交渠道：{{channel}} · {{name}}",

@@ -139,6 +139,7 @@
     "context_change_count_other": "{{count}} text changes",
     "context_whitespace_count_one": "{{count}} change (white space only)",
     "context_whitespace_count_other": "{{count}} changes (white space only)",
+    "context_spacing_also_changed": "Spacing also changed. Check the marked text.",
     "another_context_pending": "Another Agent context proposal for this issue is pending.",
     "waiting_for_review": "You can't approve this yet. It needs an independent review first, and that step isn't available yet.",
     "filed_via": "Filed via {{channel}} · {{name}}",

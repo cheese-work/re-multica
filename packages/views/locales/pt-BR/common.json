@@ -139,6 +139,7 @@
     "context_change_count_other": "{{count}} alterações no texto",
     "context_whitespace_count_one": "{{count}} alteração (apenas espaços em branco)",
     "context_whitespace_count_other": "{{count}} alterações (apenas espaços em branco)",
+    "context_spacing_also_changed": "O espaçamento também mudou. Confira o texto marcado.",
     "another_context_pending": "Há outra proposta de contexto do agente pendente nesta tarefa.",
     "waiting_for_review": "Você ainda não pode aprovar esta solicitação. Ela precisa passar por uma revisão independente, e essa etapa ainda não está disponível.",
     "filed_via": "Enviada via {{channel}} · {{name}}",

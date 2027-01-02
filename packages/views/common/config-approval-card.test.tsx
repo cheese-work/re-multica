@@ -229,6 +229,8 @@ it("shows the exact SSH clone address and links it to the GitHub repository", as
   expect(await screen.findByRole("link", { name: url })).toHaveAttribute("href", "https://github.com/example/repository");
 });
 
+const spacingNotice = "Spacing also changed. Check the marked text.";
+
 const independentReviewUnavailable = "You can't approve this yet. It needs an independent review first, and that step isn't available yet.";
 
 it("shows the issue-source context and token while independent review is pending", async () => {
@@ -251,6 +253,7 @@ it("shows the issue-source context and token while independent review is pending
   expect(await screen.findByText(independentReviewUnavailable)).toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "Update Agent context" })).toBeVisible();
   expect(screen.getByText("3 text changes")).toBeVisible();
+  expect(screen.queryByText(spacingNotice)).not.toBeInTheDocument();
   expect(screen.queryByText(/^Answer by /)).not.toBeInTheDocument();
   const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
   const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
@@ -270,9 +273,9 @@ it("shows the issue-source context and token while independent review is pending
 });
 
 it.each([
-  ["## Release notes\n  Send the report.\n\nCheck the queue.", "2 changes (white space only)"],
-  ["## Release notes\n  Send the\nreport.\n\nCheck the inbox.", "1 text change"],
-])("shows whitespace edits and labels whitespace-only proposals in %j", async (context, changeCount) => {
+  ["## Release notes\n  Send the report.\n\nCheck the queue.", "2 changes (white space only)", false],
+  ["## Release notes\n  Send the\nreport.\n\nCheck the inbox.", "1 text change", true],
+])("shows whitespace edits and labels whitespace-only proposals in %j", async (context, changeCount, spacingAlsoChanged) => {
   get.mockResolvedValue({
     status: "pending",
     operation: "workspace.settings.patch.v1",
@@ -289,12 +292,42 @@ it.each([
   open();
   expect(await screen.findByText("Keep⟦U+202E⟧ layout consistent")).toBeVisible();
   expect(screen.getByText(changeCount)).toBeVisible();
+  if (spacingAlsoChanged) {
+    expect(screen.getByText(spacingNotice)).toBeVisible();
+  } else {
+    expect(screen.queryByText(spacingNotice)).not.toBeInTheDocument();
+  }
   expect(screen.getByText("Another Agent context proposal for this issue is pending.")).toBeVisible();
   const after = within(screen.getByRole("region", { name: "After" }));
   expect(after.getByText("## Release notes")).toBeVisible();
   expect(after.getByText("··")).toBeVisible();
   expect(after.getAllByText("↵").length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["Run rm -rf / tmp/cache. Notify the owner.", true],
+  ["Run rm -rf /tmp/cache. Notify the  owner.", true],
+  ["Run rm -rf /tmp/cache. Notify the team owner.", false],
+])("only reports spacing outside the counted edit in %j", async (context, spacingAlsoChanged) => {
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    changes: {
+      before: { context: "Run rm -rf /tmp/cache. Notify the lead." },
+      after: { context },
+    },
+  });
+  open();
+  expect(await screen.findByText("1 text change")).toBeVisible();
+  if (spacingAlsoChanged) {
+    expect(screen.getByText(spacingNotice)).toBeVisible();
+  } else {
+    expect(screen.queryByText(spacingNotice)).not.toBeInTheDocument();
+  }
 });
 
 it.each([

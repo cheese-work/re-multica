@@ -90,7 +90,7 @@ function contextHeadings(units: string[]) {
 }
 
 type ContextRow = { heading?: string; parts: Change[] };
-type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number; whitespaceOnly?: boolean };
+type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number; whitespaceOnly?: boolean; spacingAlsoChanged?: boolean };
 
 const withoutWhitespace = (text: string) => text.replace(/\s+/gu, "");
 
@@ -125,6 +125,30 @@ function countContextChanges(before: string, after: string): number | undefined 
     }
   }
   return count;
+}
+
+function hasExtraSpacingChange(before: string, after: string) {
+  const words = diffWordsWithSpace(before, after, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
+  if (!words) return false;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index]!;
+    if (!word.added && !word.removed) continue;
+    const paired = word.removed && words[index + 1]?.added;
+    const replacement = paired ? words[++index]!.value : "";
+    if (!word.value.trim() || (paired && !replacement.trim())) return true;
+    if (paired && (word.value.match(/^\s*/u)?.[0] !== replacement.match(/^\s*/u)?.[0]
+      || word.value.match(/\s*$/u)?.[0] !== replacement.match(/\s*$/u)?.[0])) return true;
+
+    // Ordinary spaces can be part of inserting or replacing a phrase.
+    const oldGaps = word.value.match(/\s+/gu) ?? [];
+    const newGaps = replacement.match(/\s+/gu) ?? [];
+    if (oldGaps.length === newGaps.length) {
+      if (oldGaps.some((gap, offset) => gap !== newGaps[offset])) return true;
+    } else if (oldGaps.filter((gap) => gap !== " ").join("|") !== newGaps.filter((gap) => gap !== " ").join("|")) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function previewContextChange(before: string, after: string | undefined): ContextPreview {
@@ -193,6 +217,7 @@ function previewContextChange(before: string, after: string | undefined): Contex
     addChanges(oldUnits.slice(oldOffset, oldUnits.length - suffix), newUnits.slice(newOffset, newUnits.length - suffix));
   }
   preview.count = wordChangeCount ?? preview.count;
+  preview.spacingAlsoChanged = !preview.whitespaceOnly && preview.count > 0 && hasExtraSpacingChange(before, after);
   return preview;
 }
 
@@ -217,6 +242,7 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
     {newContext !== undefined && <p className="mt-2 font-medium">{contextPreview.whitespaceOnly
       ? t(($) => $.config_approval.context_whitespace_count, { count: contextPreview.count })
       : t(($) => $.config_approval.context_change_count, { count: contextPreview.count })}</p>}
+    {contextPreview.spacingAlsoChanged && <p>{t(($) => $.config_approval.context_spacing_also_changed)}</p>}
     <div className="mt-2 grid gap-3 @sm:grid-cols-2">
       {(["before", "after"] as const).map((side) => {
         const heading = side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after);
