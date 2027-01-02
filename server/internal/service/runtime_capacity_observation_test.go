@@ -530,3 +530,34 @@ func TestCapacityDirtyOldest(t *testing.T) {
 		}
 	}
 }
+
+func TestCapacitySpillProviderSaverAdmission(t *testing.T) {
+	for _, mode := range []string{"saver", "stop"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFallbackFixture(t, true)
+			enableCapacitySpill(f)
+			f.limit("claude", mode, f.now.Add(time.Hour))
+			low := f.queue("queued", testutil.Cols{"priority": 1})
+			urgent := f.queue("queued", testutil.Cols{"priority": 4})
+			report := func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+				if rt.ID == util.MustParseUUID(f.runtimes[0]) {
+					return RuntimeSlotReport{Active: 2, Max: 2}
+				}
+				return RuntimeSlotReport{Max: 2}
+			}
+			if err := f.svc.ObserveRuntimeCapacity(t.Context(), report); err != nil {
+				t.Fatal(err)
+			}
+			wantUrgent := f.runtimes[0]
+			if mode == "saver" {
+				wantUrgent = f.runtimes[1]
+			}
+			for task, want := range map[string]string{low: f.runtimes[0], urgent: wantUrgent} {
+				got, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(task))
+				if err != nil || util.UUIDToString(got.RuntimeID) != want {
+					t.Fatalf("task %s runtime = %s, err = %v, want %s", task, util.UUIDToString(got.RuntimeID), err, want)
+				}
+			}
+		})
+	}
+}

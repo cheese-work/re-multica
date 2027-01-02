@@ -29,6 +29,50 @@ type ProviderBrakeImpact struct {
 // PlanProviderBrake uses the fallback sweep's health and approval rules
 // against the proposed policy. Agents without an order are included.
 func (s *TaskService) PlanProviderBrake(ctx context.Context, q *db.Queries, ws pgtype.UUID, modes map[string]string, hidden projectaccess.Hidden) (ProviderBrakePlan, error) {
+	plan, err := s.planProviderBrakeRoutes(ctx, q, ws, modes, true)
+	if err != nil {
+		return plan, err
+	}
+	if len(plan.Impacts) == 0 {
+		return plan, nil
+	}
+	autopilots, err := q.ListAutopilots(ctx, db.ListAutopilotsParams{WorkspaceID: ws,
+		Status: pgtype.Text{String: "active", Valid: true}})
+	if err != nil {
+		return ProviderBrakePlan{}, err
+	}
+	byAgent := make(map[string]*ProviderBrakeImpact, len(plan.Impacts))
+	for i := range plan.Impacts {
+		byAgent[plan.Impacts[i].AgentID] = &plan.Impacts[i]
+	}
+	for _, row := range autopilots {
+		ap := row.Autopilot
+		agentID := ap.AssigneeID
+		if ap.AssigneeType == "squad" {
+			squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: ap.AssigneeID, WorkspaceID: ws})
+			if errors.Is(err, pgx.ErrNoRows) || (err == nil && squad.ArchivedAt.Valid) {
+				continue
+			}
+			if err != nil {
+				return ProviderBrakePlan{}, err
+			}
+			agentID = squad.LeaderID
+		}
+		if impact := byAgent[util.UUIDToString(agentID)]; impact != nil {
+			if hidden.CanSeeProject(ap.ProjectID) {
+				impact.Autopilots = append(impact.Autopilots, ap.Title)
+			} else {
+				impact.PrivateAutopilots++
+			}
+		}
+	}
+	for i := range plan.Impacts {
+		slices.Sort(plan.Impacts[i].Autopilots)
+	}
+	return plan, nil
+}
+
+func (s *TaskService) planProviderBrakeRoutes(ctx context.Context, q *db.Queries, ws pgtype.UUID, modes map[string]string, holdUnrouted bool) (ProviderBrakePlan, error) {
 	plan := ProviderBrakePlan{Impacts: []ProviderBrakeImpact{}, HoldAgents: map[string][]string{}}
 	if len(modes) == 0 {
 		return plan, nil
@@ -68,7 +112,7 @@ func (s *TaskService) PlanProviderBrake(ctx context.Context, q *db.Queries, ws p
 		id := util.UUIDToString(agent.ID)
 		// A normal alternate takes the entire queue. When the alternate
 		// is also in saver, keep priority capacity on the current saver.
-		if route != "saver" {
+		if route == "normal" || (route == "" && holdUnrouted) {
 			plan.HoldAgents[provider] = append(plan.HoldAgents[provider], id)
 		}
 		if route != "" {
@@ -76,42 +120,6 @@ func (s *TaskService) PlanProviderBrake(ctx context.Context, q *db.Queries, ws p
 		}
 		plan.Impacts = append(plan.Impacts, ProviderBrakeImpact{AgentID: id, Name: agent.Name,
 			Provider: provider, Autopilots: []string{}})
-	}
-	if len(plan.Impacts) == 0 {
-		return plan, nil
-	}
-	autopilots, err := q.ListAutopilots(ctx, db.ListAutopilotsParams{WorkspaceID: ws,
-		Status: pgtype.Text{String: "active", Valid: true}})
-	if err != nil {
-		return ProviderBrakePlan{}, err
-	}
-	byAgent := make(map[string]*ProviderBrakeImpact, len(plan.Impacts))
-	for i := range plan.Impacts {
-		byAgent[plan.Impacts[i].AgentID] = &plan.Impacts[i]
-	}
-	for _, row := range autopilots {
-		ap := row.Autopilot
-		agentID := ap.AssigneeID
-		if ap.AssigneeType == "squad" {
-			squad, err := q.GetSquadInWorkspace(ctx, db.GetSquadInWorkspaceParams{ID: ap.AssigneeID, WorkspaceID: ws})
-			if errors.Is(err, pgx.ErrNoRows) || (err == nil && squad.ArchivedAt.Valid) {
-				continue
-			}
-			if err != nil {
-				return ProviderBrakePlan{}, err
-			}
-			agentID = squad.LeaderID
-		}
-		if impact := byAgent[util.UUIDToString(agentID)]; impact != nil {
-			if hidden.CanSeeProject(ap.ProjectID) {
-				impact.Autopilots = append(impact.Autopilots, ap.Title)
-			} else {
-				impact.PrivateAutopilots++
-			}
-		}
-	}
-	for i := range plan.Impacts {
-		slices.Sort(plan.Impacts[i].Autopilots)
 	}
 	return plan, nil
 }

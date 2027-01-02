@@ -1031,7 +1031,7 @@ func main() {
 		slog.Error("scheduler: register scheduled autopilot failure alerts", "error", err)
 	}
 	if h.ConnectedApps != nil {
-		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps}
+		governor := service.BurnGovernor{Queries: queries, Source: h.ConnectedApps, Tasks: taskSvc}
 		if err := schedulerMgr.Register(scheduler.BurnGovernorJob(governor.Tick)); err != nil {
 			slog.Warn("scheduler: failed to register burn governor job", "error", err)
 		}

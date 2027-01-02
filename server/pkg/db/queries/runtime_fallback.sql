@@ -70,7 +70,7 @@ FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
 JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
-CROSS JOIN LATERAL (SELECT active_provider_limit(w.settings->'provider_limits', rt.provider, sqlc.arg('now')::timestamptz) AS active_limit) policy
+CROSS JOIN LATERAL (SELECT workspace_provider_limit(w.settings, rt.provider, sqlc.arg('now')::timestamptz) AS active_limit) policy
 WHERE p.position IS NOT NULL
   AND (sqlc.narg('agent_id')::uuid IS NULL OR p.agent_id = sqlc.narg('agent_id')::uuid)
   AND (sqlc.narg('workspace_id')::uuid IS NULL OR p.workspace_id = sqlc.narg('workspace_id')::uuid)

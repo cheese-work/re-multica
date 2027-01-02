@@ -158,6 +158,7 @@ func (q *Queries) ListRuntimeCapacityObservationWorkspaces(ctx context.Context) 
 
 const listRuntimeCapacityWaits = `-- name: ListRuntimeCapacityWaits :many
 SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queued_at,
+       (provider_wait_reason(t, source) IS NULL)::bool AS provider_admitted,
        (CASE
          WHEN t.capacity_spilled_at IS NOT NULL THEN 'already_spilled'
          WHEN t.pilot_runtime_id IS NOT NULL THEN 'pilot_pinned'
@@ -184,6 +185,7 @@ SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queue
          ELSE ''
        END)::text AS blocker
 FROM agent_task_queue t
+JOIN agent_runtime source ON source.id = t.runtime_id
 JOIN agent a ON a.id = t.agent_id
 LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
 WHERE t.status = 'queued' AND t.runtime_id = $1
@@ -199,10 +201,11 @@ type ListRuntimeCapacityWaitsParams struct {
 }
 
 type ListRuntimeCapacityWaitsRow struct {
-	ID       pgtype.UUID        `json:"id"`
-	AgentID  pgtype.UUID        `json:"agent_id"`
-	QueuedAt pgtype.Timestamptz `json:"queued_at"`
-	Blocker  string             `json:"blocker"`
+	ID               pgtype.UUID        `json:"id"`
+	AgentID          pgtype.UUID        `json:"agent_id"`
+	QueuedAt         pgtype.Timestamptz `json:"queued_at"`
+	ProviderAdmitted bool               `json:"provider_admitted"`
+	Blocker          string             `json:"blocker"`
 }
 
 // Read queued rows only after a fresh slot report says the source is full.
@@ -220,6 +223,7 @@ func (q *Queries) ListRuntimeCapacityWaits(ctx context.Context, arg ListRuntimeC
 			&i.ID,
 			&i.AgentID,
 			&i.QueuedAt,
+			&i.ProviderAdmitted,
 			&i.Blocker,
 		); err != nil {
 			return nil, err

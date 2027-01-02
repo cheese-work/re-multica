@@ -17,8 +17,8 @@ import (
 
 // The burn governor (RC-659) compares how much of each upstream quota window is
 // used with how much of it has passed, and turns that into a number of steps
-// below every agent's concurrency limit. It only records that decision; run
-// admission does not read it.
+// below every agent's concurrency limit. Run admission ignores the pace
+// decision. The per-provider decision can apply saver when the workspace opts in.
 
 const (
 	burnSlowDown   = 1.0  // above: one step fewer parallel runs
@@ -193,10 +193,11 @@ type QuotaSource interface {
 	AccountQuota(ctx context.Context) (workspace pgtype.UUID, rows []map[string]any, ok bool, err error)
 }
 
-// BurnGovernor records one decision per tick.
+// BurnGovernor records one decision per tick and reconciles opt-in saver.
 type BurnGovernor struct {
 	Queries *db.Queries
 	Source  QuotaSource
+	Tasks   *TaskService
 }
 
 // Tick decides for the tick at `at`. A failed read is a tick without readings:
@@ -238,7 +239,11 @@ func (g BurnGovernor) Tick(ctx context.Context, at time.Time) error {
 	}
 	slog.Info("burn governor decision", "pace", pace.Float64, "readings", len(next.Accounts),
 		"steps", next.Steps, "urgent_only", next.UrgentOnly)
-	return errors.Join(readErr, g.Queries.PruneBurnDecisions(ctx, db.PruneBurnDecisionsParams{
+	var applyErr error
+	if g.Tasks != nil {
+		applyErr = g.Tasks.applyMeterSaver(ctx, workspace, at)
+	}
+	return errors.Join(readErr, applyErr, g.Queries.PruneBurnDecisions(ctx, db.PruneBurnDecisionsParams{
 		WorkspaceID: workspace, Before: pgtype.Timestamptz{Time: at.Add(-burnKeep), Valid: true},
 	}))
 }
