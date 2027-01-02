@@ -453,8 +453,8 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
 const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waiting_local_directory"];
 
 /**
- * Reads already-cached workspace presence / runtime / issue-task data so a
- * queued run row can explain WHY it is waiting without issuing extra fetches.
+ * Uses cached task context for run-specific waits and lists runtime facts
+ * while the run is queued.
  */
 function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
   const { t } = useT("issues");
@@ -468,7 +468,6 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
-    if (machineWait) return machineWait;
     const agent = agents?.find((a) => a.id === task.agent_id);
     const runtime = runtimes?.find((r) => r.id === (task.runtime_id || agent?.runtime_id));
     const presence =
@@ -484,6 +483,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       runtime && snapshot ? (countActiveRuntimeTasks(snapshot).get(runtime.id) ?? 0) : 0;
     const reason = queuedClaimReason(task, runtime, runtimeActiveCount);
     if (reason && reason !== "unknown") {
+      if (machineWait?.reason === reason && !task.provider_wait_reason) return machineWait.text;
       const label = claimText(($) => $.claim_pause.reason[reason]);
       return claimText(($) => $.claim_pause.waiting, {
         reason: task.provider_wait_reason ? `${label} · ${task.provider_wait_reason}` : label,
@@ -510,7 +510,7 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       case "agent_busy":
         return t(($) => $.inline_run.queued_agent_busy, { name });
       default:
-        return t(($) => $.inline_run.queued);
+        return machineWait?.text ?? t(($) => $.inline_run.queued);
     }
   }, [isQueued, machineWait, agents, runtimes, snapshot, issueTasks, task, name, t, claimText]);
 }

@@ -2667,9 +2667,10 @@ type RuntimeProfile struct {
 }
 
 type RuntimeQueueStall struct {
-	WorkspaceID pgtype.UUID `json:"workspace_id"`
-	MachineKey  string      `json:"machine_key"`
-	AgentID     pgtype.UUID `json:"agent_id"`
+	WorkspaceID    pgtype.UUID `json:"workspace_id"`
+	MachineKey     string      `json:"machine_key"`
+	AgentID        pgtype.UUID `json:"agent_id"`
+	AffectedAgents string      `json:"affected_agents"`
 }
 
 type RuntimeRateLimit struct {

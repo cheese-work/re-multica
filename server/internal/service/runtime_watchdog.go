@@ -107,10 +107,19 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 			machine.agents[row.AgentID] = row.AgentName
 			if row.CanOpen && !machine.opening {
 				machine.opening = true
+				machine.runtime = row.RuntimeID
 				args.OpeningKeys = append(args.OpeningKeys, key)
 				args.OpeningAgents = append(args.OpeningAgents, row.AgentID)
 				args.OpeningWorkspaces = append(args.OpeningWorkspaces, row.WorkspaceID)
 			}
+		}
+		for _, key := range args.OpeningKeys {
+			names := make([]string, 0, len(machines[key].agents))
+			for _, name := range machines[key].agents {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			args.OpeningSubjects = append(args.OpeningSubjects, strings.Join(names, ", "))
 		}
 		changes, err := q.SyncRuntimeQueueIncidents(ctx, args)
 		if err != nil || len(changes) == 0 {
@@ -131,7 +140,6 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				continue
 			}
 			var wait *RuntimeQueueWait
-			var names []string
 			if machine := machines[change.MachineKey]; change.Opened && machine != nil {
 				if facts[change.WorkspaceID] == nil {
 					members, err := q.ListAgentRuntimes(ctx, change.WorkspaceID)
@@ -153,10 +161,9 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 					}
 				}
 				wait = facts[change.WorkspaceID][machine.runtime]
-				for _, name := range machine.agents {
-					names = append(names, name)
+				if wait != nil && wait.Reason == "" {
+					wait = nil
 				}
-				sort.Strings(names)
 			}
 			for _, recipient := range byWorkspace[change.WorkspaceID] {
 				visibleWait := wait
@@ -166,7 +173,7 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 						break
 					}
 				}
-				if err := deliverQueueStall(ctx, q, &pending, change, visibleWait, names, recipient); err != nil {
+				if err := deliverQueueStall(ctx, q, &pending, change, visibleWait, recipient); err != nil {
 					return err
 				}
 			}
@@ -185,18 +192,17 @@ type queueStallMachine struct {
 	opening bool
 }
 
-func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, wait *RuntimeQueueWait, agents []string, recipient pgtype.UUID) error {
-	title := "Machine queue stall cleared"
+func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow, wait *RuntimeQueueWait, recipient pgtype.UUID) error {
+	title := "Queue stall cleared for " + change.AffectedAgents
 	body := "No eligible run has been waiting for 10 minutes."
 	severity, phase := "info", "recovered"
-	details := map[string]string{"agent_id": util.UUIDToString(change.AgentID)}
+	details := map[string]string{"agent_id": util.UUIDToString(change.AgentID), "affected_agents": change.AffectedAgents}
 	if change.Opened {
-		title = "Machine queue is stalled"
+		title = "Queue stalled for " + change.AffectedAgents
 		body = "Check the machine and its daemon to see why runs are waiting."
 		severity, phase = "attention", "stalled"
 	}
 	if wait != nil {
-		title = wait.Machine + " queue is stalled"
 		body = fmt.Sprintf("%s. Waiting runs: %d.", wait.Machine, wait.Waiting)
 		if wait.Oldest != nil {
 			body += " Oldest queued since " + wait.Oldest.UTC().Format(time.RFC3339) + "."
@@ -206,7 +212,7 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 		}
 		switch wait.Reason {
 		case "old_daemon":
-			body += " Cause unknown. Daemon " + wait.Version + " is too old to report why. Update it."
+			body += " Cause unknown. Daemon " + wait.Version + " is too old to report why. Update it to a version that reports queue pauses."
 		case "low_disk":
 			body += " Low disk space. Resumes when disk space recovers."
 		case "low_memory":
@@ -217,12 +223,14 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 			body += " Offline. Resumes when the daemon reconnects."
 		case "paused":
 			body += " Paused by an operator. Resumes when an operator resumes dispatch."
+		case "busy":
+			body += " All slots busy. Resumes when a slot opens."
+		case "agent_busy":
+			body += " The agent is busy. Resumes when its current work finishes."
+		case "quota":
+			body += " Provider quota hold. Resumes when the provider allows more work."
 		default:
 			body += " Cause unknown. Check the daemon for its status."
-		}
-		details["affected_agents"] = strings.Join(agents, ", ")
-		if len(agents) > 0 {
-			body += " Affected agents: " + details["affected_agents"] + "."
 		}
 		data, err := json.Marshal(wait)
 		if err != nil {
@@ -230,6 +238,7 @@ func deliverQueueStall(ctx context.Context, q *db.Queries, pending *inbox.Deferr
 		}
 		details["machine_queue_wait"] = string(data)
 	}
+	body += " Affected agents: " + change.AffectedAgents + "."
 	details["runtime_stall"] = "queue/" + phase
 	data, err := json.Marshal(details)
 	if err != nil {

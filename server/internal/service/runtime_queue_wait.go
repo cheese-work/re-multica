@@ -13,11 +13,13 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// RuntimeQueueReport is the claim-pause portion of a live daemon report.
+// RuntimeQueueReport contains the live daemon information relevant to queue waits.
 type RuntimeQueueReport struct {
 	Reported bool
 	Reason   protocol.ClaimPause
 	Since    *time.Time
+	Active   int64
+	Max      int
 }
 
 // RuntimeQueueWait is shared by the runtime API and the inbox incident snapshot.
@@ -52,27 +54,26 @@ func runtimeQueueMachineKey(rt db.AgentRuntime) string {
 func RuntimeQueueWaits(ctx context.Context, q *db.Queries, runtimes []db.AgentRuntime, read func(db.AgentRuntime) RuntimeQueueReport) (map[pgtype.UUID]*RuntimeQueueWait, error) {
 	ids := make([]pgtype.UUID, 0, len(runtimes))
 	keys := make(map[pgtype.UUID]string, len(runtimes))
-	groups := make(map[string][]db.AgentRuntime)
+	byID := make(map[pgtype.UUID]db.AgentRuntime, len(runtimes))
 	for _, rt := range runtimes {
 		key := runtimeQueueMachineKey(rt)
 		ids = append(ids, rt.ID)
 		keys[rt.ID] = key
-		groups[key] = append(groups[key], rt)
+		byID[rt.ID] = rt
 	}
 	facts, err := q.ListRuntimeQueueFacts(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	waits := make(map[string]*RuntimeQueueWait, len(groups))
+	waits := make(map[string]*RuntimeQueueWait)
 	for _, row := range facts {
 		key := keys[row.RuntimeID]
 		wait := waits[key]
 		if wait == nil {
-			wait = &RuntimeQueueWait{}
+			wait = &RuntimeQueueWait{Machine: runtimeQueueMachineLabel(byID[row.RuntimeID])}
 			waits[key] = wait
 		}
 		wait.Waiting += row.Total
-		wait.OverFive += row.OverFive
 		if row.Oldest.Valid && (wait.Oldest == nil || row.Oldest.Time.Before(*wait.Oldest)) {
 			wait.Oldest = &row.Oldest.Time
 		}
@@ -81,78 +82,73 @@ func RuntimeQueueWaits(ctx context.Context, q *db.Queries, runtimes []db.AgentRu
 		}
 	}
 	out := make(map[pgtype.UUID]*RuntimeQueueWait)
-	for key, wait := range waits {
-		if wait.Waiting == 0 {
+	reports := make(map[string]RuntimeQueueReport)
+	for _, row := range facts {
+		if row.Total == 0 {
 			continue
 		}
-		group := groups[key]
-		wait.setClaimStatus(group, read)
-		for _, rt := range group {
-			out[rt.ID] = wait
+		rt := byID[row.RuntimeID]
+		wait := *waits[keys[row.RuntimeID]]
+		if read != nil && rt.Status == "online" && !rt.PausedAt.Valid {
+			key := util.UUIDToString(rt.OwnerID) + "/" + rt.DaemonID.String
+			if rt.DaemonID.String == "" {
+				key = util.UUIDToString(rt.ID)
+			}
+			if _, ok := reports[key]; !ok {
+				reports[key] = read(rt)
+			}
+			wait.setClaimStatus(rt, reports[key], row.KnownReason)
+		} else {
+			wait.setClaimStatus(rt, RuntimeQueueReport{}, row.KnownReason)
 		}
+		if wait.Reason == "unknown" || wait.Reason == "old_daemon" {
+			wait.OverFive = row.UnexplainedOverFive
+			if row.Mixed || wait.OverFive == 0 {
+				// A single reason cannot describe a queue whose runs have different constraints.
+				wait.Reason = ""
+			}
+		}
+		out[rt.ID] = &wait
 	}
 	return out, nil
 }
 
-func (w *RuntimeQueueWait) setClaimStatus(runtimes []db.AgentRuntime, read func(db.AgentRuntime) RuntimeQueueReport) {
-	rt := runtimes[0]
-	w.Machine = strings.TrimSpace(rt.CustomName.String)
-	if w.Machine == "" {
-		w.Machine = rt.Name
-		if _, hostname, ok := strings.Cut(rt.Name, " ("); ok {
-			w.Machine = strings.TrimSuffix(hostname, ")")
-		}
+func runtimeQueueMachineLabel(rt db.AgentRuntime) string {
+	if name := strings.TrimSpace(rt.CustomName.String); name != "" {
+		return name
 	}
+	if _, hostname, ok := strings.Cut(rt.Name, " ("); ok {
+		return strings.TrimSuffix(hostname, ")")
+	}
+	return rt.Name
+}
+
+func (w *RuntimeQueueWait) setClaimStatus(rt db.AgentRuntime, report RuntimeQueueReport, known string) {
 	var meta struct {
 		Version string `json:"cli_version"`
 	}
 	_ = json.Unmarshal(rt.Metadata, &meta)
 	w.Version = meta.Version
-	w.Reason = "unknown"
-	allOffline, allPaused, reported := true, true, false
-	daemons := make(map[string]bool)
-	var common RuntimeQueueReport
-	samePause := true
-	var offlineSince, pausedSince *time.Time
-	for _, rt := range runtimes {
-		allOffline = allOffline && rt.Status == "offline"
-		allPaused = allPaused && rt.PausedAt.Valid
-		if rt.LastSeenAt.Valid && (offlineSince == nil || rt.LastSeenAt.Time.After(*offlineSince)) {
-			offlineSince = &rt.LastSeenAt.Time
-		}
-		if rt.PausedAt.Valid && (pausedSince == nil || rt.PausedAt.Time.After(*pausedSince)) {
-			pausedSince = &rt.PausedAt.Time
-		}
-		if read == nil || rt.Status != "online" {
-			continue
-		}
-		daemon := rt.DaemonID.String
-		if daemon == "" {
-			daemon = util.UUIDToString(rt.ID)
-		}
-		if daemons[daemon] {
-			continue
-		}
-		report := read(rt)
-		reported = reported || report.Reported || report.Reason != ""
-		if len(daemons) == 0 {
-			common = report
-		} else if report.Reason != common.Reason {
-			samePause = false
-		} else if report.Since != nil && (common.Since == nil || report.Since.After(*common.Since)) {
-			common.Since = report.Since
-		}
-		daemons[daemon] = true
-	}
 	version := "v" + strings.TrimPrefix(w.Version, "v")
 	switch {
-	case allOffline:
-		w.Reason, w.Since = "offline", offlineSince
-	case allPaused:
-		w.Reason, w.Since = "paused", pausedSince
-	case samePause && (common.Reason == protocol.LowDisk || common.Reason == protocol.LowMemory || common.Reason == protocol.UpdateHold):
-		w.Reason, w.Since = string(common.Reason), common.Since
-	case !reported && rt.RuntimeMode == "local" && semver.IsValid(version) && semver.Compare(version, "v0.17.4") <= 0:
+	case rt.Status == "offline":
+		w.Reason = "offline"
+		if rt.LastSeenAt.Valid {
+			w.Since = &rt.LastSeenAt.Time
+		}
+	case rt.PausedAt.Valid:
+		w.Reason, w.Since = "paused", &rt.PausedAt.Time
+	case report.Reason == protocol.LowDisk || report.Reason == protocol.LowMemory || report.Reason == protocol.UpdateHold:
+		w.Reason, w.Since = string(report.Reason), report.Since
+	case known == "quota":
+		w.Reason = known
+	case report.Max > 0 && report.Active >= int64(report.Max):
+		w.Reason = "busy"
+	case known != "":
+		w.Reason = known
+	case !report.Reported && rt.RuntimeMode == "local" && semver.IsValid(version) && semver.Compare(version, "v0.18.0-20261229-1553") <= 0:
 		w.Reason = "old_daemon"
+	default:
+		w.Reason = "unknown"
 	}
 }

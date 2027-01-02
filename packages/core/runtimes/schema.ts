@@ -4,7 +4,7 @@ import type { AgentRuntime } from "../types";
 export const RuntimeQueueWaitSchema = z.object({
   machine: z.string().min(1),
   version: z.string().optional(),
-  reason: z.enum(["low_disk", "low_memory", "update_hold", "paused", "offline", "unknown", "old_daemon"]),
+  reason: z.enum(["low_disk", "low_memory", "update_hold", "paused", "offline", "busy", "quota", "agent_busy", "unknown", "old_daemon"]),
   since: z.string().optional(),
   last_claim: z.string().optional(),
   waiting: z.number().int().nonnegative(),

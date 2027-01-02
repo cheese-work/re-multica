@@ -112,7 +112,9 @@ func runtimeQueueReport(slots *DaemonSlots) service.RuntimeQueueReport {
 	if slots == nil {
 		return service.RuntimeQueueReport{}
 	}
-	return service.RuntimeQueueReport{Reported: slots.ClaimPauseReported, Reason: slots.Reason, Since: slots.PausedSince}
+	return service.RuntimeQueueReport{
+		Reported: slots.ClaimPauseReported, Reason: slots.Reason, Since: slots.PausedSince, Active: slots.Active, Max: slots.Max,
+	}
 }
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
@@ -1614,15 +1616,15 @@ func (h *Handler) ListAgentRuntimes(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Warn("runtime queue facts unavailable", "error", err)
 		} else {
-			counted := make(map[*service.RuntimeQueueWait]bool)
 			for i, rt := range runtimes {
 				wait := waits[rt.ID]
-				resp[i].MachineQueueWait = wait
-				if wait == nil || counted[wait] {
+				if wait == nil {
 					continue
 				}
-				counted[wait] = true
-				if h.TaskService != nil && (wait.Reason == "unknown" || wait.Reason == "old_daemon") {
+				if wait.Reason != "" {
+					resp[i].MachineQueueWait = wait
+				}
+				if h.TaskService != nil && wait.OverFive > 0 {
 					h.TaskService.Metrics.RecordUnexplainedQueueWaits(wait.OverFive)
 				}
 			}

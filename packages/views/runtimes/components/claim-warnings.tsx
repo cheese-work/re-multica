@@ -2,11 +2,14 @@
 
 import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { deriveAgentPresenceDetail } from "@multica/core/agents/derive-presence";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import type { RuntimeQueueWait } from "@multica/core/runtimes";
 import { useCurrentWorkspace } from "@multica/core/paths";
-import type { AgentRuntime, AgentTask } from "@multica/core/types";
+import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
+import { agentListOptions } from "@multica/core/workspace/queries";
+import { deriveQueuedWaitKind } from "../../issues/components/queued-agent-switch";
 import { useLocale, useT } from "../../i18n";
 import { claimWorkload, claimsStatus, queuedClaimReason } from "./claim-status";
 import { runtimeMachineId, runtimeRowLabel, type RuntimeMachine } from "./runtime-machines";
@@ -44,16 +47,63 @@ export function useMachineQueueWaitText() {
   }, [locale, t]);
 }
 
+function useQueuedRuntimeList(wsId: string, hasQueuedRuns: boolean) {
+  return useQuery({
+    ...runtimeListOptions(wsId),
+    enabled: Boolean(wsId && hasQueuedRuns),
+    // The workspace runtime cache is not refreshed by task events.
+    refetchInterval: hasQueuedRuns ? 15_000 : false,
+  }).data;
+}
+
+function queuedRunReason(
+  task: AgentTask,
+  runtime: AgentRuntime | undefined,
+  active: number | undefined,
+  agent: Agent | undefined,
+  tasks: readonly AgentTask[] | undefined,
+) {
+  const reason = queuedClaimReason(task, runtime, active);
+  if (reason && reason !== "unknown") return reason;
+  const presence = agent && tasks ? deriveAgentPresenceDetail({
+    agent,
+    runtime: runtime ?? null,
+    tasks: tasks.filter((entry) => entry.agent_id === agent.id),
+    now: Date.now(),
+  }) : null;
+  const kind = deriveQueuedWaitKind({ task, presence, issueTasks: task.issue_id ? tasks : undefined });
+  if (kind === "agent_busy" || kind === "busy_same_issue") return "agent_busy";
+  return undefined;
+}
+
 export function useRunMachineQueueWait(task: AgentTask) {
   const wsId = useCurrentWorkspace()?.id ?? "";
   const format = useMachineQueueWaitText();
-  const { data: runtimes } = useQuery({
-    ...runtimeListOptions(wsId),
-    enabled: Boolean(wsId && task.runtime_id && task.status === "queued" && !task.restricted),
-  });
-  if (task.status !== "queued" || task.provider_wait_reason || task.restricted) return undefined;
+  const enabled = task.status === "queued" && Boolean(task.runtime_id) && !task.restricted;
+  const runtimes = useQueuedRuntimeList(wsId, enabled);
   const wait = runtimes?.find((runtime) => runtime.id === task.runtime_id)?.machine_queue_wait;
-  return wait ? format(wait) : undefined;
+  return enabled && wait ? { reason: wait.reason, text: format(wait) } : undefined;
+}
+
+export function useQueuedRunExplanation(task: AgentTask, agent?: Agent) {
+  const wsId = useCurrentWorkspace()?.id ?? "";
+  const t = useClaimText();
+  const format = useMachineQueueWaitText();
+  const enabled = task.status === "queued" && !task.restricted;
+  const runtimes = useQueuedRuntimeList(wsId, enabled && Boolean(task.runtime_id));
+  const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
+  const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
+  if (!enabled) return undefined;
+  const runtime = runtimes?.find((entry) => entry.id === task.runtime_id);
+  const reason = queuedRunReason(task, runtime, claimWorkload(tasks ?? []).active.get(task.runtime_id),
+    agent ?? agents?.find((entry) => entry.id === task.agent_id), tasks);
+  const wait = runtime?.machine_queue_wait;
+  if (wait && (!reason || wait.reason === reason)) return format(wait);
+  if (reason) {
+    const label = t(($) => $.claim_pause.reason[reason]);
+    return t(($) => $.claim_pause.waiting, { reason: task.provider_wait_reason ? `${label} · ${task.provider_wait_reason}` : label });
+  }
+  return undefined;
 }
 
 export function MachineClaimWarnings({ machine, workload }: {
@@ -68,11 +118,12 @@ export function MachineClaimWarnings({ machine, workload }: {
   const daemons = new Set(machine.runtimes.map(runtimeMachineId));
   const groups = new Map<string, { runtime: AgentRuntime; status: NonNullable<ReturnType<typeof claimsStatus>>; queued: number; size: number }>();
   for (const runtime of machine.runtimes) {
-    if (runtime.machine_queue_wait) {
-      waits.add(formatWait(runtime.machine_queue_wait));
+    const status = claimsStatus(runtime, workload.active.get(runtime.id));
+    const wait = runtime.machine_queue_wait;
+    if (wait && (!status || status.reason === "unknown" || status.reason === wait.reason)) {
+      waits.add(formatWait(wait));
       continue;
     }
-    const status = claimsStatus(runtime, workload.active.get(runtime.id));
     if (!status) continue;
     const key = runtimeMachineId(runtime) + ":" + status.reason;
     const queued = workload.queued.get(runtime.id) ?? 0;
@@ -124,16 +175,16 @@ export function AgentClaimWarning({ agentId, runtimes }: { agentId: string; runt
   const t = useClaimText();
   const formatWait = useMachineQueueWaitText();
   const { data: tasks } = useQuery({ ...agentTaskSnapshotOptions(wsId), enabled: false });
-  if (!tasks?.some((task) => task.agent_id === agentId && task.status === "queued")) return null;
-  const { active, queued } = claimWorkload(tasks);
-  const reasons = new Set(tasks.filter((task) => task.agent_id === agentId).flatMap((task) => {
-    if (task.status !== "queued" || task.restricted) return [];
-    const runtime = runtimes.find((runtime) => runtime.id === task.runtime_id);
-    if (!task.provider_wait_reason && runtime?.machine_queue_wait) return [formatWait(runtime.machine_queue_wait)];
-    const reason = queuedClaimReason(task, runtime, active.get(task.runtime_id));
-    if (reason === "unknown" && runtime) {
-      return [formatWait({ machine: runtime.custom_name || runtime.name, reason, waiting: queued.get(runtime.id) ?? 0 })];
-    }
+  const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
+  const queued = tasks?.filter((task) => task.agent_id === agentId && task.status === "queued" && !task.restricted) ?? [];
+  const currentRuntimes = useQueuedRuntimeList(wsId, queued.length > 0) ?? runtimes;
+  const { active } = claimWorkload(tasks ?? []);
+  const agent = agents?.find((entry) => entry.id === agentId);
+  const reasons = new Set(queued.flatMap((task) => {
+    const runtime = currentRuntimes.find((entry) => entry.id === task.runtime_id);
+    const reason = queuedRunReason(task, runtime, active.get(task.runtime_id), agent, tasks);
+    const wait = runtime?.machine_queue_wait;
+    if (wait && (!reason || wait.reason === reason)) return [formatWait(wait)];
     return reason ? [t(($) => $.claim_pause.reason[reason])] : [];
   }));
   return reasons.size > 0 ? (

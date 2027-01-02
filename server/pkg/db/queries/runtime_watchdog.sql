@@ -152,33 +152,54 @@ WITH workspaces AS MATERIALIZED (
            OR EXISTS (SELECT 1 FROM runtime_queue_stall s WHERE s.workspace_id = w.id))
     FOR KEY SHARE OF w
 ), opened AS (
-    INSERT INTO runtime_queue_stall (workspace_id, machine_key, agent_id)
-    SELECT candidate.workspace_id, candidate.machine_key, candidate.agent_id
+    INSERT INTO runtime_queue_stall (workspace_id, machine_key, agent_id, affected_agents)
+    SELECT candidate.workspace_id, candidate.machine_key, candidate.agent_id, candidate.affected_agents
     FROM (SELECT unnest(sqlc.arg('opening_workspaces')::uuid[]) AS workspace_id,
                  unnest(sqlc.arg('opening_keys')::text[]) AS machine_key,
-                 unnest(sqlc.arg('opening_agents')::uuid[]) AS agent_id) candidate
+                 unnest(sqlc.arg('opening_agents')::uuid[]) AS agent_id,
+                 unnest(sqlc.arg('opening_subjects')::text[]) AS affected_agents) candidate
     JOIN workspaces w ON w.id = candidate.workspace_id
     WHERE workspace_accepts_new_runs(w.id)
     ON CONFLICT DO NOTHING
-    RETURNING workspace_id, machine_key, agent_id
+    RETURNING workspace_id, machine_key, agent_id, affected_agents
 ), cleared AS (
     DELETE FROM runtime_queue_stall s USING workspaces w
     WHERE s.workspace_id = w.id AND NOT (s.machine_key = ANY(sqlc.arg('waiting_keys')::text[]))
-    RETURNING s.workspace_id, s.machine_key, s.agent_id
+    RETURNING s.workspace_id, s.machine_key, s.agent_id, s.affected_agents
 )
-SELECT workspace_id, machine_key, agent_id, true AS opened FROM opened
+SELECT workspace_id, machine_key, agent_id, affected_agents, true AS opened FROM opened
 UNION ALL
-SELECT workspace_id, machine_key, agent_id, false AS opened FROM cleared;
+SELECT workspace_id, machine_key, agent_id, affected_agents, false AS opened FROM cleared;
 
 -- name: ListRuntimeQueueFacts :many
-SELECT r.id AS runtime_id, waiting.total, waiting.over_five, waiting.oldest, greatest(started.at, dispatched.at)::timestamptz AS last_claim
+SELECT r.id AS runtime_id, waiting.total, waiting.unexplained_over_five, waiting.oldest, waiting.known_reason, waiting.mixed,
+       greatest(started.at, dispatched.at)::timestamptz AS last_claim
 FROM agent_runtime r
 CROSS JOIN LATERAL (
-    SELECT count(*) AS total,
-           count(*) FILTER (WHERE t.created_at <= statement_timestamp() - interval '5 minutes') AS over_five,
-           min(t.created_at)::timestamptz AS oldest
-    FROM agent_task_queue t
-    WHERE t.runtime_id = r.id AND t.status IN ('queued', 'dispatched') AND t.started_at IS NULL AND t.completed_at IS NULL
+    SELECT count(*) AS total, min(queued.created_at)::timestamptz AS oldest,
+           count(*) FILTER (WHERE queued.reason = '' AND queued.created_at <= statement_timestamp() - interval '5 minutes') AS unexplained_over_five,
+           coalesce(CASE WHEN min(queued.reason) = max(queued.reason) THEN min(queued.reason) END, '')::text AS known_reason,
+           coalesce(min(queued.reason) <> max(queued.reason), false)::bool AS mixed
+    FROM (
+        SELECT t.created_at, CASE
+            WHEN provider_wait_reason(t, r) IS NOT NULL THEN 'quota'
+            WHEN r.max_concurrent_tasks IS NOT NULL AND (SELECT count(*) FROM agent_task_queue active
+                WHERE active.runtime_id = r.id AND active.status IN ('dispatched','running','waiting_local_directory')) >= r.max_concurrent_tasks THEN 'busy'
+            WHEN (SELECT count(*) FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                AND active.status IN ('dispatched','running','waiting_local_directory')) >= a.max_concurrent_tasks
+                OR EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.agent_id = t.agent_id
+                    AND active.status IN ('dispatched','running','waiting_local_directory')
+                    AND active.issue_id IS NOT DISTINCT FROM t.issue_id
+                    AND active.chat_session_id IS NOT DISTINCT FROM t.chat_session_id
+                    AND active.doc_id IS NOT DISTINCT FROM t.doc_id
+                    AND active.autopilot_run_id IS NULL AND t.autopilot_run_id IS NULL
+                    AND coalesce(t.issue_id, t.chat_session_id, t.doc_id) IS NOT NULL) THEN 'agent_busy'
+            ELSE ''
+        END AS reason
+        FROM agent_task_queue t
+        JOIN agent a ON a.id = t.agent_id AND a.workspace_id = r.workspace_id
+        WHERE t.runtime_id = r.id AND t.status = 'queued' AND t.started_at IS NULL AND t.completed_at IS NULL
+    ) queued
 ) waiting
 LEFT JOIN LATERAL (
     SELECT t.started_at AS at

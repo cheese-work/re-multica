@@ -25,12 +25,13 @@
       "paused": "Paused by an operator",
       "offline": "Offline",
       "busy": "All slots busy",
+      "agent_busy": "Agent busy",
       "quota": "Provider quota hold",
       "unknown": "Cause unknown"
     },
     "last_claim": "Last run taken {{when}}",
     "no_last_claim": "No previous claim recorded",
-    "update_daemon": "Daemon {{version}} is too old to report why. Update it.",
+    "update_daemon": "Daemon {{version}} is too old to report why. Update it to a version that reports queue pauses.",
     "affected_agents": "Affected agents: {{agents}}",
     "resume": {
       "low_disk": "Resumes when disk space recovers",
@@ -39,6 +40,7 @@
       "paused": "Resumes when an operator resumes dispatch",
       "offline": "Resumes when the daemon reconnects",
       "busy": "Resumes when a slot opens",
+      "agent_busy": "Resumes when the agent can take more work",
       "quota": "Resumes when the provider allows more work",
       "unknown": "Check the daemon for its status"
     }

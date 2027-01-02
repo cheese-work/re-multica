@@ -6,8 +6,6 @@ import { ChevronRight, Loader2, Maximize2, Square } from "@multica/ui/icons";
 import { toast } from "sonner";
 import { api } from "@multica/core/api";
 import { issueTasksOptions } from "@multica/core/issues/queries";
-import { useCurrentWorkspace } from "@multica/core/paths";
-import { runtimeListOptions } from "@multica/core/runtimes/queries";
 import { useExecutionLogStore } from "@multica/core/issues/stores";
 import { isHeldRun } from "@multica/core/run-verification";
 import { useActorName } from "@multica/core/workspace/hooks";
@@ -31,8 +29,7 @@ import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from ".
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
-import { useRunMachineQueueWait } from "../../runtimes/components/claim-warnings";
-import { queuedClaimReason } from "../../runtimes/components/claim-status";
+import { useQueuedRunExplanation } from "../../runtimes/components/claim-warnings";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -423,13 +420,8 @@ export function ActiveTaskRow({
 }
 
 function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
-  const machineWait = useRunMachineQueueWait(task);
-  const wsId = useCurrentWorkspace()?.id ?? "";
-  const { t } = useT("runtimes");
-  const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
-  if (machineWait) return <span title={machineWait}>{machineWait}</span>;
-  const reason = queuedClaimReason(task, runtimes?.find((runtime) => runtime.id === task.runtime_id));
-  return reason && reason !== "unknown" ? t(($) => $.claim_pause.waiting, { reason: t(($) => $.claim_pause.reason[reason]) }) : label;
+  const explanation = useQueuedRunExplanation(task);
+  return explanation ? <span title={explanation}>{explanation}</span> : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────
