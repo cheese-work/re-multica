@@ -54,12 +54,17 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name, action string
 		args         []string
+		wantRefusal  bool
 	}{
-		{"ready", "ready", []string{"7", "-R", repo}},
-		{"merge", "merge", []string{"7", "-R", repo}},
-		{"host-qualified", "merge", []string{"7", "-R", "github.com/" + repo}},
-		{"repo URL", "merge", []string{"7", "-R", "https://github.com/" + repo}},
-		{"PR URL", "merge", []string{"https://github.com/" + repo + "/pull/7"}},
+		{"ready", "ready", []string{"7", "-R", repo}, false},
+		{"merge", "merge", []string{"7", "-R", repo}, false},
+		{"host-qualified", "merge", []string{"7", "-R", "github.com/" + repo}, false},
+		{"repo URL", "merge", []string{"7", "-R", "https://github.com/" + repo}, false},
+		{"PR URL", "merge", []string{"https://github.com/" + repo + "/pull/7"}, false},
+		{"explicit no auto", "merge", []string{"7", "-R", repo, "--auto=false"}, false},
+		{"auto", "merge", []string{"7", "-R", repo, "--auto"}, true},
+		{"numeric true", "merge", []string{"7", "-R", repo, "--auto=1"}, true},
+		{"uppercase true", "merge", []string{"7", "-R", repo, "--auto=TRUE"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			action := tc.action
@@ -80,7 +85,14 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 				return []byte(response), nil
 			}
 			review.State = "success"
-			if err := checkGHReady(args, env, read); err != nil {
+			err := checkGHReady(args, env, read)
+			if tc.wantRefusal {
+				if err == nil || !strings.Contains(err.Error(), "current verdict at merge time") {
+					t.Fatalf("expected auto merge to be refused, got %v", err)
+				}
+				return
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			review.State = "failure"
@@ -89,14 +101,23 @@ func TestGHBoardReviewReadyAndMerge(t *testing.T) {
 			}
 		})
 	}
-	ambiguous := []string{"pr", "merge", "https://github.com/" + repo + "/pull/7", "-R", "acme/other", "--match-head-commit", head}
-	if err := checkGHReady(ambiguous, env, func([]string) ([]byte, error) {
-		t.Fatal("ambiguous merge must be refused before looking up the pull request")
-		return nil, nil
-	}); err == nil {
-		t.Fatal("conflicting PR URL and repo flag permitted merge")
+	for _, selector := range []string{
+		"https://github.com/" + repo + "/pull/7",
+		"http://github.com/" + repo + "/pull/7",
+		"https://www.github.com/" + repo + "/pull/7",
+		"https://github.com/" + repo + "/pull/7/files",
+	} {
+		t.Run(selector, func(t *testing.T) {
+			args := []string{"pr", "merge", selector, "-R", "acme/other", "--match-head-commit", head}
+			if err := checkGHReady(args, env, func([]string) ([]byte, error) {
+				t.Fatal("ambiguous merge must be refused before looking up the pull request")
+				return nil, nil
+			}); err == nil {
+				t.Fatal("conflicting PR URL and repo flag permitted merge")
+			}
+		})
 	}
-	if boardCalls != 10 {
-		t.Fatalf("board reads = %d, want 10", boardCalls)
+	if boardCalls != 12 {
+		t.Fatalf("board reads = %d, want 12", boardCalls)
 	}
 }
