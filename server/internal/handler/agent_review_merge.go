@@ -12,17 +12,23 @@ import (
 
 type agentReviewGitObject struct{ SHA string }
 
+type agentReviewGitActor struct{ Login, Type string }
+
 type agentReviewCommit struct {
 	SHA       string
-	Author    struct{ Login, Type string }
-	Committer struct{ Login string }
+	Author    agentReviewGitActor
+	Committer agentReviewGitActor
 	Parents   []agentReviewGitObject
 	Commit    struct {
 		Author struct {
 			Name string
 			Date time.Time
 		}
-		Committer    struct{ Date time.Time }
+		Committer struct {
+			Name string
+			Date time.Time
+		}
+		Message      string
 		Tree         agentReviewGitObject
 		Verification struct{ Verified bool }
 	}

@@ -64,6 +64,7 @@ type AgentReviewPassResponse struct {
 type fakeReviewGitHub struct {
 	mu                  sync.Mutex
 	statusPerm          string
+	opener              string
 	head, base, baseRef string
 	labels              []string
 	files               []string
@@ -133,6 +134,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 			labelsJSON = nil
 		}
 		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base, "ref": g.baseRef},
+			"user":   map[string]string{"login": g.opener, "type": "User"},
 			"labels": labelsJSON, "commits": max(len(g.authors), len(g.commits)), "changed_files": len(g.files)})
 		if g.nullOnReread {
 			g.nullLabels = true
@@ -259,13 +261,18 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 
 func newAgentReviewFixtureForOwner(t *testing.T, reviewerProvider, owner string) agentReviewFixture {
 	t.Helper()
+	return newAgentReviewFixtureForRepo(t, reviewerProvider, owner, "agent-review-"+uuid.NewString()[:8])
+}
+
+func newAgentReviewFixtureForRepo(t *testing.T, reviewerProvider, owner, repo string) agentReviewFixture {
+	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true)
 	suffix := uuid.NewString()[:8]
 	f := agentReviewFixture{owner: owner, gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, baseRef: "main", labels: []string{},
-		files: []string{"docs/guide.md"}}, installationID: 77_000_000 + int64(uuid.New().ID()%1_000_000), repo: "agent-review-" + suffix}
+		files: []string{"docs/guide.md"}}, installationID: 77_000_000 + int64(uuid.New().ID()%1_000_000), repo: repo}
 	f.authorName = "Author-" + suffix
 	f.gh.authors = []string{f.authorName + " (Multica)"}
 	srv := httptest.NewServer(f.gh.handler(t))
@@ -887,9 +894,12 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 		name, state                   string
 		edited, unrelated, unverified bool
 		carry, conflict, forcePush    bool
+		humanMerge                    bool
 	}{
 		{name: "clean overlapping file", state: "success"},
 		{name: "edited work in merge", state: "failure", edited: true},
+		{name: "human clean merge", state: "success", humanMerge: true},
+		{name: "human merge with edits", state: "failure", humanMerge: true, edited: true},
 		{name: "second parent outside base", state: "failure", unrelated: true},
 		{name: "unverified bot commit", state: "failure", unverified: true},
 		{name: "carried clean merge", state: "success", carry: true},
@@ -899,6 +909,9 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
+			if tc.humanMerge {
+				f = newAgentReviewFixtureForRepo(t, "codex", "cheese-work", "re-multica")
+			}
 			oid := func(c string) string { return strings.Repeat(c, 40) }
 			ancestor, baseParent, headParent := oid("3"), oid("4"), oid("5")
 			if tc.carry {
@@ -946,6 +959,12 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 							"verification": map[string]any{"verified": !tc.unverified},
 						},
 					},
+				}
+				if tc.humanMerge {
+					g.opener = "orca-author"
+					merge := g.commits[1].(map[string]any)
+					merge["author"] = map[string]string{"type": "User", "login": g.opener}
+					merge["commit"].(map[string]any)["author"] = map[string]string{"name": "Orca author"}
 				}
 				g.objects = map[string]any{
 					"compare/" + baseParent + "..." + reviewBaseB: map[string]any{"merge_base_commit": map[string]string{"sha": ancestorOnBase}},
@@ -1031,4 +1050,44 @@ func TestAgentReviewRetriesUnreadableCarryCompare(t *testing.T) {
 	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1 AND retry_at < 'infinity'`, f.prID)
 	testHandler.RetryAgentReviews(t.Context())
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+}
+
+func TestAgentReviewDeclaredAuthor(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, model, accountType string
+		verified, managed                  bool
+		want, description                  string
+	}{
+		{"independent", "codex", "claude-opus", "User", true, false, "success", "anthropic (declared)"},
+		{"same lab", "claude", "claude-opus", "User", true, false, "failure", "also authored"},
+		{"unknown", "codex", "unknown", "User", true, false, "failure", "lab unknown"},
+		{"missing", "codex", "", "User", true, false, "failure", "lab unknown"},
+		{"unverified", "codex", "claude-opus", "User", false, false, "failure", "lab unknown"},
+		{"app commit on human PR", "codex", "claude-opus", "Bot", true, false, "failure", "lab unknown"},
+		{"managed evidence wins", "claude", "gpt-6", "User", true, true, "failure", "also authored"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixtureForRepo(t, tc.provider, "cheese-work", "re-multica")
+			name := "Orca author"
+			if tc.managed {
+				name = f.authorName + " (Multica)"
+			}
+			commit := reviewAuthorCommit(name, reviewCommitTime, reviewCommitTime)
+			account := map[string]string{"login": "orca-author", "type": tc.accountType}
+			commit["sha"], commit["author"], commit["committer"] = reviewHeadH, account, account
+			git := commit["commit"].(map[string]any)
+			git["verification"] = map[string]bool{"verified": tc.verified}
+			if tc.model != "" {
+				git["message"] = "Change documentation\n\nAgent-Model: " + tc.model
+			}
+			f.gh.set(func(g *fakeReviewGitHub) {
+				g.opener, g.commits = "orca-author", []any{commit}
+			})
+			out := f.recordPass(t, reviewHeadH, reviewBaseB)
+			if out.State != tc.want || !out.Posted {
+				t.Fatalf("PASS response = %+v, want posted %s", out, tc.want)
+			}
+			wantReviewStatus(t, f.gh.last(t), reviewHeadH, tc.want, tc.description)
+		})
+	}
 }

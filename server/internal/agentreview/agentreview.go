@@ -245,6 +245,7 @@ func LabForModel(model string) string {
 // PR is the pull request's current state as read from the forge.
 type PR struct {
 	HeadSHA, BaseSHA, BaseRef string
+	DeclaredAuthorLab         bool     // at least one lab was declared by an external author
 	PreviousReviewProven      bool     // the forge proved continuity from this PASS
 	Labels                    []string // nil means unknown; an empty slice means no labels
 	Files                     []string // changed files; both paths for a rename
@@ -320,7 +321,7 @@ func Decide(pr PR, pass *Pass) Decision {
 	}
 	exact := pass.HeadSHA == pr.HeadSHA && pass.BaseSHA == pr.BaseSHA
 	sameBase := pass.BaseRef != "" && pass.BaseRef == pr.BaseRef
-	if (!exact && !(sameBase && pr.PreviousReviewProven && fullSHA.MatchString(pass.HeadSHA) && fullSHA.MatchString(pass.BaseSHA))) || (pass.BaseRef != "" && !sameBase) ||
+	if (!exact && !(sameBase && !pr.DeclaredAuthorLab && pr.PreviousReviewProven && fullSHA.MatchString(pass.HeadSHA) && fullSHA.MatchString(pass.BaseSHA))) || (pass.BaseRef != "" && !sameBase) ||
 		pass.Labels == nil || !slices.Equal(reviewLabels(pass.Labels), reviewLabels(pr.Labels)) {
 		return d(StatePending, "PASS covers another head, base or label set; review %s again", head)
 	}
@@ -331,8 +332,11 @@ func Decide(pr PR, pass *Pass) Decision {
 	if pass.ReviewerName != "" && slices.Contains(pr.AuthorNames, pass.ReviewerName) {
 		return d(StateFailure, "Reviewer also authored this PR")
 	}
-	if slices.Contains(pr.AuthorLabs, pass.ReviewerLab) && !pass.SameLabCleanSession {
+	if slices.Contains(pr.AuthorLabs, pass.ReviewerLab) && (!pass.SameLabCleanSession || pr.DeclaredAuthorLab) {
 		return d(StateFailure, "Reviewer lab %s also authored this PR", pass.ReviewerLab)
+	}
+	if pr.DeclaredAuthorLab && pass.SameLabCleanSession {
+		return d(StateFailure, "Declared author labs require independent cross-lab review")
 	}
 	if pass.SameLabCleanSession && pass.ReviewerName == "" {
 		return d(StateFailure, "Clean session reviewer identity unknown")
@@ -349,7 +353,11 @@ func Decide(pr PR, pass *Pass) Decision {
 	}
 	authors := slices.Clone(pr.AuthorLabs)
 	slices.Sort(authors)
-	return d(StateSuccess, "Tier %s · PASS by %s, authors %s, at %s", c.Tier, pass.ReviewerLab, strings.Join(slices.Compact(authors), "+"), head)
+	authorLabs := strings.Join(slices.Compact(authors), "+")
+	if pr.DeclaredAuthorLab {
+		authorLabs += " (declared)"
+	}
+	return d(StateSuccess, "Tier %s · PASS by %s, authors %s, at %s", c.Tier, pass.ReviewerLab, authorLabs, head)
 }
 
 // The independent hold check still uses the full label set.

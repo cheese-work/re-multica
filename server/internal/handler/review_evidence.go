@@ -90,7 +90,7 @@ func (s *reviewEvidenceStore) confirm(prID pgtype.UUID, live agentReviewPRMeta) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	kept, ok := s.sources[prID]
-	if !ok || kept.meta.Head != live.Head || kept.meta.Base != live.Base || kept.meta.Commits != live.Commits || kept.meta.Changed != live.Changed ||
+	if !ok || kept.meta.Head != live.Head || kept.meta.Base != live.Base || kept.meta.User != live.User || kept.meta.Commits != live.Commits || kept.meta.Changed != live.Changed ||
 		(kept.refused && time.Since(kept.readAt) >= reviewEvidenceRefused) {
 		delete(s.sources, prID)
 		return agentReviewSource{}, false
