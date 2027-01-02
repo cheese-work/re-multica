@@ -109,7 +109,19 @@ type gcStats struct {
 // runGC performs a single GC scan across all workspace directories.
 func (d *Daemon) runGC(ctx context.Context) {
 	d.gcMu.Lock()
-	defer d.gcMu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	d.periodicGCMu.Lock()
+	d.periodicGCCancel, d.periodicGCDone = cancel, done
+	d.periodicGCMu.Unlock()
+	defer func() {
+		cancel()
+		d.periodicGCMu.Lock()
+		d.periodicGCCancel, d.periodicGCDone = nil, nil
+		d.gcMu.Unlock()
+		close(done)
+		d.periodicGCMu.Unlock()
+	}()
 	d.runGCWithContext(ctx, newGCRunContext(false, d.cfg.GCMaxBytes, nil))
 }
 
@@ -123,20 +135,19 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	stats := &gcStats{byPattern: map[string]int{}}
 	if !dryRun {
 		stats.retained = make(map[string]string)
-		defer d.logGCRetention(ctx, stats)
+		defer func() {
+			if ctx.Err() == nil {
+				d.logGCRetention(ctx, stats)
+			}
+		}()
 	}
 	if rc != nil {
 		rc.stats = stats
 	}
-	if !dryRun {
-		// Build output is the cheapest thing on the disk to lose, so it goes
-		// before anything a task directory holds. It lives outside
-		// WorkspacesRoot, which neither the walk nor the quota below sees.
-		var extraBytes int64
-		if rc != nil {
-			extraBytes = rc.diskShortfall
-		}
-		d.pruneTaskGoCache(ctx, extraBytes, stats)
+	// Scheduled cache cleanup has its own timer. Keep the explicit full
+	// manual GC behavior for callers requesting an immediate cleanup.
+	if !dryRun && rc != nil && rc.report != nil {
+		d.pruneTaskGoCache(ctx, 0, stats)
 	}
 
 	root := d.cfg.WorkspacesRoot
@@ -153,6 +164,9 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	}
 
 	for _, wsEntry := range entries {
+		if ctx.Err() != nil {
+			break
+		}
 		// Skip every daemon-internal dot directory, not just .repos. A
 		// workspace directory is always a UUID, so a dot-prefixed entry is one
 		// of our own caches. Walking .skill-cache as if it were a workspace
@@ -164,15 +178,17 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 			continue
 		}
 		wsDir := filepath.Join(root, wsEntry.Name())
+		before := stats.bytesReclaimed
 		d.gcWorkspaceWithContext(ctx, wsDir, stats, rc)
+		d.diskGCReclaimed.Add(stats.bytesReclaimed - before)
 	}
 
 	// If WorkspacesRoot still exceeds the configured soft disk ceiling, apply
 	// tiered LRU eviction before pruning bare repo worktree refs so any
 	// checkouts dropped under quota are pruned in the same cycle.
+	before := stats.bytesReclaimed
 	d.enforceDiskQuota(ctx, root, rc, stats)
-
-	if !dryRun {
+	if !dryRun && ctx.Err() == nil {
 		// Stable-root records are published before the physical env root so a
 		// re-dispatch cannot choose a different readable path. If preparation never
 		// reaches ClaimEnvRoot, no task directory exists for the normal GC walk to
@@ -197,9 +213,11 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 	// Prune stale worktree references from all bare repo caches, then evict the
 	// caches nothing needs anymore. These live outside any workspace directory
 	// and are never reclaimed by the task walk above.
-	d.pruneRepoWorktreesWithContext(ctx, root, stats, rc)
+	if ctx.Err() == nil {
+		d.pruneRepoWorktreesWithContext(ctx, root, stats, rc)
+	}
 
-	if !dryRun {
+	if !dryRun && ctx.Err() == nil {
 		if files, bytes := pruneToolOutputs(root, toolOutputMaxBytes, time.Now()); files > 0 {
 			d.logger.Info("gc: removed saved tool outputs", "files", files, "bytes", bytes)
 			stats.bytesReclaimed += bytes
@@ -267,7 +285,10 @@ func (d *Daemon) runGCWithContext(ctx context.Context, rc *gcRunContext) int64 {
 				stats.bytesReclaimed += tempBytes
 			}
 		}
+	}
+	d.diskGCReclaimed.Add(stats.bytesReclaimed - before)
 
+	if !dryRun {
 		if stats.cleaned > 0 || stats.orphaned > 0 || stats.localDirectoriesRetained > 0 || stats.codexHomesReclaimed > 0 || stats.checkoutsReclaimed > 0 || stats.artifactDirs > 0 || stats.storesReclaimed > 0 || stats.claudeSessionsReclaimed > 0 || stats.hermesMemoryStoresReclaimed > 0 || stats.hermesSessionStoresReclaimed > 0 || stats.repoCachesReclaimed > 0 || stats.taskTempDirsReclaimed > 0 || stats.taskRootIndexEntriesReclaimed > 0 || stats.goCacheEntriesReclaimed > 0 {
 			d.invalidateStorageCache()
 			d.logger.Info("gc: cycle complete",

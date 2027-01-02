@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -138,11 +139,166 @@ func TestDiskPressureMonitorPausesClaimsDuringGC(t *testing.T) {
 	}
 }
 
+func TestDiskPressureTrimsCacheWhileWorkspaceGCIsBusy(t *testing.T) {
+	free := 31 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	d.cfg.GCGoCacheMaxBytes = 100 * testGiB
+	d.goCacheDir = t.TempDir()
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+
+	d.gcMu.Lock()
+	defer d.gcMu.Unlock()
+	free = 29 * testGiB
+	checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
+	if pathExists(t, stale) {
+		t.Fatal("low disk did not trim the idle cache while workspace GC held the lock")
+	}
+}
+
+// holdGCLog blocks at the end of the periodic round's current folder scan,
+// after cancellation has interrupted its HTTP check but before it can yield.
+type holdGCLog struct {
+	slog.Handler
+	blocked, release chan struct{}
+}
+
+func (h holdGCLog) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "gc: batch issue check failed" {
+		close(h.blocked)
+		<-h.release
+	}
+	return h.Handler.Handle(ctx, record)
+}
+
+func TestDiskPressureTakesOverWorkspaceGCAfterPeriodicYields(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var requests atomic.Int32
+	periodicEntered, pressureEntered := make(chan struct{}), make(chan struct{})
+	blocked, release := make(chan struct{}), make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/daemon/workspaces/ws-pressure/issues/gc-check", func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(periodicEntered)
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		close(pressureEntered)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issues":[]}`))
+	})
+	var free atomic.Int64
+	free.Store(31 * testGiB)
+	d := newGCTestDaemon(t, mux)
+	d.cfg.GCDiskLowWatermark = 30 * testGiB
+	d.diskSpaceProbe = func(string) (int64, int64, error) { return free.Load(), 1000 * testGiB, nil }
+	d.cfg.GCGoCacheMaxBytes = 100 * testGiB
+	d.goCacheDir = t.TempDir()
+	stale := writeGoCacheEntry(t, d.goCacheDir, "0a", "aaaa-d", 4096, 30*time.Hour)
+	createTaskDir(t, d.cfg.WorkspacesRoot, "ws-pressure", "t-11111111", &execenv.GCMeta{
+		Kind: execenv.GCKindIssue, IssueID: "iss-pressure", WorkspaceID: "ws-pressure",
+	})
+	var releaseOnce sync.Once
+	releasePeriodic := func() { releaseOnce.Do(func() { close(release) }) }
+	d.logger = slog.New(holdGCLog{Handler: slog.NewTextHandler(noopWriter{}, nil), blocked: blocked, release: release})
+	periodicDone := make(chan struct{})
+	go func() {
+		defer close(periodicDone)
+		d.runGC(ctx)
+	}()
+	defer func() {
+		releasePeriodic()
+		cancel()
+		<-periodicDone
+	}()
+	wait := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			t.Fatal(what)
+		}
+	}
+	wait(periodicEntered, "periodic GC did not reach the task folder")
+	free.Store(29 * testGiB)
+	pressureDone := make(chan struct{})
+	go func() {
+		defer close(pressureDone)
+		checkDiskPressureAndReclaim(d, time.Now(), time.Time{})
+	}()
+	defer func() {
+		releasePeriodic()
+		cancel()
+		<-pressureDone
+	}()
+	wait(blocked, "pressure GC did not request handoff")
+	if pathExists(t, stale) {
+		t.Error("pressure GC did not trim the cache before requesting the workspace handoff")
+	}
+	if d.gcMu.TryLock() {
+		d.gcMu.Unlock()
+		t.Error("periodic GC released the workspace lock before leaving the folder scan")
+	}
+	if requests.Load() != 1 {
+		t.Error("both rounds entered the same workspace scan before handoff")
+	}
+	releasePeriodic()
+	wait(pressureEntered, "pressure GC did not enter the task folder after handoff")
+	wait(pressureDone, "pressure GC did not finish")
+}
+
+type lockedDiskPressureLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *lockedDiskPressureLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *lockedDiskPressureLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func TestDiskPressureWarnsAfterTenMinutesWithoutReclaim(t *testing.T) {
+	free := 29 * testGiB
+	d := diskPressureTestDaemon(t, http.NewServeMux(), &free)
+	var logs lockedDiskPressureLog
+	d.logger = slog.New(slog.NewTextHandler(&logs, nil))
+	ctx, cancel := context.WithCancel(t.Context())
+	ticks := make(chan time.Time)
+	finished := make(chan struct{})
+	// No cache or workspace data can be reclaimed. Keep warning coverage
+	// independent of worker scheduling by keeping the pressure worker out.
+	d.gcMu.Lock()
+	now := time.Now()
+	go func() {
+		defer close(finished)
+		d.monitorDiskPressure(ctx, ticks)
+	}()
+	for _, elapsed := range []time.Duration{0, 9 * time.Minute, 10 * time.Minute, 11 * time.Minute} {
+		ticks <- now.Add(elapsed)
+	}
+	cancel()
+	<-finished
+	d.gcMu.Unlock()
+	if got := strings.Count(logs.String(), "disk space remains low without reclaim progress"); got != 1 {
+		t.Fatalf("stall warnings = %d, want one", got)
+	}
+}
+
 // checkDiskPressureAndReclaim runs the monitor's sample, cleanup and completion
 // steps synchronously for tests that assert the result of a single cycle.
 func checkDiskPressureAndReclaim(d *Daemon, now, notBefore time.Time) time.Time {
-	free, low := d.checkDiskPressure(now, &notBefore)
-	if low > 0 {
+	free, low := d.checkDiskPressure(&notBefore)
+	if low > 0 && !now.Before(notBefore) {
 		if reclaimed, ran := d.runDiskPressureGC(context.Background(), free, low); ran {
 			return d.finishDiskPressureGC(now, reclaimed)
 		}
