@@ -117,6 +117,9 @@ func additionalRoutes(id Identity, config Routes, transport http.RoundTripper, m
 		if contentType != "" {
 			req.ContentLength = r.ContentLength
 			req.Header.Set("Content-Type", contentType)
+			if contentType == "application/x-git-upload-pack-request" && r.Header.Get("Content-Encoding") == "gzip" {
+				req.Header.Set("Content-Encoding", "gzip")
+			}
 		}
 		if profile == "" {
 			req.Header.Set("Authorization", "Bearer "+config.TaskCredential)

@@ -49,6 +49,11 @@ func checkedPush(body io.Reader, prefix, base string) io.Reader {
 		if size == 0 && len(seen) > 0 {
 			return io.MultiReader(&commands, body)
 		}
+		if size == 0 { // Git's streaming probe must contain only a flush packet.
+			if _, err := io.ReadFull(body, header[:1]); err == io.EOF {
+				return &commands
+			}
+		}
 		if size <= 4 {
 			return nil
 		}

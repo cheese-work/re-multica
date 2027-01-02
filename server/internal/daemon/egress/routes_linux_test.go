@@ -37,6 +37,8 @@ func TestAdditionalRoutes(t *testing.T) {
 		{"mixed refs", "POST", "/git/" + canary + ".git/git-receive-pack", pushPacket("refs/heads/rc-isolated/task/a", "refs/tags/v1"), 403, "", ""},
 		{"product direct push", "POST", "/git/" + product + ".git/git-receive-pack", pushPacket("refs/heads/rc-isolated/task/a", ""), 403, "", ""},
 		{"repeated ref", "POST", "/git/" + canary + ".git/git-receive-pack", pushPacket("refs/heads/rc-isolated/task/a", "refs/heads/rc-isolated/task/a"), 403, "", ""},
+		{"probe with trailing bytes", "POST", "/git/" + canary + ".git/git-receive-pack", "0000PACK", 403, "", ""},
+		{"product probe", "POST", "/git/" + product + ".git/git-receive-pack", "0000", 403, "", ""},
 		{"malformed push", "POST", "/git/" + canary + ".git/git-receive-pack", "zzzz", 403, "", ""},
 		{"push discovery", "GET", "/git/" + canary + ".git/info/refs?service=git-receive-pack", "", 200, "push", "github.com/" + canary + ".git/info/refs"},
 		{"push", "POST", "/git/" + canary + ".git/git-receive-pack", pushPacket("refs/heads/rc-isolated/task/a", ""), 200, "push", "github.com/" + canary + ".git/git-receive-pack"},
