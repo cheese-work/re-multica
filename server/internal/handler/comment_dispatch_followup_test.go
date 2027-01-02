@@ -18,7 +18,7 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
-	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup", "member mention on done", "member mention on backlog", "backlog handoff", "covered delivery after close", "no originator", "refused enqueue", "missing wakeup", "expired wakeup", "finished without proof"} {
+	for _, scenario := range []string{"lost delivery claim", "concurrent delivery", "wakeup storage failure", "covered delivery storage failure", "edited comment", "deleted comment", "overdue wakeup", "member mention on done", "member mention on backlog", "backlog handoff", "covered delivery after close", "no originator", "no originator on done", "backlog without originator", "joined check", "joined cancelled check", "cancelled check", "failed check", "proof instruction", "refused enqueue", "missing wakeup", "expired wakeup", "finished without proof"} {
 		t.Run(scenario, func(t *testing.T) {
 			runtimeID := dbfx.Runtime(t, "dispatch follow-up runtime")
 			agentID := dbfx.Agent(t, "dispatch follow-up reviewer", runtimeID)
@@ -27,15 +27,15 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				issueCols["project_id"] = dbfx.Project(t, "Restricted handoff", testutil.Cols{"visibility": "private"})
 			}
 			switch scenario {
-			case "member mention on done":
+			case "member mention on done", "no originator on done":
 				issueCols["status"] = "done"
-			case "member mention on backlog", "backlog handoff":
+			case "member mention on backlog", "backlog handoff", "backlog without originator":
 				issueCols["status"] = "backlog"
 			}
 			issueID := dbfx.Issue(t, "dispatch follow-up", issueCols)
 			content := "[@Reviewer](mention://agent/" + agentID + ") Review the submitted revision and return the exact-head verdict."
 			commentCols := testutil.Cols{}
-			if scenario == "no originator" {
+			if scenario == "no originator" || scenario == "no originator on done" || scenario == "backlog without originator" {
 				authorID := dbfx.Agent(t, "delegating agent", runtimeID)
 				commentCols = testutil.Cols{"author_type": "agent", "author_id": authorID}
 				dbfx.Exec(t, "UPDATE agent SET permission_mode='public_to' WHERE id=$1", agentID)
@@ -106,7 +106,15 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 				}
 				requireNoActiveWait()
 				return
-			case "backlog handoff", "no originator", "refused enqueue":
+			case "no originator", "no originator on done":
+				status, reason := h.resolveCommentTriggerEnqueue(t.Context(), issue,
+					commentAgentTrigger{Agent: agent, Source: commentTriggerSourceMentionAgent}, source)
+				if status != DispatchQueued || reason != "untracked_no_member_sponsor" || countTasks() != 1 {
+					t.Fatalf("dispatch = %s / %s with %d tasks, want queued / untracked_no_member_sponsor with one task", status, reason, countTasks())
+				}
+				requireNoActiveWait()
+				return
+			case "backlog handoff", "backlog without originator", "refused enqueue":
 				if status := dispatch(); status != DispatchBlocked || countTasks() != 0 {
 					t.Fatalf("dispatch = %s with %d tasks, want blocked and zero tasks", status, countTasks())
 				}
@@ -137,6 +145,88 @@ func TestCommentDispatchArmsFollowup(t *testing.T) {
 					t.Fatalf("after drain: %d obligations, %d tasks, want zero obligations and one task", pending, n)
 				}
 				requireNoActiveWait()
+				return
+			case "proof instruction":
+				if status := dispatch(); status != DispatchQueued {
+					t.Fatalf("dispatch = %s, want queued", status)
+				}
+				var instruction string
+				dbfx.QueryRow(t, "SELECT instruction FROM issue_wakeup WHERE issue_id=$1", issueID).Scan(&instruction)
+				if !strings.Contains(instruction, "disable this wait") {
+					t.Fatalf("proof instruction does not say to disable this wait: %q", instruction)
+				}
+				return
+			case "joined check", "joined cancelled check", "cancelled check", "failed check":
+				if status := dispatch(); status != DispatchQueued {
+					t.Fatalf("initial delivery = %s, want queued", status)
+				}
+				dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed', started_at=now(), completed_at=now() WHERE issue_id=$1", issueID)
+				joined := strings.HasPrefix(scenario, "joined")
+				var checkID string
+				if joined {
+					checkID = dbfx.Task(t, agentID, testutil.Cols{
+						"runtime_id": runtimeID, "issue_id": issueID,
+						"originator_user_id": testUserID, "accountable_user_id": testUserID,
+					})
+				}
+				dbfx.Exec(t, "UPDATE issue_wakeup SET next_fire_at=now() - interval '1 minute' WHERE issue_id=$1", issueID)
+				svc := service.IssueWakeupService{Tasks: h.TaskService}
+				tick := func() {
+					t.Helper()
+					if err := svc.TickWorkspaces(t.Context(), issue.WorkspaceID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tick()
+				if joined {
+					dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched', dispatched_at=now() WHERE id=$1", checkID)
+					task, err := h.Queries.GetAgentTask(t.Context(), parseUUID(checkID))
+					if err != nil {
+						t.Fatal(err)
+					}
+					joinedContext, err := svc.JoinWaitingWakeups(t.Context(), task)
+					if err != nil || !strings.Contains(service.JoinedWakeupNotes(joinedContext), "linked delegation") {
+						t.Fatalf("queued run did not take the follow-up: %s, %v", service.JoinedWakeupNotes(joinedContext), err)
+					}
+					dbfx.Exec(t, "UPDATE agent_task_queue SET status='running', started_at=now() WHERE id=$1", checkID)
+					tick()
+					var tracking bool
+					dbfx.QueryRow(t, "SELECT enabled AND next_fire_at IS NULL FROM issue_wakeup WHERE issue_id=$1", issueID).Scan(&tracking)
+					if !tracking {
+						t.Fatal("joined follow-up lost tracking before its run ended")
+					}
+				} else if err := testPool.QueryRow(t.Context(), "SELECT id::text FROM agent_task_queue WHERE issue_id=$1 AND status='queued' AND context ? 'wakeup_id'", issueID).Scan(&checkID); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(scenario, "cancelled") {
+					if _, err := h.TaskService.CancelTaskWithResult(t.Context(), parseUUID(checkID), service.CancelTaskOptions{
+						UserInitiated: true, CancelledBy: service.TaskCancellationActor{Type: "member", ID: parseUUID(testUserID)},
+					}); err != nil {
+						t.Fatal(err)
+					}
+					tick()
+					requireNoActiveWait()
+					var disabled bool
+					dbfx.QueryRow(t, "SELECT disabled_at IS NOT NULL FROM issue_wakeup WHERE issue_id=$1", issueID).Scan(&disabled)
+					if !disabled {
+						t.Fatal("human cancellation did not retire the follow-up")
+					}
+					return
+				}
+				endStatus := "completed"
+				if scenario == "failed check" {
+					endStatus = "failed"
+				}
+				dbfx.Exec(t, "UPDATE agent_task_queue SET status=$2, completed_at=now() WHERE id=$1", checkID, endStatus)
+				task, err := h.Queries.GetAgentTask(t.Context(), parseUUID(checkID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := svc.RecoverFinishedIssue(t.Context(), task); err != nil {
+					t.Fatal(err)
+				}
+				tick()
+				requireActiveWait()
 				return
 			case "missing wakeup", "expired wakeup", "finished without proof":
 				if status := dispatch(); status != DispatchQueued {

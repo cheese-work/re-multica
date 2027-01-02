@@ -12,11 +12,13 @@ import (
 	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 const (
-	commentDispatchFollowupDelay = 24 * time.Hour
-	commentDispatchFollowupLimit = 3
+	commentDispatchFollowupDelay       = 24 * time.Hour
+	commentDispatchFollowupLimit       = 3
+	commentDispatchFollowupInstruction = "Check the linked delegation comment and record the evidence that its requested outcome is verified. For live work, verify the revision actually serving before marking delivery complete. Once you record the proof, disable this wait with multica issue wakeup disable <issue> <wakeup-id>."
 )
 
 var ErrCommentDispatchFollowupInactive = errors.New("agent handoff cannot start in backlog")
@@ -46,7 +48,8 @@ func lockCommentDispatchFollowupClaim(ctx context.Context, q *db.Queries, delive
 func rearmCommentDispatchFollowup(ctx context.Context, tx pgx.Tx, id pgtype.UUID) error {
 	_, err := tx.Exec(ctx, `UPDATE issue_wakeup SET enabled=true, next_fire_at=now()+$2::bigint*interval '1 second',
 		expires_at=NULL, timed_out_at=NULL, last_task_id=NULL, last_error=NULL,
-		revision=revision+1, updated_at=now() WHERE id=$1`, id, int64(commentDispatchFollowupDelay.Seconds()))
+		instruction=$3, revision=revision+1, updated_at=now() WHERE id=$1`,
+		id, int64(commentDispatchFollowupDelay.Seconds()), commentDispatchFollowupInstruction)
 	return err
 }
 
@@ -82,17 +85,28 @@ func (s *IssueWakeupService) recoverCommentDispatchFollowup(ctx context.Context,
 		w.LastTaskID != task.ID || w.Enabled || w.DisabledAt.Valid || w.PausedReason.Valid {
 		return nil
 	}
-	if w.FireCount >= commentDispatchFollowupLimit {
-		err = q.PauseIssueWakeup(ctx, db.PauseIssueWakeupParams{
-			ID: w.ID, PausedReason: pgtype.Text{String: wakeupPausedMaxFires, Valid: true},
-		})
-	} else {
-		err = rearmCommentDispatchFollowup(ctx, tx, w.ID)
-	}
-	if err != nil {
+	if err := settleCommentDispatchCheck(ctx, tx, q, w, task); err != nil {
 		return err
 	}
 	return s.commitDispatch(ctx, tx, q, w, nil)
+}
+
+func humanCancelledDispatchCheck(task db.AgentTaskQueue) bool {
+	return task.Status == "cancelled" && task.CancelledByType.String == string(publicapiv1.ActorMember)
+}
+
+func settleCommentDispatchCheck(ctx context.Context, tx pgx.Tx, q *db.Queries, w db.IssueWakeup, task db.AgentTaskQueue) error {
+	if humanCancelledDispatchCheck(task) {
+		_, err := tx.Exec(ctx, `UPDATE issue_wakeup SET enabled=false, disabled_at=now(),
+			next_fire_at=NULL, updated_at=now() WHERE id=$1`, w.ID)
+		return err
+	}
+	if w.FireCount >= commentDispatchFollowupLimit {
+		return q.PauseIssueWakeup(ctx, db.PauseIssueWakeupParams{
+			ID: w.ID, PausedReason: pgtype.Text{String: wakeupPausedMaxFires, Valid: true},
+		})
+	}
+	return rearmCommentDispatchFollowup(ctx, tx, w.ID)
 }
 
 // DisarmRefusedCommentDispatch withdraws the provisional wait after enqueue

@@ -2870,7 +2870,15 @@ func (h *Handler) enqueueCommentAgentTriggers(ctx context.Context, issue db.Issu
 // Producers and background replay share a claim for the same comment revision.
 // A queued task may merge input only at the same reviewed head; otherwise the
 // durable record retains responsibility until delivery or withdrawal.
-func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (DispatchStatus, DispatchReasonCode) {
+func (h *Handler) resolveCommentTriggerEnqueue(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, source commentDeliverySource) (status DispatchStatus, reason DispatchReasonCode) {
+	if h.cfg.DispatchFollowupEnabled && trigger.Source == commentTriggerSourceMentionAgent &&
+		source.ActorType == "agent" && source.OriginatorUserID == "" {
+		defer func() {
+			if status == DispatchQueued || status == DispatchCoalesced {
+				reason = ReasonUntrackedNoMemberSponsor
+			}
+		}()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	comment := source.Comment
