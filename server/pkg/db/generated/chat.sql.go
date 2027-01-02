@@ -535,7 +535,7 @@ FROM enqueue_agent
 WHERE $4::uuid IS NULL OR EXISTS (
     SELECT 1 FROM chat_session WHERE chat_session.id = $4 FOR KEY SHARE
 )
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 type CreateChatTaskParams struct {
@@ -671,6 +671,8 @@ func (q *Queries) CreateChatTask(ctx context.Context, arg CreateChatTaskParams) 
 		&i.RunProjectID,
 		&i.FirstHumanID,
 		&i.RunProjectResolved,
+		&i.CapacitySpillFromRuntimeID,
+		&i.CapacitySpilledAt,
 	)
 	return i, err
 }
@@ -813,7 +815,7 @@ FROM (
 WHERE task.id = $1
   AND pending.max_until IS NOT NULL
   AND (task.fire_at IS NULL OR task.fire_at < pending.max_until)
-RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved
+RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved, task.capacity_spill_from_runtime_id, task.capacity_spilled_at
 `
 
 // Closes the enqueue-vs-append race: under READ COMMITTED a media message can
@@ -902,6 +904,8 @@ func (q *Queries) DeferChatTaskForSealedPendingMedia(ctx context.Context, taskID
 		&i.RunProjectID,
 		&i.FirstHumanID,
 		&i.RunProjectResolved,
+		&i.CapacitySpillFromRuntimeID,
+		&i.CapacitySpilledAt,
 	)
 	return i, err
 }
@@ -1246,6 +1250,7 @@ WITH head AS (
     FROM agent_task_queue
     WHERE chat_session_id = $1
       AND status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+      AND context->>'two_factor_hold' IS NULL
       AND regenerate_quick_actions_for IS NULL
     ORDER BY
         CASE
@@ -1849,29 +1854,6 @@ func (q *Queries) GetTaskChannelOrigin(ctx context.Context, id pgtype.UUID) (Get
 	return i, err
 }
 
-const getTaskContextTokenUsage = `-- name: GetTaskContextTokenUsage :one
-SELECT
-  COALESCE(SUM(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS total_input_tokens,
-  COALESCE(MAX(input_tokens + cache_read_tokens + cache_write_tokens), 0)::bigint AS max_model_input_tokens
-FROM task_usage
-WHERE task_id = $1
-`
-
-type GetTaskContextTokenUsageRow struct {
-	TotalInputTokens    int64 `json:"total_input_tokens"`
-	MaxModelInputTokens int64 `json:"max_model_input_tokens"`
-}
-
-// Aggregates reported input/cache tokens for a single completed task so the
-// idle rollover check can detect high context pressure on token-reporting
-// providers.
-func (q *Queries) GetTaskContextTokenUsage(ctx context.Context, taskID pgtype.UUID) (GetTaskContextTokenUsageRow, error) {
-	row := q.db.QueryRow(ctx, getTaskContextTokenUsage, taskID)
-	var i GetTaskContextTokenUsageRow
-	err := row.Scan(&i.TotalInputTokens, &i.MaxModelInputTokens)
-	return i, err
-}
-
 const getVisibleChatMessageInSession = `-- name: GetVisibleChatMessageInSession :one
 SELECT message.id, message.chat_session_id, message.role, message.content, message.task_id, message.created_at, message.failure_reason, message.elapsed_ms, message.message_kind, message.channel_media_pending_until, message.channel_ingested, message.quick_actions, message.channel_context_revision, message.channel_outbound_type, message.channel_outbound_installation_id, message.channel_outbound_chat_id, message.channel_outbound_message_ids, message.channel_typing_settled, message.wakeup_id, message.quoted_message_id
 FROM chat_message AS message
@@ -1911,6 +1893,7 @@ WHERE message.id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $2
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -2021,6 +2004,8 @@ SELECT EXISTS (
     -- Background quick-actions regeneration passes own no visible turn and must
     -- never light the FAB "running" indicator (MUL-5149 refresh follow-up).
     AND atq.regenerate_quick_actions_for IS NULL
+    -- Nor does a run held for two-step verification (MUL-12583).
+    AND atq.context->>'two_factor_hold' IS NULL
     AND cs.is_project_main = FALSE
     AND NOT cs.is_project_channel
     AND cs.workspace_id = $1
@@ -2626,6 +2611,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -2738,6 +2724,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -2853,6 +2840,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -2944,6 +2932,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -3073,6 +3062,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -3597,6 +3587,8 @@ WHERE atq.chat_session_id IS NOT NULL
   -- Exclude background quick-actions regeneration passes: they own no assistant
   -- turn and must not surface as "running" chat work (MUL-5149 refresh follow-up).
   AND atq.regenerate_quick_actions_for IS NULL
+  -- A run held for two-step verification waits for a person (MUL-12583).
+  AND atq.context->>'two_factor_hold' IS NULL
   AND cs.is_project_main = FALSE
   AND NOT cs.is_project_channel
   AND cs.workspace_id = $1
@@ -3666,6 +3658,8 @@ SELECT
     task.wait_reason,
     task.autopilot_run_id,
     COALESCE(task.context->>'queue_after_task_id', '')::text AS queue_after_task_id,
+    (task.context->>'two_factor_hold' IS NOT NULL)::bool AS needs_verification,
+    task.originator_user_id,
     message.id AS message_id,
     message.quoted_message_id,
     COALESCE(message.content, '')::text AS content,
@@ -3686,6 +3680,8 @@ WHERE task.chat_session_id = $1
 ORDER BY
     CASE
       WHEN task.status IN ('dispatched', 'running', 'waiting_local_directory') THEN 0
+      -- Waiting for two-step verification: never the session's current turn.
+      WHEN task.context->>'two_factor_hold' IS NOT NULL THEN 3
       WHEN task.status = 'deferred' THEN 1
       ELSE 2
     END,
@@ -3695,19 +3691,21 @@ ORDER BY
 `
 
 type ListPendingChatTasksForSessionRow struct {
-	ID               pgtype.UUID        `json:"id"`
-	AgentID          pgtype.UUID        `json:"agent_id"`
-	Status           string             `json:"status"`
-	Priority         int32              `json:"priority"`
-	CreatedAt        pgtype.Timestamptz `json:"created_at"`
-	WaitReason       pgtype.Text        `json:"wait_reason"`
-	AutopilotRunID   pgtype.UUID        `json:"autopilot_run_id"`
-	QueueAfterTaskID string             `json:"queue_after_task_id"`
-	MessageID        pgtype.UUID        `json:"message_id"`
-	QuotedMessageID  pgtype.UUID        `json:"quoted_message_id"`
-	Content          string             `json:"content"`
-	MessageKind      string             `json:"message_kind"`
-	WakeupID         pgtype.UUID        `json:"wakeup_id"`
+	ID                pgtype.UUID        `json:"id"`
+	AgentID           pgtype.UUID        `json:"agent_id"`
+	Status            string             `json:"status"`
+	Priority          int32              `json:"priority"`
+	CreatedAt         pgtype.Timestamptz `json:"created_at"`
+	WaitReason        pgtype.Text        `json:"wait_reason"`
+	AutopilotRunID    pgtype.UUID        `json:"autopilot_run_id"`
+	QueueAfterTaskID  string             `json:"queue_after_task_id"`
+	NeedsVerification bool               `json:"needs_verification"`
+	OriginatorUserID  pgtype.UUID        `json:"originator_user_id"`
+	MessageID         pgtype.UUID        `json:"message_id"`
+	QuotedMessageID   pgtype.UUID        `json:"quoted_message_id"`
+	Content           string             `json:"content"`
+	MessageKind       string             `json:"message_kind"`
+	WakeupID          pgtype.UUID        `json:"wakeup_id"`
 }
 
 // Returns a claimed task first, then a deferred retry, followed by prioritized
@@ -3736,6 +3734,8 @@ func (q *Queries) ListPendingChatTasksForSession(ctx context.Context, chatSessio
 			&i.WaitReason,
 			&i.AutopilotRunID,
 			&i.QueueAfterTaskID,
+			&i.NeedsVerification,
+			&i.OriginatorUserID,
 			&i.MessageID,
 			&i.QuotedMessageID,
 			&i.Content,
@@ -4239,34 +4239,6 @@ func (q *Queries) LockChatSessionForTask(ctx context.Context, id pgtype.UUID) (L
 	return i, err
 }
 
-const lockChatSessionsBySystemRuntimeAgents = `-- name: LockChatSessionsBySystemRuntimeAgents :many
-SELECT cs.id FROM chat_session cs
-JOIN agent a ON a.id = cs.agent_id
-WHERE a.runtime_id = $1 AND a.kind = 'system'
-ORDER BY cs.id
-FOR UPDATE OF cs
-`
-
-func (q *Queries) LockChatSessionsBySystemRuntimeAgents(ctx context.Context, runtimeID pgtype.UUID) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, lockChatSessionsBySystemRuntimeAgents, runtimeID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []pgtype.UUID{}
-	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const lockChatSessionsByWorkspace = `-- name: LockChatSessionsByWorkspace :many
 SELECT id FROM chat_session
 WHERE workspace_id = $1
@@ -4294,6 +4266,45 @@ func (q *Queries) LockChatSessionsByWorkspace(ctx context.Context, workspaceID p
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockLateRuntimeTeardownChatSessions = `-- name: LockLateRuntimeTeardownChatSessions :exec
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY($1::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR UPDATE OF cs NOWAIT
+`
+
+// A session created before we locked its carrier may have been missed by
+// the first scan. Fail without waiting if a writer now holds that session.
+func (q *Queries) LockLateRuntimeTeardownChatSessions(ctx context.Context, runtimeIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockLateRuntimeTeardownChatSessions, runtimeIds)
+	return err
+}
+
+const lockRuntimeTeardownChatSessions = `-- name: LockRuntimeTeardownChatSessions :exec
+SELECT cs.id FROM chat_session cs
+WHERE cs.runtime_id = ANY($1::uuid[])
+   OR cs.agent_id = ANY(ARRAY(
+       SELECT a.id FROM agent a
+       WHERE a.runtime_id = ANY($1::uuid[]) AND a.kind = 'system'
+   ))
+ORDER BY cs.id
+FOR NO KEY UPDATE OF cs
+`
+
+// Serialize session writers without blocking task inserts that need KEY SHARE
+// on the session while holding an agent lock. User sessions can also reference
+// the runtime directly: its deletion detaches those references. The ARRAY
+// subquery keeps both arms on their chat_session indexes (a BitmapOr); a join
+// against agent here falls back to scanning both tables.
+func (q *Queries) LockRuntimeTeardownChatSessions(ctx context.Context, runtimeIds []pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockRuntimeTeardownChatSessions, runtimeIds)
+	return err
 }
 
 const lockUserChatInputByTask = `-- name: LockUserChatInputByTask :many
@@ -4491,6 +4502,7 @@ UPDATE agent_task_queue AS task
 SET status = 'queued', fire_at = now()
 WHERE task.chat_session_id = $1
   AND task.status = 'deferred'
+  AND task.context->>'two_factor_hold' IS NULL
   AND task.issue_id IS NULL
   AND task.parent_task_id IS NULL
   AND task.escalation_for_task_id IS NULL
@@ -4501,7 +4513,7 @@ WHERE task.chat_session_id = $1
         AND message.role = 'user'
         AND message.channel_media_pending_until > now()
   )
-RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved
+RETURNING task.id, task.agent_id, task.issue_id, task.status, task.priority, task.dispatched_at, task.started_at, task.completed_at, task.result, task.error, task.created_at, task.context, task.runtime_id, task.session_id, task.work_dir, task.trigger_comment_id, task.chat_session_id, task.autopilot_run_id, task.attempt, task.max_attempts, task.parent_task_id, task.failure_reason, task.trigger_summary, task.force_fresh_session, task.is_leader_task, task.wait_reason, task.initiator_user_id, task.handoff_note, task.prepare_lease_expires_at, task.squad_id, task.runtime_mcp_overlay, task.escalation_for_task_id, task.fire_at, task.originator_user_id, task.runtime_connected_apps, task.coalesced_comment_ids, task.delivered_comment_ids, task.chat_input_task_id, task.chat_finalize_deferred_at, task.originator_source, task.delegated_from_task_id, task.retry_of_task_id, task.rerun_of_task_id, task.rule_version_id, task.trigger_evidence_kind, task.trigger_evidence_ref_id, task.accountable_user_id, task.session_rollout_missing, task.retired_session_id, task.quick_actions_disabled, task.regenerate_quick_actions_for, task.branch_name, task.durable_work_dir, task.channel_context_revision, task.comment_thread_id, task.cancelled_by_type, task.cancelled_by_id, task.cancelled_by_name, task.issue_snapshot, task.workflow_step, task.usage_squad_id, task.doc_id, task.doc_thread_id, task.doc_comment_id, task.transcript_purged_at, task.transcript_purged_by, task.first_dispatched_at, task.not_before, task.pilot_runtime_id, task.pilot_generation, task.pilot_model, task.claimed_project_id, task.issue_project_captured, task.run_project_id, task.first_human_id, task.run_project_resolved, task.capacity_spill_from_runtime_id, task.capacity_spilled_at
 `
 
 // Media completion may race with the 3s run batcher. Promote every original
@@ -4596,6 +4608,8 @@ func (q *Queries) PromoteChannelChatTasksIfMediaReady(ctx context.Context, chatS
 			&i.RunProjectID,
 			&i.FirstHumanID,
 			&i.RunProjectResolved,
+			&i.CapacitySpillFromRuntimeID,
+			&i.CapacitySpilledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -4631,6 +4645,7 @@ WITH latest_visible AS (
                   FROM agent_task_queue AS head
                   WHERE head.chat_session_id = claimed_input.chat_session_id
                     AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+                    AND head.context->>'two_factor_hold' IS NULL
                     AND head.regenerate_quick_actions_for IS NULL
                   ORDER BY
                     CASE
@@ -4730,6 +4745,7 @@ WHERE queued_input.chat_session_id = $1
         FROM agent_task_queue AS head
         WHERE head.chat_session_id = queued_input.chat_session_id
           AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+          AND head.context->>'two_factor_hold' IS NULL
           AND head.regenerate_quick_actions_for IS NULL
         ORDER BY
           CASE
@@ -4918,6 +4934,7 @@ WHERE message.chat_session_id = $1
           FROM agent_task_queue AS head
           WHERE head.chat_session_id = $1
             AND head.status IN ('queued', 'dispatched', 'running', 'waiting_local_directory', 'deferred')
+            AND head.context->>'two_factor_hold' IS NULL
             AND head.regenerate_quick_actions_for IS NULL
           ORDER BY
             CASE
@@ -5205,7 +5222,7 @@ const setChatTaskInputOwnerSelf = `-- name: SetChatTaskInputOwnerSelf :one
 UPDATE agent_task_queue
 SET chat_input_task_id = id
 WHERE id = $1
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 // Stamps a freshly-created direct-chat task as the owner of its own input batch
@@ -5295,6 +5312,8 @@ func (q *Queries) SetChatTaskInputOwnerSelf(ctx context.Context, id pgtype.UUID)
 		&i.RunProjectID,
 		&i.FirstHumanID,
 		&i.RunProjectResolved,
+		&i.CapacitySpillFromRuntimeID,
+		&i.CapacitySpilledAt,
 	)
 	return i, err
 }

@@ -46,6 +46,12 @@ func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params 
 	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
 	if err == nil && params.Status.Valid {
 		err = transitiongate.Check(ctx, h.Queries, prev.WorkspaceID, prev.ID, prev.Status, params.Status.String, transitiongate.DecisionKindFrom(ctx))
+		if err == nil && ctx.Value(releaseCandidatesContextKey{}) == nil && params.Status.String != prev.Status {
+			switch params.Status.String {
+			case "merged", "pilot_accept", issuestatus.Done:
+				_, err = h.checkReleaseCandidates(ctx, prev, params.Status.String)
+			}
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -363,7 +369,7 @@ func (h *Handler) stopPreviousAssigneeRuns(ctx context.Context, prev, issue db.I
 	if len(tasks) == 0 {
 		return
 	}
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	if id, err := parseUUIDString(actorID); err == nil {
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)

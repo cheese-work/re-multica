@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -19,12 +18,21 @@ import (
 // Its receipts live on the source and recovery runs; retries inherit context.
 // The workspace's existing opt-in remains the kill switch.
 func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.AgentTaskQueue) error {
-	if !task.IssueID.Valid || (task.Status != "completed" && task.Status != "failed") || s.Tasks.TxStarter == nil {
+	if !task.IssueID.Valid || s.Tasks.TxStarter == nil {
 		return nil
 	}
 	// A provider refusal or unsafe process state still needs operator action.
 	switch taskfailure.Reason(task.FailureReason.String) {
 	case taskfailure.ReasonAgentProviderContentFilter, taskfailure.ReasonProcessCleanupUnconfirmed, taskfailure.ReasonProcessCleanupBlocked:
+		return nil
+	}
+	if task.TriggerEvidenceKind.String == "issue_wakeup" && isCommentDispatchFollowup(task.TriggerEvidenceRefID) {
+		switch task.Status {
+		case "completed", "failed", "cancelled":
+			return s.recoverCommentDispatchFollowup(ctx, task)
+		}
+	}
+	if task.Status != "completed" && task.Status != "failed" {
 		return nil
 	}
 	q := s.Tasks.Queries
@@ -108,9 +116,9 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	note := fmt.Sprintf("%s run %s ended with status %s and no next step. Continue using the current workflow, or record the durable wait that prevents progress.", stoppedIssueNotePrefix, util.UUIDToString(task.ID), task.Status)
 	var next db.AgentTaskQueue
 	if target.Type == "squad" {
-		next, err = tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, current, target.Agent.ID, target.SquadID, note, pgtype.UUID{})
+		next, err = tasks.EnqueueTaskForSquadLeaderWithHandoff(ctx, current, target.Agent.ID, target.SquadID, note, RunActor{})
 	} else {
-		next, err = tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, pgtype.UUID{})
+		next, err = tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, RunActor{})
 	}
 	if _, declined := AdmissionReason(err); declined {
 		return nil

@@ -44,6 +44,7 @@ import { ProjectAccessControl } from "./project-access";
 import { ProjectDueDatePicker } from "./project-due-date-picker";
 import { ProjectLeadPicker } from "./project-lead-picker";
 import { ProjectLeadValue } from "./project-lead-value";
+import { OneApp } from "./one-app";
 import { ProjectResourcesSection } from "./project-resources-section";
 import { ProjectStartDatePicker } from "./project-start-date-picker";
 
@@ -137,7 +138,7 @@ export function ProjectWorkbenchOverview({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_STATUS_ORDER.map((s) => (
                   <DropdownMenuItem
                     key={s}
@@ -227,7 +228,7 @@ export function ProjectWorkbenchOverview({
                           </button>
                         }
                       />
-                      <DropdownMenuContent align="start" className="w-44">
+                      <DropdownMenuContent align="start" className="w-auto min-w-44">
                         {PROJECT_PRIORITY_ORDER.map((p) => (
                           <DropdownMenuItem
                             key={p}
@@ -380,10 +381,10 @@ export function ProjectWorkbenchOverview({
 
         {/* Bottom Section: Resources (native ObjectSection) */}
         <div className="border-t border-border/60 pt-5">
+          <OneApp project={project} />
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
-            defaultOpen={false}
           />
         </div>
       </div>

@@ -363,6 +363,9 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 		}
 	}
 	result := RemoteConnectResult{Slug: app.Slug, Scope: st.Scope, Owner: owner, Actor: actor, Workspace: workspace, ReturnTo: st.ReturnTo, Desktop: st.Desktop}
+	if !app.ServesWorkspace(util.UUIDToString(workspace)) {
+		return result, ErrRemoteState
+	}
 	if oauthError != "" || code == "" {
 		return result, fmt.Errorf("connectedapps: authorization not granted")
 	}
@@ -379,11 +382,18 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	}
 	admitted := func(context.Context) {}
 	if st.Scope == ScopeTeam && s.remote.teamGate != nil {
-		gateAdmitted, err := s.remote.teamGate(ctx, owner, app.Slug)
+		gateAdmitted, err := s.remote.teamGate(ctx, owner, actor, app.Slug)
 		if err != nil {
 			return result, err
 		}
 		admitted = gateAdmitted
+	}
+	var lastSuccessfulRead pgtype.Timestamptz
+	if app.connector != nil {
+		if err := app.connector.verifyRead(ctx, s.now()); err != nil {
+			return result, err
+		}
+		lastSuccessfulRead = pgtype.Timestamptz{Time: s.now(), Valid: true}
 	}
 	access, err := s.seal(tokens.AccessToken)
 	if err != nil {
@@ -396,7 +406,7 @@ func (s *Service) CompleteRemoteConnect(ctx context.Context, rawState, code, oau
 	row, err := s.q.UpsertRemoteAppConnection(ctx, db.UpsertRemoteAppConnectionParams{
 		AppSlug: app.Slug, Scope: st.Scope, OwnerID: owner, ConnectedBy: actor, OauthClientID: clientID,
 		AccessToken: access, RefreshToken: refresh, ExpiresAt: expiry(s.now(), tokens.ExpiresIn),
-		WorkspaceID: workspace,
+		WorkspaceID: workspace, LastReadAt: lastSuccessfulRead,
 	})
 	if err != nil {
 		return result, fmt.Errorf("connectedapps: save remote account: %w", err)
@@ -736,7 +746,7 @@ func (s *Service) resolveRemoteConnection(ctx context.Context, workspaceID, trig
 	if err != nil {
 		return account{}, db.RemoteAppConnection{}, err
 	}
-	acct := account{scope: scope, connectionID: row.ID, remote: true}
+	acct := account{scope: scope, connectionID: row.ID, connectedAt: row.ConnectedAt, remote: true}
 	if scope != ScopeTeam {
 		acct.owner = triggeredBy
 	}

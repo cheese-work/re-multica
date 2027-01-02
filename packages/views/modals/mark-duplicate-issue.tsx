@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { errorCode } from "@multica/core/api";
 import { searchIssues } from "@multica/core/search-index";
@@ -125,6 +125,7 @@ export function MarkDuplicateIssueModal({
             }),
           );
         } catch (err) {
+          if (err instanceof CancelledError) return;
           switch (errorCode(err)) {
             case "duplicate_target_is_duplicate":
               toast.error(

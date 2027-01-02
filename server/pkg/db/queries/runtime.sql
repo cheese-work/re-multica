@@ -43,18 +43,15 @@ FROM agent_runtime
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: LockAgentRuntime :one
--- Acquires a row-level exclusive lock on the runtime row. Used at the
--- top of the cascade-delete transaction so that:
---   1. PostgreSQL's FK validation on agent.runtime_id (FK ... ON DELETE
---      RESTRICT) needs FOR KEY SHARE on the parent runtime row, which
---      conflicts with FOR UPDATE — so any concurrent INSERT or UPDATE
---      that would point a new/moved agent at this runtime blocks until
---      our transaction finishes; and
+-- Upgrades the teardown's runtime lock after locking its existing agents and
+-- system chat sessions, so that:
+--   1. every write that names this runtime conflicts with it — agent binds
+--      lock the row first (LockAgentRuntimeForAccessChange) and task writes
+--      take FOR KEY SHARE on it (lock_task_owner_rows) — so none can land
+--      until our transaction finishes; and
 --   2. concurrent UPDATE/DELETE of the runtime row itself (e.g. another
 --      delete attempt) waits for us to commit.
--- Combined with ListUserAgentsByRuntimeForUpdate (which row-locks active and
--- archived user agents) this closes both plan drift and archived-agent restore
--- races under read-committed isolation.
+-- Re-read dependent rows after the upgrade, before checking the delete plan.
 SELECT * FROM agent_runtime
 WHERE id = $1
 FOR UPDATE;
@@ -603,19 +600,37 @@ WHERE runtime_id = $1 AND completed_at IS NOT NULL;
 -- execution infrastructure with no UI to rebind them (see
 -- LockSystemAgentsByRuntime), so leaving them unbound would strand rows no
 -- one can repair.
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = @runtime_id AND a.kind = 'user'
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = $1 AND kind = 'user'
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING *;
 
 -- name: UnbindNonOwnerAgentsFromRuntime :many
 -- Companion to CancelNonOwnerTasksByRuntime: preserve agents belonging to
 -- the runtime owner or to recipients who retain access.
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = @runtime_id
+      AND a.owner_id IS DISTINCT FROM @runtime_owner_id
+      AND NOT COALESCE(a.owner_id = ANY(@shared_with::uuid[]), false)
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = @runtime_id
-  AND owner_id IS DISTINCT FROM @runtime_owner_id
-  AND NOT COALESCE(owner_id = ANY(@shared_with::uuid[]), false)
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING *;
 
 -- name: DeleteAgentRuntime :exec
@@ -649,7 +664,8 @@ UPDATE chat_session SET runtime_id = NULL WHERE runtime_id = $1;
 -- System agents are invisible execution infrastructure (for example the Agent
 -- Builder carriers). Runtime teardown deletes them with everything keyed by
 -- them (deleteSystemAgents), so it locks them first, in id order, after their
--- chat sessions (LockChatSessionsBySystemRuntimeAgents).
+-- chat sessions (LockRuntimeTeardownChatSessions, or
+-- LockRuntimeRetirementSessions for retirement and GC).
 SELECT id FROM agent
 WHERE runtime_id = $1 AND kind = 'system'
 ORDER BY id

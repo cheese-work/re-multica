@@ -123,6 +123,9 @@ func (d *Daemon) RunManualGC(ctx context.Context, opts ManualGCOptions) ManualGC
 
 	if opts.ArtifactsOnly {
 		d.runArtifactsOnlyGC(ctx, opts.DryRun, &report)
+		if !opts.DryRun && len(report.Items) > 0 {
+			d.invalidateStorageCache()
+		}
 		return report
 	}
 
@@ -416,7 +419,8 @@ func (d *Daemon) evictQuotaTaskDir(ctx context.Context, taskDir string, rc *gcRu
 			return 0, false
 		}
 	}
-	if !inspectTaskWorkdir(ctx, taskDir).allCleanAndPushed() {
+	repos := inspectTaskWorkdir(ctx, taskDir)
+	if !repos.allCleanAndPushed() || !repos.verifyForRemoval(ctx, taskDir) {
 		return 0, false
 	}
 	if rc.dryRun {
@@ -471,6 +475,10 @@ func (d *Daemon) evictQuotaArtifacts(ctx context.Context, taskDir string, matche
 		if _, err := d.gcTaskDirOwner(taskDir); err != nil {
 			return 0
 		}
+	}
+
+	if !gcArtifactRetentionExpired(taskDir, 30*time.Minute) {
+		return 0
 	}
 
 	removed, bytes, perPattern, _, removedPaths := d.sweepTaskArtifactsWithMode(ctx, taskDir, matcher, rc.dryRun, stats)
@@ -534,7 +542,8 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		if ctx.Err() != nil || *currentBytes <= rc.maxBytes {
 			break
 		}
-		if !match(c.State) {
+		retryUnpushed := c.State == checkoutStateUnpushed && match(checkoutStatePushedUnmerged)
+		if !match(c.State) && !retryUnpushed {
 			stats.keepCheckout(c)
 			continue
 		}
@@ -553,6 +562,12 @@ func (d *Daemon) evictQuotaCheckouts(ctx context.Context, taskDir string, rc *gc
 		if sizeErr != nil {
 			continue
 		}
+		state := verifyCheckoutGitState(ctx, absCheckout, absCheckout)
+		if !match(state) && !(retryUnpushed && state.isCleanAndPushed()) {
+			stats.keepCheckout(workdirCheckoutInfo{Path: absCheckout, State: state})
+			continue
+		}
+		c.State = state
 		if rc.dryRun {
 			if prior := rc.dryRunBytesUnder(absCheckout); prior > 0 {
 				size -= prior

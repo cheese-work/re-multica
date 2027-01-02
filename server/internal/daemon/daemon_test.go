@@ -350,11 +350,20 @@ func TestLayerCustomEnvAndHermesHome(t *testing.T) {
 
 func TestRepoCheckoutModeFor(t *testing.T) {
 	t.Parallel()
+	const fullAccess = `sandbox_mode = "danger-full-access"`
 	tests := []struct {
-		name, provider, goos, want string
+		name, provider, goos, config, want string
+		args                               []string
 	}{
-		{name: "Linux Codex isolates Git metadata", provider: "codex", goos: "linux", want: repoCheckoutModeIsolated},
-		{name: "Windows Codex isolates Git metadata", provider: "codex", goos: "windows", want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with full access uses worktree", provider: "codex", goos: "linux", config: fullAccess},
+		{name: "Linux Codex with model override uses worktree", provider: "codex", goos: "linux", config: fullAccess, args: []string{"-c", "model_auto_compact_token_limit=10000"}},
+		{name: "Linux Codex workspace write isolates", provider: "codex", goos: "linux", config: `sandbox_mode = "workspace-write"`, want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with no config isolates", provider: "codex", goos: "linux", want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with selected profile isolates", provider: "codex", goos: "linux", config: fullAccess + "\n" + `profile = "restricted"`, want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with sandbox override isolates", provider: "codex", goos: "linux", config: fullAccess, args: []string{"-c", "sandbox_mode=workspace-write"}, want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with inline permissions override isolates", provider: "codex", goos: "linux", config: fullAccess, args: []string{`--config="default_permissions"=":read-only"`}, want: repoCheckoutModeIsolated},
+		{name: "Linux Codex with sandbox flag isolates", provider: "codex", goos: "linux", config: fullAccess, args: []string{"--sandbox=read-only"}, want: repoCheckoutModeIsolated},
+		{name: "Windows Codex isolates Git metadata", provider: "codex", goos: "windows", config: fullAccess, want: repoCheckoutModeIsolated},
 		{name: "macOS Codex keeps worktree", provider: "codex", goos: "darwin"},
 		{name: "Linux Claude keeps worktree", provider: "claude", goos: "linux"},
 		{name: "Windows Claude keeps worktree", provider: "claude", goos: "windows"},
@@ -362,7 +371,13 @@ func TestRepoCheckoutModeFor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			if got := repoCheckoutModeFor(tt.provider, tt.goos); got != tt.want {
+			codexHome := t.TempDir()
+			if tt.config != "" {
+				if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte(tt.config), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := repoCheckoutModeFor(tt.provider, tt.goos, codexHome, tt.args); got != tt.want {
 				t.Fatalf("repoCheckoutModeFor(%q, %q) = %q, want %q", tt.provider, tt.goos, got, tt.want)
 			}
 		})
@@ -3470,6 +3485,30 @@ func TestExecuteAndDrain_ContextCancelled_FlushesPendingTranscript(t *testing.T)
 	got := rec.snapshot()
 	if len(got) != 1 || got[0].Type != "text" || got[0].Content != "pending tail" {
 		t.Fatalf("expected the pending tail flushed before the cancelled return, got %+v", got)
+	}
+}
+
+// A runtime notice is a row of its own type, so it never reads as something
+// the agent said.
+func TestExecuteAndDrain_NoticeIsNotAgentOutput(t *testing.T) {
+	t.Parallel()
+
+	d, rec := newTranscriptRecorder(t)
+	msgCh := make(chan agent.Message, 2)
+	resCh := make(chan agent.Result, 1)
+	msgCh <- agent.Message{Type: agent.MessageNotice, Content: "Warning: MCP server docs failed to start."}
+	msgCh <- agent.Message{Type: agent.MessageText, Content: "On it."}
+	close(msgCh)
+	resCh <- agent.Result{Status: "completed"}
+
+	b := sessionBackend{session: &agent.Session{Messages: msgCh, Result: resCh}}
+	if _, _, err := d.executeAndDrain(t.Context(), b, "p", agent.ExecOptions{}, slog.Default(), "task-notice", "", new(atomic.Int32)); err != nil {
+		t.Fatal(err)
+	}
+	got := rec.snapshot()
+	if len(got) != 2 || got[0].Type != "notice" || !strings.HasPrefix(got[0].Content, "Warning: MCP server docs") ||
+		got[1].Type != "text" || got[1].Content != "On it." {
+		t.Fatalf("transcript = %+v", got)
 	}
 }
 

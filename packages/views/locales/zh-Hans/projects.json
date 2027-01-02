@@ -1,4 +1,27 @@
 {
+  "one_app": {
+    "title": "单个应用",
+    "description": "查看谁能通过 Multica 访问 {{name}} 的数据源。",
+    "sources": "数据源",
+    "people": "成员和智能体",
+    "room": "应用空间",
+    "map": "访问关系图",
+    "clear": "取消选择",
+    "last": "暂无上次读取时间",
+    "failed": "无法加载访问权限。请检查网络连接后重试。",
+    "person": "成员",
+    "agent": "智能体",
+    "access": "查看权限",
+    "reach": "查看范围",
+    "agents": "你可以调用的智能体",
+    "view_as": "以他人身份查看",
+    "switch_person": "切换人员",
+    "exit_view": "退出查看",
+    "search_people": "搜索人员",
+    "you": "{{name}}（你）",
+    "viewing_as": "正在以 {{name}} 的视角查看 · 只读",
+    "hidden_access": "部分访问权限可能已隐藏。"
+  },
   "lead_reply": "主管有新回复",
   "lead_failed": "主管执行失败",
   "wakeup": {
@@ -18,6 +41,7 @@
     "project": "项目巡检",
     "description": "查看项目任务，有值得说的就给你发简报。",
     "settings": "巡检设置",
+    "more_settings": "更多巡检设置",
     "back": "返回",
     "off": "已关闭",
     "archived": "项目已归档，不再巡检",
@@ -200,6 +224,17 @@
     }
   },
   "resources": {
+    "folder": "文件夹",
+    "verify": "验证检出",
+    "checking": "正在验证...",
+    "unknown": "无法验证。请重试。",
+    "pending": "仓库导入正在等待批准。",
+    "import_repo": "请工作区管理员选择添加、从 GitHub 选择并导入此仓库。",
+    "configure": "请 GitHub 管理员在已安装应用的仓库访问设置中添加此仓库。",
+    "verified": "已验证 GitHub 读取权限。尚未测试智能体运行环境。",
+    "unchecked": "尚未验证检出。",
+    "admin": "打开设置",
+    "unfiled": "无文件夹。请在项目列表中查找。",
     "section_header": "资源",
     "add": "添加",
     "add_repo": "GitHub 仓库",
@@ -445,5 +480,32 @@
     "compact_context_busy": "请等当前回复结束后再整理上下文。",
     "compact_context_failed": "整理上下文失败，请重试。",
     "close_panel": "关闭"
+  },
+  "feature_intro": {
+    "title": "Multica Projects",
+    "badge": "功能更新",
+    "close": "关闭",
+    "sr_description": "介绍新版 Multica Projects 的项目主管对话与团队共享任务功能。",
+    "confirm": "知道了",
+    "explore_cta": "查看项目",
+    "create_cta": "新建项目",
+    "later": "稍后再说",
+    "preview": {
+      "chat_title": "对话",
+      "user_message": "把官网做成中英双语。",
+      "agent_reply": "已拆成 3 个任务。首页已译好，正在添加语言切换。",
+      "issues_title": "任务",
+      "issue_1": "翻译首页文案",
+      "issue_2": "添加语言切换",
+      "issue_3": "检查双语排版"
+    },
+    "highlights": {
+      "start_title": "从一句话开始",
+      "start_body": "选一位 Lead Agent 作为项目主管，告诉它你的目标。",
+      "delegate_title": "让主管拆分任务、跟进进度",
+      "delegate_body": "主管会把任务分给智能体，遇到需要你决定的事再来问你。",
+      "private_title": "对话私密，进度共享",
+      "private_body": "成员各自选主管、单独聊，团队共享任务和项目概览。"
+    }
   }
 }

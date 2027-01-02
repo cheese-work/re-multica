@@ -7,6 +7,7 @@ import { setApiInstance } from "@multica/core/api";
 import type { ApiClient } from "@multica/core/api/client";
 import { renderWithI18n } from "../../test/i18n";
 
+vi.mock("../../navigation", () => ({ useNavigation: () => ({ push: vi.fn() }) }));
 const updateMock = vi.fn().mockResolvedValue({});
 const createMock = vi.fn().mockResolvedValue({});
 const deleteHookMock = vi.fn();
@@ -84,6 +85,7 @@ vi.mock("@multica/core/runtimes", () => ({
 }));
 vi.mock("@multica/core/hooks", () => ({ useWorkspaceId: () => "workspace-1" }));
 vi.mock("@multica/core/paths", () => ({
+  useWorkspacePaths: () => ({ settings: () => "/ws/settings" }),
   useCurrentWorkspace: () => ({
     id: "workspace-1",
     slug: "ws",
@@ -109,6 +111,34 @@ async function openRepoPanel() {
   fireEvent.click(await screen.findByRole("menuitem", { name: /^GitHub repository/ }));
   await screen.findByLabelText(/paste a github url/i);
 }
+
+function renderResources() {
+  return renderWithI18n(
+    <QueryClientProvider client={new QueryClient()}>
+      <ProjectResourcesSection projectId="p1" />
+    </QueryClientProvider>,
+  );
+}
+
+it("announces checkout on its resource row and retries the same repository", async () => {
+  deleteHookMock.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+  const repositoryCheckout = vi.fn().mockResolvedValueOnce("pending").mockResolvedValueOnce("github").mockResolvedValueOnce("readable");
+  setApiInstance({ repositoryCheckout } as unknown as ApiClient);
+  renderResources();
+  const row = within(screen.getByRole("link", { name: "Release line" }).closest("[data-resource-row]")! as HTMLElement);
+  const check = row.getByRole("button", { name: "Verify checkout" });
+  expect(row.getByRole("status")).toHaveTextContent("Checkout not verified.");
+  expect(screen.queryByRole("button", { name: "New issue" })).toBeNull();
+  fireEvent.click(check);
+  expect(await screen.findByText("Repository import is awaiting approval.")).toBeVisible();
+  expect(repositoryCheckout).toHaveBeenCalledWith("p1", "res-1", { workspaceId: "workspace-1" });
+  fireEvent.click(check);
+  expect(await screen.findByText(/Ask the GitHub admin/)).toBeVisible();
+  expect(row.getByRole("button", { name: "Open settings" })).toBeVisible();
+  fireEvent.click(check);
+  expect(await screen.findByText(/GitHub read verified/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Open settings" })).toBeNull();
+});
 
 describe("ProjectResourcesSection — github_repo checkout ref", () => {
   beforeEach(() => {
@@ -178,14 +208,14 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("shows the ref beside a repo that has a custom label", () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
     expect(screen.getByText("Release line")).toBeTruthy();
     expect(screen.getByText("release/2026-09")).toBeTruthy();
     expect(screen.queryByText(PINNED_REPO.description)).toBeNull();
   });
 
   it("shows a live workspace repository description and keeps it out of the attached resource label", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
     expect(screen.getAllByText("multica-ai/api")).not.toHaveLength(0);
     expect(screen.getByText(AVAILABLE_REPO.description)).toBeTruthy();
 
@@ -203,7 +233,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("saves a new ref while preserving the rest of the stored ref", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     const input = screen.getByLabelText(/starting branch/i);
@@ -226,7 +256,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("clearing the field drops the key so tasks fall back to the default branch", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     fireEvent.change(screen.getByLabelText(/starting branch/i), {
@@ -245,7 +275,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("refuses to save a ref git could never resolve", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     fireEvent.change(screen.getByLabelText(/starting branch/i), {
@@ -260,7 +290,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("attaches a repo with the ref typed alongside its URL", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     const urlInput = screen.getByLabelText(/paste a github url/i);
@@ -286,7 +316,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
     ["an SSH host alias", "github-work:team/repo.git"],
     ["a user@host address on another server", "alice@git.example.com:team/repo.git"],
   ])("offers to add %s that is not in the workspace list", async (_label, address) => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     const input = screen.getByLabelText(/paste a github url/i);
@@ -304,7 +334,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it.each(["multica", "agent sdk"])("keeps %j a search rather than an address", async (term) => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     const input = screen.getByLabelText(/paste a github url/i);
@@ -317,7 +347,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("saves the decoded branch from a pasted GitHub URL without page parameters", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     // What someone copies out of the address bar when they want a branch.
@@ -345,7 +375,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   // Regression: the split was gated on the branch field being empty, so a
   // SECOND pasted browse URL went in whole as the clone URL.
   it("normalises a pasted browse URL even when a branch is already filled in", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     const urlInput = () => screen.getByLabelText(/paste a github url/i) as HTMLInputElement;
@@ -376,7 +406,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
     "https://github.com/multica-ai/two",
     "git@github.com:multica-ai/two.git",
   ])("clears the previous branch when replacing a browse URL with %s", async (url) => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     const input = screen.getByLabelText(/paste a github url/i);
@@ -397,7 +427,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("omits the ref key entirely when the field is left empty", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     fireEvent.change(screen.getByLabelText(/paste a github url/i), {
@@ -413,7 +443,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("blocks attaching when the ref is invalid, without touching the URL field", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     fireEvent.change(screen.getByLabelText(/paste a github url/i), {
@@ -432,7 +462,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   // Clearing a branch used to make the line vanish, which reads the same as
   // the setting never having existed. An unpinned repo says so instead.
   it("says 'Default branch' when nothing is pinned, rather than showing nothing", () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     const pinnedRow = screen.getByText("Release line").closest("[data-resource-row]") as HTMLElement;
     expect(within(pinnedRow).queryByText("release/2026-09")).toBeTruthy();
@@ -448,7 +478,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   // is refused — `v1.2.3` is a legal branch name, so the rest cannot be told
   // apart without asking the remote, which the product does not do.
   it("declines a pasted commit id and points at the per-task escape hatch", () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     fireEvent.change(screen.getByLabelText(/starting branch/i), {
@@ -463,7 +493,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   });
 
   it("still accepts a tag-shaped name — it could be a branch, and only the remote knows", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     fireEvent.change(screen.getByLabelText(/starting branch/i), {
@@ -476,7 +506,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
 
   it("keeps the branch editor open with the server's reason when a save is rejected", async () => {
     updateMock.mockRejectedValueOnce(new Error("ref is not reachable"));
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     fireEvent.click(screen.getByRole("button", { name: "release/2026-09" }));
     fireEvent.change(screen.getByLabelText(/starting branch/i), {
@@ -493,7 +523,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   // One field serves both search and paste; only a URL turns it into an
   // attach form, so a search term never offers to attach itself.
   it("filters workspace repositories for a search term without offering to attach it", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
 
     await openRepoPanel();
     fireEvent.change(screen.getByLabelText(/paste a github url/i), {
@@ -507,7 +537,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
 
   it("copies a repository's URL from its row menu", async () => {
     clipboard.copyText.mockResolvedValue(true);
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
     fireEvent.click(screen.getByRole("button", { name: "Actions for Release line" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Copy URL" }));
     await waitFor(() => expect(clipboard.copyText).toHaveBeenCalledWith("https://github.com/multica-ai/multica"));
@@ -516,7 +546,7 @@ describe("ProjectResourcesSection — github_repo checkout ref", () => {
   // Picking a folder needs this machine's daemon, so web keeps the entry and
   // says where it works instead.
   it("tells web that folders are added from the desktop app", async () => {
-    renderWithI18n(<ProjectResourcesSection projectId="p1" />);
+    renderResources();
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     const item = await screen.findByRole("menuitem", { name: /^Local folder/ });
     expect(item.getAttribute("aria-disabled")).toBe("true");

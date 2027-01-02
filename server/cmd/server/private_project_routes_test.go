@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/integrations/discord"
+	"github.com/multica-ai/multica/server/internal/outboundguard"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -55,6 +58,8 @@ var projectScopedRouteParams = map[string]privateRouteResolver{
 	"environment-commands/{commandId}": func(f *privateRouteFixture, _ string) string { return f.environmentCommand() },
 	"pull-requests/{prId}":             func(f *privateRouteFixture, _ string) string { return f.pullRequest() },
 	"provider-safety-hold/{taskId}":    func(f *privateRouteFixture, _ string) string { return f.providerSafetyHold() },
+	"outbound-reviews/{taskID}":        func(f *privateRouteFixture, _ string) string { return f.outboundTask() },
+	"outbound-reviews/{reviewID}":      func(f *privateRouteFixture, _ string) string { return f.outboundReview() },
 	"tasks/{taskId}":                   func(f *privateRouteFixture, _ string) string { return f.issueRun() },
 	"autopilots/{id}":                  func(f *privateRouteFixture, _ string) string { return f.autopilot() },
 	"runs/{runId}":                     func(f *privateRouteFixture, _ string) string { return f.autopilotRun() },
@@ -80,6 +85,8 @@ type outsideProjectParam struct {
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
 	"workspaces/{id}":                {why: "the workspace itself", value: func(f *privateRouteFixture) string { return f.fx.WorkspaceID }},
+	"access/{memberId}":              {why: "team connection access belongs to a workspace membership"},
+	"roles/{roleKey}":                {why: "a workspace job-role key"},
 	"members/{memberId}":             {why: "a workspace membership"},
 	"invitations/{id}":               {why: "the caller's own workspace invitation"},
 	"invitations/{invitationId}":     {why: "a workspace invitation"},
@@ -103,6 +110,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"cli-tools/{tool}":               {why: "a fixed runtime-supported CLI tool name, not an object inside a project"},
 	"runtime-profiles/{profileId}":   {why: "a workspace runtime profile"},
 	"agents/{id}":                    {why: "a workspace agent; its runs are listed, not fetched through it"},
+	"instruction-changes/{id}":       {why: "new instructions for a workspace agent that wait for the caller"},
 	"pinned-agents/{agentId}":        {why: "the caller's pinned agent"},
 	"skills/{id}":                    {why: "a workspace skill"},
 	"skills/{skillId}":               {why: "a workspace skill"},
@@ -136,6 +144,7 @@ var routeParamsOutsideProjects = map[string]outsideProjectParam{
 	"pins/{itemId}":                  {why: "the caller's own pin, removed without reading what it names"},
 	"app-requests/{id}":              {why: "an app action request, answered only by the human it was raised for"},
 	"connections/{id}":               {why: "an app or Composio connection"},
+	"channel-bindings/{bindingId}":   {why: "the caller's own chat account link"},
 	"connections/{connectionId}":     {why: "a VCS connection"},
 	"installations/{installationId}": {why: "a chat or VCS integration installation"},
 	"plugins/{installationId}":       {why: "a plugin installation"},
@@ -177,6 +186,8 @@ type privateRouteRequest struct {
 }
 
 var privateProjectRouteRequests = map[string]privateRouteRequest{
+	"GET /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}":       {ownerOnly: true},
+	"POST /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send": {ownerOnly: true},
 	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
 		"confirmations/{proposalId}": func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(true) },
 	}},
@@ -192,6 +203,16 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 		return fmt.Sprintf(`{"label_id":%q}`, f.shared.labelID)
 	}},
 	"PUT /api/issues/{id}/metadata/{key}": {body: func(*privateRouteFixture, string) string { return `{"value":"probe"}` }},
+	"POST /api/comments/{commentId}/code-block-verifications": {
+		body: func(*privateRouteFixture, string) string { return `{"block_index":0}` },
+		params: map[string]privateRouteResolver{
+			"comments/{commentId}": func(f *privateRouteFixture, _ string) string {
+				return f.once("shellComment", func() string {
+					return f.fx.Comment(f.t, f.issue(), "```bash\npwd\n```")
+				})
+			},
+		},
+	},
 	"POST /api/comments/{commentId}/sub-issues": {body: func(f *privateRouteFixture, _ string) string {
 		return fmt.Sprintf(`{"mode":"manual","capture_token":%q,"issue":{"title":"Probe sub-issue"}}`, f.captureToken())
 	}},
@@ -204,6 +225,7 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 }
 
 type privateRouteShared struct {
+	reviews                            *outboundguard.Reviews
 	insiderID                          string
 	agentID, runtimeID                 string
 	labelID, propertyID, quickActionID string
@@ -247,6 +269,49 @@ func (f *privateRouteFixture) issueRun() string {
 			"issue_id": f.issue(), "runtime_id": f.shared.runtimeID, "status": "failed",
 			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
 		})
+	})
+}
+
+func (f *privateRouteFixture) outboundTask() string {
+	return f.once("outboundTask", func() string {
+		return f.fx.Task(f.t, f.shared.agentID, dbfx.Cols{
+			"issue_id": f.issue(), "chat_session_id": f.fx.ChatSession(f.t, f.shared.agentID),
+			"runtime_id": f.shared.runtimeID, "status": "completed",
+			"originator_user_id": f.shared.insiderID, "accountable_user_id": f.shared.insiderID,
+		})
+	})
+}
+
+// Hold a real reply so the member control reaches both preview and delivery.
+func (f *privateRouteFixture) outboundReview() string {
+	return f.once("outboundReview", func() string {
+		t, fx := f.t, f.fx
+		taskID := f.outboundTask()
+		task, err := db.New(testPool).GetAgentTask(t.Context(), util.MustParseUUID(taskID))
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat := util.UUIDToString(task.ChatSessionID)
+		inst := fx.Insert(t, "channel_installation", dbfx.Cols{"workspace_id": fx.WorkspaceID, "agent_id": f.shared.agentID,
+			"installer_user_id": fx.UserID, "channel_type": "discord", "config": dbfx.Raw(`'{"bot_token_encrypted":"dGVzdA=="}'::jsonb`)})
+		binding := fx.Insert(t, "channel_chat_session_binding", dbfx.Cols{"installation_id": inst, "chat_session_id": chat,
+			"channel_type": "discord", "channel_chat_id": "probe", "chat_type": "group", "route_revision": 1})
+		fx.InsertNoID(t, "channel_task_delivery", dbfx.Cols{"installation_id": inst, "binding_id": binding, "task_id": taskID,
+			"channel_type": "discord", "channel_chat_id": "probe", "chat_type": "group", "route_revision": 1}, "task_id=$1", taskID)
+		const content = "Private QA-123"
+		fx.Insert(t, "chat_message", dbfx.Cols{"chat_session_id": chat, "task_id": taskID, "role": "assistant", "content": content})
+		draft := outboundguard.Draft{
+			Target:   outboundguard.Target{Workspace: fx.WorkspaceID, Installation: inst, Channel: "discord", Conversation: "probe"},
+			Messages: []string{content},
+		}
+		fx.Cleanup(t, `DELETE FROM inbox_item WHERE workspace_id=$1 AND details->>'task_id'=$2`, fx.WorkspaceID, taskID)
+		fx.Cleanup(t, `DELETE FROM channel_outbound_message WHERE installation_id=$1`, inst)
+		if err := f.shared.reviews.Request(t.Context(), task, draft, outboundguard.IssueKey); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		fx.QueryRow(t, "SELECT review_id FROM channel_task_delivery WHERE task_id=$1", taskID).Scan(&id)
+		return id
 	})
 }
 
@@ -560,14 +625,26 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set("comment_code_verification", featureflag.Rule{
+		AllowBy: "workspace_id",
+		Allow:   []string{fx.WorkspaceID},
+	})
 	flagProvider.Set(featureflags.MulticaV1, featureflag.Rule{
 		Default: false,
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
 	})
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
+	router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
 		FeatureFlags: featureflag.NewService(flagProvider),
 	})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"id":"probe-reply"}`) }))
+	defer provider.Close()
+	shared.reviews = &outboundguard.Reviews{Pool: testPool, Bus: events.New()}
+	h.DiscordOutbound = discord.NewOutbound(db.New(testPool), outboundguard.Gate{
+		Terms:   func(context.Context, string) ([]outboundguard.Term, error) { return nil, nil },
+		Meaning: func(context.Context, string, []string) (bool, error) { return true, nil },
+	}, func(b []byte) ([]byte, error) { return b, nil }, provider.URL, slog.Default())
+	h.DiscordOutbound.Reviews = shared.reviews
 	call := func(token, method, path, body string) routeAnswer {
 		var req *http.Request
 		switch method {
@@ -711,17 +788,17 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	}
 }
 
-// When multica_v1 is disabled for a workspace, POST /api/projects/{id}/description/edits
-// must fail closed with 403 feature_disabled identically for insiders, outsiders, and
-// nonexistent project IDs (no existence oracle and no workbench writes when flag is off).
-func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProject(t *testing.T) {
+// With no release flag set, POST /api/projects/{id}/description/edits works for a
+// private project's member, and answers an outsider exactly as it answers for a
+// project that does not exist.
+func TestEditProjectDescription_WithoutFlagsHidesPrivateProject(t *testing.T) {
 	fx := dbfx.New(testPool, testWorkspaceID, testUserID)
-	fx.WorkspaceID = fx.Workspace(t, "Disabled flag project routes", "disabled-flag-routes-"+uuid.NewString())
+	fx.WorkspaceID = fx.Workspace(t, "No flag project routes", "no-flag-routes-"+uuid.NewString())
 	fx.Member(t, fx.WorkspaceID, fx.UserID, "owner")
 	fx.Cleanup(t, `DELETE FROM project WHERE workspace_id = $1`, fx.WorkspaceID)
 
 	newAdmin := func(name string) (string, string) {
-		email := "disabled-flag-" + uuid.NewString() + "@example.test"
+		email := "no-flag-" + uuid.NewString() + "@example.test"
 		id := fx.User(t, name, email)
 		fx.Member(t, fx.WorkspaceID, id, "admin")
 		token, err := generateTestJWT(id, email, name)
@@ -730,19 +807,17 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		}
 		return id, token
 	}
-	insiderID, insiderToken := newAdmin("Disabled flag insider")
-	_, outsiderToken := newAdmin("Disabled flag outsider")
+	insiderID, insiderToken := newAdmin("No flag insider")
+	_, outsiderToken := newAdmin("No flag outsider")
 
-	projectID := fx.Project(t, "Flag-gated private project", dbfx.Cols{
+	projectID := fx.Project(t, "Private project", dbfx.Cols{
 		"visibility":  projectaccess.VisibilityPrivate,
 		"description": "Original private overview",
 	})
 	fx.InsertNoID(t, "project_member", dbfx.Cols{"workspace_id": fx.WorkspaceID, "project_id": projectID, "user_id": insiderID},
 		"project_id = $1 AND user_id = $2", projectID, insiderID)
 
-	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{
-		FeatureFlags: featureflag.NewService(featureflag.NewStaticProvider()),
-	})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
 	callEdit := func(token, pid string) routeAnswer {
 		req := httptest.NewRequest(http.MethodPost, "/api/projects/"+pid+"/description/edits", strings.NewReader(`{"edits":[{"old_text":"Original","new_text":"Mutated"}]}`))
 		req.Header.Set("Content-Type", "application/json")
@@ -753,20 +828,11 @@ func TestEditProjectDescription_DisabledFlagReturns403WithoutProbingPrivateProje
 		return routeAnswer{rec.Code, rec.Body.String()}
 	}
 
-	missingID := uuid.NewString()
-	insiderResp := callEdit(insiderToken, projectID)
 	outsiderResp := callEdit(outsiderToken, projectID)
-	missingResp := callEdit(outsiderToken, missingID)
-	for label, resp := range map[string]routeAnswer{
-		"insider":  insiderResp,
-		"outsider": outsiderResp,
-		"missing":  missingResp,
-	} {
-		if resp.status != http.StatusForbidden || !strings.Contains(resp.body, "feature_disabled") {
-			t.Fatalf("%s edit when flag disabled = %s, want 403 feature_disabled", label, resp)
-		}
+	if missingResp := callEdit(outsiderToken, uuid.NewString()); outsiderResp != missingResp || outsiderResp.status != http.StatusNotFound {
+		t.Fatalf("outsider edit = %s, missing project edit = %s, want the same 404", outsiderResp, missingResp)
 	}
-	if outsiderResp != missingResp {
-		t.Fatalf("flag-disabled outsider response %s != missing response %s", outsiderResp, missingResp)
+	if resp := callEdit(insiderToken, projectID); resp.status != http.StatusOK {
+		t.Fatalf("insider edit = %s, want 200", resp)
 	}
 }

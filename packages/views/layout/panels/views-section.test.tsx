@@ -147,6 +147,19 @@ beforeEach(() => {
 });
 
 describe("ViewsSection", () => {
+  it("keeps Pull requests between Subscribed and All views", () => {
+    actions.sidebar.items = [{ id: "builtin:subscribed", kind: "builtin", key: "subscribed" }];
+    renderSection();
+
+    const subscribed = screen.getByRole("link", { name: "Subscribed" });
+    const pullRequests = screen.getByRole("link", { name: "Pull requests" });
+    const allViews = screen.getByRole("link", { name: "All views" });
+    const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(subscribed.compareDocumentPosition(pullRequests) & follows).toBe(follows);
+    expect(pullRequests.compareDocumentPosition(allViews) & follows).toBe(follows);
+    expect(pullRequests).toHaveAttribute("href", "/acme/pull-requests");
+  });
+
   it("collapses from the section label", async () => {
     renderSection();
     expect(screen.getByText("All views")).toBeInTheDocument();

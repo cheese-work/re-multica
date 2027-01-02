@@ -80,6 +80,11 @@ func firebaseConnector(getenv func(string) string) (Connector, bool) {
 // The credential belongs to the server. Explicit service-account credentials
 // keep this connector independent of Firebase CLI and ambient Google logins.
 func firebaseServiceClient(raw string, upstream *http.Client) *http.Client {
+	client, _ := googleServiceClient(raw, upstream, "firebase")
+	return client
+}
+
+func googleServiceClient(raw string, upstream *http.Client, scope string) (*http.Client, string) {
 	var key struct {
 		Type       string
 		Email      string `json:"client_email"`
@@ -87,17 +92,17 @@ func firebaseServiceClient(raw string, upstream *http.Client) *http.Client {
 		KeyID      string `json:"private_key_id"`
 	}
 	if json.Unmarshal([]byte(raw), &key) != nil || key.Type != "service_account" || key.Email == "" || key.PrivateKey == "" {
-		return nil
+		return nil, ""
 	}
 	credentials := jwt.Config{
 		Email: key.Email, PrivateKey: []byte(key.PrivateKey), PrivateKeyID: key.KeyID,
-		Scopes:   []string{"https://www.googleapis.com/auth/firebase"},
+		Scopes:   []string{"https://www.googleapis.com/auth/" + scope},
 		TokenURL: "https://oauth2.googleapis.com/token",
 	}
 	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, upstream)
 	client := *upstream
 	client.Transport = &oauth2.Transport{Source: credentials.TokenSource(ctx), Base: upstream.Transport}
-	return &client
+	return &client, key.Email
 }
 
 func firebaseFields(names ...string) []Field {

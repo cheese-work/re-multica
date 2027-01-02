@@ -393,9 +393,7 @@ or a GitHub URL (with optional user customization):
 
 4. **Reconstruct in dependency order**:
    - **Skills first**:
-     - External URLs (`github.com`, `skills.sh`, `clawhub.ai`):
-       `multica skill import --url <url> --on-conflict skip|rename --output json`
-       (If a GitHub URL hits an unauthenticated GitHub API rate limit, shallow-clone the repo via `git clone --depth 1` into a new subdirectory such as `<import-dir>/skill-<slug>` and import the skill directory inside it with `--dir`.)
+     - External URLs require the workspace owner in the web app. Never repackage remote skills to bypass the import policy.
      - Bundled local directories (`skills/<slug>` in the blueprint):
        `multica skill import --dir <path-to-skill-dir> --on-conflict skip|rename --output json`
      - Record the resolved skill UUIDs (new or reused).
@@ -421,9 +419,11 @@ or a GitHub URL (with optional user customization):
        `@handle` in each newly created agent's instructions into the real
        mention link (`[@Name](mention://agent/<uuid>)` or
        `[@Name](mention://member/<uuid>)`), write to
-       `<import-dir>/agent-<handle>-final.md`, and run:
+       `<import-dir>/agent-<handle>-final.md`, and ask the agent owner or workspace owner to run the following
+       command in their own session. Agent runs cannot update instructions
+       or models. Provide the file to the owner before they run the command.
        `multica agent update <agent-id> --instructions-file <import-dir>/agent-<handle>-final.md --output json`
-       Then read back with `multica agent get <agent-id> --output json` to
+       After the owner saves the instructions, read back with `multica agent get <agent-id> --output json` to
        confirm the stored instructions contain the real `mention://` links and
        zero unresolved squad `@handle` handoffs.
    - **Squad third**:

@@ -31,7 +31,7 @@ func (h *Handler) AppsRemoteGateway(w http.ResponseWriter, r *http.Request) {
 // AppsOAuthCallback (GET /api/apps/oauth/callback) is where a remote app's
 // authorization server sends the browser back. It is public: the sealed state
 // names who started the handshake. Like the Composio callback, every failure
-// collapses to one generic redirect.
+// redirects back with a safe reason when available.
 func (h *Handler) AppsOAuthCallback(w http.ResponseWriter, r *http.Request) {
 	if h.ConnectedApps == nil || !h.composioMCPAppsEnabled(r.Context()) {
 		writeFeatureDisabled(w, "apps_not_configured", "connected apps are not configured")
@@ -53,7 +53,13 @@ func (h *Handler) AppsOAuthCallback(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, connectedapps.ErrRemoteState) {
 			slog.Warn("apps remote connect failed", append(logger.RequestAttrs(r), "app", result.Slug, "error", err)...)
 		}
-		http.Redirect(w, r, h.ConnectedApps.CallbackRedirect(redirect, false, ""), http.StatusFound)
+		var reason string
+		if errors.Is(err, connectedapps.ConnectorKeyRejected) {
+			reason = string(connectedapps.ConnectorKeyRejected)
+		} else if errors.Is(err, connectedapps.ConnectorReadFailed) {
+			reason = string(connectedapps.ConnectorReadFailed)
+		}
+		http.Redirect(w, r, h.ConnectedApps.CallbackRedirect(redirect, false, reason), http.StatusFound)
 		return
 	}
 	if result.Scope == connectedapps.ScopePersonal {
@@ -96,11 +102,12 @@ func (h *Handler) listRemoteAppTools(w http.ResponseWriter, r *http.Request, wor
 
 func connectionFromRemote(row db.RemoteAppConnection) AppConnectionResponse {
 	conn := AppConnectionResponse{
-		ID:          uuidToString(row.ID),
-		ToolkitSlug: row.AppSlug,
-		Status:      row.Status,
-		ConnectedAt: timestampToString(row.ConnectedAt),
-		LastUsedAt:  timestampToPtr(row.LastUsedAt),
+		ID:                   uuidToString(row.ID),
+		ToolkitSlug:          row.AppSlug,
+		Status:               row.Status,
+		ConnectedAt:          timestampToString(row.ConnectedAt),
+		LastUsedAt:           timestampToPtr(row.LastUsedAt),
+		LastSuccessfulReadAt: timestampToPtr(row.LastReadAt),
 	}
 	if row.Scope == connectedapps.ScopeTeam {
 		conn.ConnectedBy = uuidToPtr(row.ConnectedBy)

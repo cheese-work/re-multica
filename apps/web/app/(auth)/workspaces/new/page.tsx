@@ -60,7 +60,7 @@ export default function Page() {
             router.push(paths.root());
           }
         }}
-        runtimeInstructions={<CliInstallInstructions />}
+        runtimeInstructions={CliInstallInstructions}
       />
     </div>
   );

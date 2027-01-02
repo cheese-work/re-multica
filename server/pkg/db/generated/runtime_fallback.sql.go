@@ -30,7 +30,7 @@ SET runtime_id = p.runtime_id, runtime_mode = rt.runtime_mode,
 FROM agent_runtime_pool_member p
 JOIN agent_runtime rt ON rt.id = p.runtime_id
 WHERE a.id = $1 AND p.agent_id = a.id AND p.runtime_id = $2 AND p.position IS NOT NULL
-RETURNING a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility
+RETURNING a.id, a.workspace_id, a.name, a.avatar_url, a.runtime_mode, a.runtime_config, a.visibility, a.status, a.max_concurrent_tasks, a.owner_id, a.created_at, a.updated_at, a.description, a.runtime_id, a.instructions, a.archived_at, a.archived_by, a.custom_env, a.custom_args, a.mcp_config, a.model, a.thinking_level, a.composio_toolkit_allowlist, a.permission_mode, a.kind, a.system_key, a.disabled_runtime_skills, a.service_tier, a.conversation_starters, a.custom_env_sealed, a.custom_args_sealed, a.mcp_config_sealed, a.tool_details_visibility, a.may_read_restricted_tool_details
 `
 
 type ApplyFallbackEntryToAgentParams struct {
@@ -77,6 +77,7 @@ func (q *Queries) ApplyFallbackEntryToAgent(ctx context.Context, arg ApplyFallba
 		&i.CustomArgsSealed,
 		&i.McpConfigSealed,
 		&i.ToolDetailsVisibility,
+		&i.MayReadRestrictedToolDetails,
 	)
 	return i, err
 }
@@ -148,21 +149,6 @@ func (q *Queries) CountTasksOnLostRuntimes(ctx context.Context, arg CountTasksOn
 	return count, err
 }
 
-const deleteRuntimeOrderEntriesExcept = `-- name: DeleteRuntimeOrderEntriesExcept :exec
-DELETE FROM agent_runtime_pool_member
-WHERE agent_id = $1 AND position IS NOT NULL AND NOT (runtime_id = ANY($2::uuid[]))
-`
-
-type DeleteRuntimeOrderEntriesExceptParams struct {
-	AgentID pgtype.UUID   `json:"agent_id"`
-	Keep    []pgtype.UUID `json:"keep"`
-}
-
-func (q *Queries) DeleteRuntimeOrderEntriesExcept(ctx context.Context, arg DeleteRuntimeOrderEntriesExceptParams) error {
-	_, err := q.db.Exec(ctx, deleteRuntimeOrderEntriesExcept, arg.AgentID, arg.Keep)
-	return err
-}
-
 const getLastRuntimeMove = `-- name: GetLastRuntimeMove :one
 SELECT agent_id, created_at, id, workspace_id, from_runtime_id, to_runtime_id, reason, applied FROM agent_runtime_move
 WHERE agent_id = $1 AND (applied OR NOT $2::bool)
@@ -188,6 +174,29 @@ func (q *Queries) GetLastRuntimeMove(ctx context.Context, arg GetLastRuntimeMove
 		&i.Reason,
 		&i.Applied,
 	)
+	return i, err
+}
+
+const getRuntimeArguments = `-- name: GetRuntimeArguments :one
+SELECT custom_args, custom_args_sealed FROM agent_runtime_pool_member
+WHERE agent_id = $1 AND runtime_id = $2 AND workspace_id = $3
+`
+
+type GetRuntimeArgumentsParams struct {
+	AgentID     pgtype.UUID `json:"agent_id"`
+	RuntimeID   pgtype.UUID `json:"runtime_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+type GetRuntimeArgumentsRow struct {
+	CustomArgs       []byte `json:"custom_args"`
+	CustomArgsSealed []byte `json:"custom_args_sealed"`
+}
+
+func (q *Queries) GetRuntimeArguments(ctx context.Context, arg GetRuntimeArgumentsParams) (GetRuntimeArgumentsRow, error) {
+	row := q.db.QueryRow(ctx, getRuntimeArguments, arg.AgentID, arg.RuntimeID, arg.WorkspaceID)
+	var i GetRuntimeArgumentsRow
+	err := row.Scan(&i.CustomArgs, &i.CustomArgsSealed)
 	return i, err
 }
 
@@ -311,6 +320,8 @@ WITH failed AS (
         OR bool_or(f.capped)
 )
 SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.model, p.exclusive_tags,
+       COALESCE(policy.active_limit->>'mode', '')::text AS limit_mode,
+       COALESCE((policy.active_limit->'hold_agents') ? a.id::text, false)::bool AS brake_held,
        p.healthy, p.health_changed_at, p.authorized_by, p.approval_id, p.updated_at,
        a.runtime_id AS current_runtime_id, a.owner_id AS agent_owner_id,
        (rt.id IS NOT NULL AND rt.pilot_generation IS NULL)::bool AS runtime_present,
@@ -319,6 +330,13 @@ SELECT p.agent_id, p.runtime_id, p.workspace_id, p.position::int AS position, p.
        COALESCE(rt.provider, '')::text AS provider,
        EXISTS (SELECT 1 FROM exhausted x
                WHERE x.workspace_id = p.workspace_id AND x.provider = rt.provider) AS exhausted,
+       EXISTS (
+           SELECT 1 FROM runtime_rate_limit rl, jsonb_array_elements(
+               CASE WHEN jsonb_typeof(rl.snapshot->'windows') = 'array' THEN rl.snapshot->'windows' ELSE '[]'::jsonb END) sample
+           WHERE rl.runtime_id = rt.id
+             AND (sample->>'status' = 'rejected' OR (sample->>'used_percent')::float8 >= 100)
+             AND (sample->>'resets_at')::timestamptz > $1::timestamptz
+       ) AS quota_capped,
        COALESCE((rt.metadata->>'provider_hold_since')::timestamptz
                 < $1::timestamptz - interval '60 seconds', false)::bool AS provider_held,
        COALESCE(runtime_prompt_cache_held(rt.id, p.workspace_id, $1::timestamptz), false)::bool AS cache_held,
@@ -330,6 +348,7 @@ FROM agent_runtime_pool_member p
 JOIN agent a ON a.id = p.agent_id AND a.workspace_id = p.workspace_id AND a.archived_at IS NULL
 JOIN workspace w ON w.id = p.workspace_id
 LEFT JOIN agent_runtime rt ON rt.id = p.runtime_id AND rt.workspace_id = p.workspace_id
+CROSS JOIN LATERAL (SELECT active_provider_limit(w.settings->'provider_limits', rt.provider, $1::timestamptz) AS active_limit) policy
 WHERE p.position IS NOT NULL
   AND ($2::uuid IS NULL OR p.agent_id = $2::uuid)
   AND ($3::uuid IS NULL OR p.workspace_id = $3::uuid)
@@ -349,6 +368,8 @@ type ListRuntimeFallbackEntriesRow struct {
 	Position           int32              `json:"position"`
 	Model              pgtype.Text        `json:"model"`
 	ExclusiveTags      []string           `json:"exclusive_tags"`
+	LimitMode          string             `json:"limit_mode"`
+	BrakeHeld          bool               `json:"brake_held"`
 	Healthy            bool               `json:"healthy"`
 	HealthChangedAt    pgtype.Timestamptz `json:"health_changed_at"`
 	AuthorizedBy       pgtype.UUID        `json:"authorized_by"`
@@ -361,6 +382,7 @@ type ListRuntimeFallbackEntriesRow struct {
 	Paused             bool               `json:"paused"`
 	Provider           string             `json:"provider"`
 	Exhausted          bool               `json:"exhausted"`
+	QuotaCapped        bool               `json:"quota_capped"`
 	ProviderHeld       bool               `json:"provider_held"`
 	CacheHeld          bool               `json:"cache_held"`
 	OwnerID            pgtype.UUID        `json:"owner_id"`
@@ -399,6 +421,8 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Position,
 			&i.Model,
 			&i.ExclusiveTags,
+			&i.LimitMode,
+			&i.BrakeHeld,
 			&i.Healthy,
 			&i.HealthChangedAt,
 			&i.AuthorizedBy,
@@ -411,6 +435,7 @@ func (q *Queries) ListRuntimeFallbackEntries(ctx context.Context, arg ListRuntim
 			&i.Paused,
 			&i.Provider,
 			&i.Exhausted,
+			&i.QuotaCapped,
 			&i.ProviderHeld,
 			&i.CacheHeld,
 			&i.OwnerID,
@@ -537,6 +562,14 @@ func (q *Queries) LockProviderOutageNotice(ctx context.Context, arg LockProvider
 }
 
 const recordManualRuntimeMove = `-- name: RecordManualRuntimeMove :exec
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member AS p (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT id, runtime_id, workspace_id, custom_args, custom_args_sealed
+    FROM agent WHERE id = $2 AND runtime_id IS NOT NULL
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    WHERE p.position IS NULL
+)
 INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
 SELECT a.id, a.workspace_id, a.runtime_id, $1, 'manual', true
 FROM agent a
@@ -549,8 +582,9 @@ type RecordManualRuntimeMoveParams struct {
 	AgentID     pgtype.UUID `json:"agent_id"`
 }
 
-// A person changed the runtime of an agent that has an order. Recording it
-// stops automatic moves until the order is saved again.
+// Save the outgoing arguments even outside an order. Listed entries were
+// already synchronized by SaveAgentSettingsToFallbackEntry. Only an actual
+// order needs a move record to stop automatic moves.
 func (q *Queries) RecordManualRuntimeMove(ctx context.Context, arg RecordManualRuntimeMoveParams) error {
 	_, err := q.db.Exec(ctx, recordManualRuntimeMove, arg.ToRuntimeID, arg.AgentID)
 	return err
@@ -681,6 +715,24 @@ type SyncApprovedAgentFallbackSettingsParams struct {
 // Apply only the fields approved by the settings card to the active entry.
 func (q *Queries) SyncApprovedAgentFallbackSettings(ctx context.Context, arg SyncApprovedAgentFallbackSettingsParams) error {
 	_, err := q.db.Exec(ctx, syncApprovedAgentFallbackSettings, arg.SetModel, arg.SetArgs, arg.AgentID)
+	return err
+}
+
+const unlistRuntimeOrderEntriesExcept = `-- name: UnlistRuntimeOrderEntriesExcept :exec
+UPDATE agent_runtime_pool_member
+SET position = NULL, authorized_by = NULL, approval_id = NULL, model = NULL,
+    thinking_level = NULL, service_tier = NULL, healthy = false, health_changed_at = now(), updated_at = now()
+WHERE agent_id = $1 AND position IS NOT NULL AND NOT (runtime_id = ANY($2::uuid[]))
+`
+
+type UnlistRuntimeOrderEntriesExceptParams struct {
+	AgentID pgtype.UUID   `json:"agent_id"`
+	Keep    []pgtype.UUID `json:"keep"`
+}
+
+// Removing a backup ends its authorization, but keeps the runtime's arguments.
+func (q *Queries) UnlistRuntimeOrderEntriesExcept(ctx context.Context, arg UnlistRuntimeOrderEntriesExceptParams) error {
+	_, err := q.db.Exec(ctx, unlistRuntimeOrderEntriesExcept, arg.AgentID, arg.Keep)
 	return err
 }
 

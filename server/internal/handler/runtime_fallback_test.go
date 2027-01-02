@@ -158,3 +158,92 @@ func TestAgentSecrets_CoverRuntimeOrder(t *testing.T) {
 		t.Fatalf("after decrypt: %s, sealed %v", plain, sealed != nil)
 	}
 }
+
+func TestCapacitySpillClaimDelivery(t *testing.T) {
+	source := dbfx.Runtime(t, "source")
+	target := dbfx.Runtime(t, "target")
+	agent := dbfx.Agent(t, "spill-agent", source, testutil.Cols{"custom_args": `["--source"]`})
+	issue := dbfx.Issue(t, "spilled run")
+	dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
+		"agent_id": agent, "runtime_id": target, "workspace_id": testWorkspaceID,
+		"position": 1, "authorized_by": testUserID, "model": "target-model", "custom_args": `["--target"]`,
+	}, "agent_id = $1", agent)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": issue, "runtime_id": target, "status": "queued",
+		"capacity_spill_from_runtime_id": source, "capacity_spilled_at": testutil.Raw("now()"),
+	})
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+target+"/tasks/claim", nil)
+	var envelope struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, withURLParam(req, "runtimeId", target)).Want(http.StatusOK).JSON(&envelope)
+	if envelope.Task == nil || envelope.Task.ID != task || envelope.Task.RuntimeID != target || envelope.Task.CapacitySpillFromRuntimeID != source || (envelope.Task.Agent == nil || envelope.Task.Agent.Model != "target-model") {
+		t.Fatalf("claim did not deliver the spilled run with its source: %+v", envelope.Task)
+	}
+	if args := envelope.Task.Agent.CustomArgs; len(args) != 1 || args[0] != "--target" {
+		t.Fatal("spilled claim did not use the target runtime's saved arguments")
+	}
+}
+
+func TestCapacitySpillRequeuesWhenPeerLeavesOrderBeforeDelivery(t *testing.T) {
+	ctx := t.Context()
+	source := dbfx.Runtime(t, "source")
+	target := dbfx.Runtime(t, "target")
+	agent := dbfx.Agent(t, "spill-agent", source)
+	dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
+		"agent_id": agent, "runtime_id": target, "workspace_id": testWorkspaceID,
+		"position": 1, "authorized_by": testUserID,
+	}, "agent_id = $1", agent)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": dbfx.Issue(t, "undelivered spill"), "runtime_id": target, "status": "queued",
+		"capacity_spill_from_runtime_id": source, "capacity_spilled_at": testutil.Raw("now()"),
+	})
+	peer, err := testHandler.Queries.GetAgentRuntime(ctx, util.MustParseUUID(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, peer.ID)
+	if err != nil || claimed == nil || uuidToString(claimed.ID) != task {
+		t.Fatalf("peer claim = %v, %v, want %s", claimed, err, task)
+	}
+	dbfx.Exec(t, "DELETE FROM agent_runtime_pool_member WHERE agent_id = $1 AND runtime_id = $2", agent, target)
+	_, failure, err := testHandler.finalizeClaimDelivery(ctx, claimed, peer, target, testWorkspaceID,
+		nil, db.CreateTaskTokenParams{}, nil, false, nil)
+	if err != nil || failure == nil || !failure.settled || failure.outcome != "capacity_spill_unavailable" {
+		t.Fatalf("peer delivery = %+v, %v", failure, err)
+	}
+	if err := testHandler.ObserveRuntimeCapacity(ctx); err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := testHandler.TaskService.ClaimTaskForRuntime(ctx, util.MustParseUUID(source))
+	if err != nil || reclaimed == nil || reclaimed.ID != claimed.ID {
+		t.Fatalf("source claim = %v, %v, want %s", reclaimed, err, task)
+	}
+}
+
+func TestCapacityContinuationClaim(t *testing.T) {
+	source := dbfx.Runtime(t, "source")
+	target := dbfx.Runtime(t, "target")
+	agent := dbfx.Agent(t, "spill-agent", source)
+	project := dbfx.Project(t, "continuation")
+	dbfx.Insert(t, "project_resource", testutil.Cols{"workspace_id": testWorkspaceID, "project_id": project, "resource_type": "github_repo", "resource_ref": `{"url":"https://github.com/sample/repo"}`})
+	issue := dbfx.Issue(t, "follow up", testutil.Cols{"project_id": project})
+	dbfx.Task(t, agent, testutil.Cols{"issue_id": issue, "status": "completed", "runtime_id": source, "session_id": "previous", "work_dir": "/original"})
+	dbfx.InsertNoID(t, "agent_runtime_pool_member", testutil.Cols{
+		"agent_id": agent, "runtime_id": target, "workspace_id": testWorkspaceID,
+		"position": 1, "authorized_by": testUserID, "model": "target-model",
+	}, "agent_id = $1", agent)
+	task := dbfx.Task(t, agent, testutil.Cols{
+		"issue_id": issue, "runtime_id": target, "status": "queued",
+		"force_fresh_session": true, "context": `{"capacity_checkout_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","capacity_checkout_url":"https://github.com/sample/repo","capacity_checkout_branch":"feature"}`,
+		"capacity_spill_from_runtime_id": source, "capacity_spilled_at": testutil.Raw("now()"),
+	})
+	req := newOwnerDaemonRequest(http.MethodPost, "/api/daemon/runtimes/"+target+"/tasks/claim", nil)
+	var envelope struct {
+		Task *AgentTaskResponse `json:"task"`
+	}
+	testutil.Call(t, testHandler.ClaimTaskByRuntime, withURLParam(req, "runtimeId", target)).Want(http.StatusOK).JSON(&envelope)
+	if envelope.Task == nil || len(envelope.Task.Repos) != 1 || envelope.Task.Repos[0].Ref != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || envelope.Task.PriorSessionID != "" || envelope.Task.PriorWorkDir != "" || envelope.Task.ID != task || envelope.Task.RuntimeID != target || envelope.Task.CapacitySpillFromRuntimeID != source || (envelope.Task.Agent == nil || envelope.Task.Agent.Model != "target-model") {
+		t.Fatalf("claim did not deliver the spilled run with its source: %+v", envelope.Task)
+	}
+}

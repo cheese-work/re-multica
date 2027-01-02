@@ -61,7 +61,7 @@ const (
 
 // ChildDoneDeliveredInstruction is ChildDoneDefaultInstruction for a rule that
 // waits for delivery.
-const ChildDoneDeliveredInstruction = "The sub-issues of this issue have stopped and wait for you; the trigger facts list each one, its outcome and whether it changed since you were last woken. " +
+const ChildDoneDeliveredInstruction = "The sub-issues of this issue have stopped and wait for you; the trigger facts list them with their outcome and mark those that changed since you were last woken, which come first. If `sub_issues_omitted` is set, the list was cut: see the rest with `multica issue children <issue-id>`. " +
 	"Review the changed ones. If one needs rework, say what to change in a comment on that same sub-issue that mentions its agent; you are woken again when it stops. " +
 	"If one did not deliver (blocked, or its run failed or ended without a result), decide whether to unblock it, run it again or reassign it. " +
 	"A later stage starts only once the stage before it is closed: when a later stage is waiting, close the sub-issues you may accept or ask the person who can, and promote the next stage's sub-issues that are parked or unassigned. " +
@@ -598,9 +598,9 @@ func (s *TaskService) notifyIssueRunsEnded(tasks ...db.AgentTaskQueue) {
 		}
 		// Failure paths have already committed retry and delegation decisions.
 		// Check for recovery before reporting the child as idle to its parent.
-		if task.Status == "failed" {
+		if task.Status == "failed" || task.Status == "cancelled" {
 			if err := wakeups.RecoverFinishedIssue(ctx, task); err != nil {
-				slog.Warn("failed-issue recovery could not enqueue a run", "task_id", util.UUIDToString(task.ID), "error", err)
+				slog.Warn("interrupted-issue recovery could not schedule a follow-up", "task_id", util.UUIDToString(task.ID), "error", err)
 			}
 		}
 	}

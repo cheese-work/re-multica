@@ -17,43 +17,53 @@ UPDATE agent_task_queue
 SET status = 'cancelled', completed_at = now(), prepare_lease_expires_at = NULL,
     cancelled_by_type = $1,
     cancelled_by_id = $2,
-    cancelled_by_name = $3
-WHERE issue_id = $4
-  AND agent_id = $5
+    cancelled_by_name = $3,
+    context = COALESCE(context, '{}'::jsonb) || jsonb_build_object(
+      'cancellation_source', $4::jsonb)
+WHERE issue_id = $5
   AND status IN ('queued', 'deferred')
   AND comment_thread_id IS NULL
   AND trigger_comment_id IS NULL
   AND cardinality(coalesced_comment_ids) = 0
   AND context->>'wakeup_id' IS NULL
-  AND squad_id IS NULL
+  AND (
+    ($6::text = 'agent' AND agent_id = $7 AND squad_id IS NULL)
+    OR ($6::text = 'squad' AND squad_id = $7 AND is_leader_task)
+  )
   AND COALESCE(context->>'channel_issue_media_pending', '') <> 'true'
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 type CancelUnclaimedAssignmentTasksParams struct {
-	CancelledByType pgtype.Text `json:"cancelled_by_type"`
-	CancelledByID   pgtype.UUID `json:"cancelled_by_id"`
-	CancelledByName pgtype.Text `json:"cancelled_by_name"`
-	IssueID         pgtype.UUID `json:"issue_id"`
-	AgentID         pgtype.UUID `json:"agent_id"`
+	CancelledByType    pgtype.Text `json:"cancelled_by_type"`
+	CancelledByID      pgtype.UUID `json:"cancelled_by_id"`
+	CancelledByName    pgtype.Text `json:"cancelled_by_name"`
+	CancellationSource []byte      `json:"cancellation_source"`
+	IssueID            pgtype.UUID `json:"issue_id"`
+	AssigneeType       string      `json:"assignee_type"`
+	AssigneeID         pgtype.UUID `json:"assignee_id"`
 }
 
 // An agent's "assignment lane" on an issue is the work it holds as the issue's
 // assignee: rows outside every comment thread that answer no comment, belong to
 // no wakeup and were not made for a squad. Comment runs answer a person, and
 // wakeups and squad stages carry their own binding, so the queries below leave
-// them alone. Only rows no
-// daemon has claimed yet (queued, or deferred waiting for the slot) change:
-// a claimed run already holds its brief and is never interrupted here
+// them alone. The cancel also covers a squad assignee: its lane is its leader's
+// runs under the same conditions, workflow stages included. Only rows no daemon
+// has claimed yet (queued, or deferred waiting for the slot) change: a claimed
+// run already holds its brief and is never interrupted here
 // (MUL-4113, MUL-10597, MUL-10519).
-// The issue left the state these runs were queued for.
+// The issue left the state these runs were queued for. For a squad these are
+// its leader's runs, whoever led it when they were queued (MUL-12381).
 func (q *Queries) CancelUnclaimedAssignmentTasks(ctx context.Context, arg CancelUnclaimedAssignmentTasksParams) ([]AgentTaskQueue, error) {
 	rows, err := q.db.Query(ctx, cancelUnclaimedAssignmentTasks,
 		arg.CancelledByType,
 		arg.CancelledByID,
 		arg.CancelledByName,
+		arg.CancellationSource,
 		arg.IssueID,
-		arg.AgentID,
+		arg.AssigneeType,
+		arg.AssigneeID,
 	)
 	if err != nil {
 		return nil, err
@@ -139,6 +149,8 @@ func (q *Queries) CancelUnclaimedAssignmentTasks(ctx context.Context, arg Cancel
 			&i.RunProjectID,
 			&i.FirstHumanID,
 			&i.RunProjectResolved,
+			&i.CapacitySpillFromRuntimeID,
+			&i.CapacitySpilledAt,
 		); err != nil {
 			return nil, err
 		}
@@ -301,7 +313,7 @@ WHERE issue_id = $3
         AND issue.assignee_type = 'agent'
         AND issue.assignee_id = $4
   )
-RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved
+RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, completed_at, result, error, created_at, context, runtime_id, session_id, work_dir, trigger_comment_id, chat_session_id, autopilot_run_id, attempt, max_attempts, parent_task_id, failure_reason, trigger_summary, force_fresh_session, is_leader_task, wait_reason, initiator_user_id, handoff_note, prepare_lease_expires_at, squad_id, runtime_mcp_overlay, escalation_for_task_id, fire_at, originator_user_id, runtime_connected_apps, coalesced_comment_ids, delivered_comment_ids, chat_input_task_id, chat_finalize_deferred_at, originator_source, delegated_from_task_id, retry_of_task_id, rerun_of_task_id, rule_version_id, trigger_evidence_kind, trigger_evidence_ref_id, accountable_user_id, session_rollout_missing, retired_session_id, quick_actions_disabled, regenerate_quick_actions_for, branch_name, durable_work_dir, channel_context_revision, comment_thread_id, cancelled_by_type, cancelled_by_id, cancelled_by_name, issue_snapshot, workflow_step, usage_squad_id, doc_id, doc_thread_id, doc_comment_id, transcript_purged_at, transcript_purged_by, first_dispatched_at, not_before, pilot_runtime_id, pilot_generation, pilot_model, claimed_project_id, issue_project_captured, run_project_id, first_human_id, run_project_resolved, capacity_spill_from_runtime_id, capacity_spilled_at
 `
 
 type RebindUnclaimedAssignmentTasksParams struct {
@@ -407,6 +419,8 @@ func (q *Queries) RebindUnclaimedAssignmentTasks(ctx context.Context, arg Rebind
 			&i.RunProjectID,
 			&i.FirstHumanID,
 			&i.RunProjectResolved,
+			&i.CapacitySpillFromRuntimeID,
+			&i.CapacitySpilledAt,
 		); err != nil {
 			return nil, err
 		}

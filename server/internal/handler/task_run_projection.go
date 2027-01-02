@@ -77,6 +77,7 @@ func (a taskRunAccess) projectRuns(runs []AgentTaskResponse) {
 
 func (a taskRunAccess) projectRun(run *AgentTaskResponse) {
 	if !a.detail {
+		run.ProviderWaitReason = ""
 		run.TriggerSummary = nil
 		run.HandoffNote = ""
 		run.WakeupJoined = ""
