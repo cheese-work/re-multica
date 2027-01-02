@@ -26,9 +26,10 @@ type ChannelAccountLinkedEmail struct {
 // SendChannelAccountLinkedEmail tells the account owner that a chat account
 // can now act as them, and where to undo it.
 func (s *EmailService) SendChannelAccountLinkedEmail(msg ChannelAccountLinkedEmail) error {
-	subject, body := buildChannelAccountLinkedEmail(msg)
+	settings := s.emailSettings()
+	subject, body := buildChannelAccountLinkedEmail(msg, settings.EmailSettings)
 	return s.deliverEmail(OutboundEmail{To: msg.To, Subject: subject, HTML: body},
-		fmt.Sprintf("[DEV] Chat account linked notice (%s) to %s", msg.Platform, msg.To), SavedEmailSettings{})
+		fmt.Sprintf("[DEV] Chat account linked notice (%s) to %s", msg.Platform, msg.To), settings)
 }
 
 type channelAccountEmailCopy struct {
@@ -138,7 +139,7 @@ func (c channelAccountEmailCopy) platformName(channelType string) string {
 	return channelType
 }
 
-func buildChannelAccountLinkedEmail(msg ChannelAccountLinkedEmail) (subject, body string) {
+func buildChannelAccountLinkedEmail(msg ChannelAccountLinkedEmail, settings ...EmailSettings) (subject, body string) {
 	c := channelAccountEmailLocale(msg.Language)
 	platform := c.platformName(msg.Platform)
 	title := fmt.Sprintf(c.title, platform)
@@ -170,5 +171,5 @@ func buildChannelAccountLinkedEmail(msg ChannelAccountLinkedEmail) (subject, bod
 	writeTwoFactorNotYou(&b, c.notYou, html.EscapeString(c.notYouDo))
 
 	footer := html.EscapeString(fmt.Sprintf(c.footer, msg.To))
-	return fmt.Sprintf(c.subject, platform), accountEmailLayout(c.lang, title, b.String(), footer)
+	return fmt.Sprintf(c.subject, platform), accountEmailLayout(c.lang, title, b.String(), footer, settings...)
 }
