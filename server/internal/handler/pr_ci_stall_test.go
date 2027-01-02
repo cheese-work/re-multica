@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +41,7 @@ func TestDraftCIStallSource(t *testing.T) {
 	dbfx.Cleanup(t, "DELETE FROM issue_wakeup WHERE issue_id=$1", issue)
 	dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id, pull_request_id) VALUES ($1,$2)", issue, pr.ID)
 	dbfx.Exec(t, "UPDATE github_pull_request SET snapshot_head_sha=$2, checks_rollup_state='FAILURE' WHERE id=$1", pr.ID, head)
-	check := func(want bool) {
+	check := func(t *testing.T, want bool) {
 		t.Helper()
 		var got pgtype.UUID
 		err := testPool.QueryRow(ctx, draftCIStallSource, parseUUID(issue), pr.ID, head, false, reviewCITimeoutNote(pr.PrNumber, head), pgtype.UUID{}, "").Scan(&got)
@@ -51,16 +52,16 @@ func TestDraftCIStallSource(t *testing.T) {
 			t.Fatalf("source = %v, %v, want no candidate", got, err)
 		}
 	}
-	check(true)
+	check(t, true)
 	dbfx.Exec(t, `INSERT INTO issue_wakeup
 		(id, workspace_id, issue_id, agent_id, created_by, instruction, kind, mode, event_types, condition, enabled)
 		VALUES (gen_random_uuid(), $1, $2, $3, $4, 'resume when checks finish', 'event', 'once', '{}',
 		'{"type":"pull_request","event":"checks_finished"}', true)`, testWorkspaceID, issue, worker, testUserID)
-	check(false)
+	check(t, false)
 	dbfx.Exec(t, `UPDATE issue_wakeup SET condition='{"type":"pull_request","event":"conflicts"}' WHERE issue_id=$1`, issue)
-	check(true)
+	check(t, true)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)
-	check(false)
+	check(t, false)
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='completed' WHERE id=$1", task)
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -85,29 +86,39 @@ func TestDraftCIStallSource(t *testing.T) {
 	old := testHandler.PRRefresh
 	testHandler.PRRefresh = testHandler.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
 	t.Cleanup(func() { testHandler.PRRefresh = old })
-	t.Run("member stop suppresses draft recovery", func(t *testing.T) {
+	t.Run("shared Stop history", func(t *testing.T) {
 		t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
-		stopped := parseUUID(dbfx.Task(t, worker, testutil.Cols{
-			"issue_id": issue, "runtime_id": runtime, "status": "running", "started_at": time.Now(), "branch_name": branch,
-		}))
-		_, err := testHandler.Queries.CancelAgentTaskByUser(t.Context(), db.CancelAgentTaskByUserParams{
-			ID: stopped, CancelledByType: pgtype.Text{String: "member", Valid: true}, CancelledByID: parseUUID(testUserID),
+		bulk := func(t *testing.T, stopped string) {
+			w := httptest.NewRecorder()
+			testHandler.CancelAgentTasks(w, withURLParam(newRequest(http.MethodPost, "/api/agents/"+worker+"/cancel-tasks", nil), "id", worker))
+			if w.Code != http.StatusOK {
+				t.Fatalf("cancel tasks = %d: %s", w.Code, w.Body.String())
+			}
+			var member bool
+			dbfx.QueryRow(t, "SELECT cancelled_by_type='member' AND cancelled_by_id=$2 FROM agent_task_queue WHERE id=$1", stopped, testUserID).Scan(&member)
+			if !member {
+				t.Fatal("bulk Stop did not record the member")
+			}
+		}
+		dbfx.ExerciseRecoveryStops(t, issue, worker, runtime, bulk, func(t *testing.T, allow bool) {
+			check(t, allow)
+			note := reviewCITimeoutNote(pr.PrNumber, head)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), issue, note)
+			if err := testHandler.observeDraftCIStall(t.Context(), parseUUID(issue), pr); err != nil {
+				t.Fatal(err)
+			}
+			var sent bool
+			dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)", issue, note).Scan(&sent)
+			if sent != allow {
+				t.Fatalf("draft recovery queued = %t, want %t", sent, allow)
+			}
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		testHandler.reviewIssuesForCISnapshot(t.Context(), pr.ID, false)
-		var runs int
-		dbfx.QueryRow(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", issue).Scan(&runs)
-		if runs != 2 {
-			t.Fatalf("red draft has %d runs after Stop, want the original two", runs)
-		}
 	})
 	for range 2 {
 		if err := testHandler.observeDraftCIStall(ctx, parseUUID(issue), pr); err != nil {
 			t.Fatal(err)
 		}
-		check(false)
+		check(t, false)
 	}
 	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
 	dbfx.Exec(t, "UPDATE agent_task_queue SET status='running' WHERE id=$1", task)

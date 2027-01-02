@@ -48,7 +48,7 @@ func TestMergeStallCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	dbfx.Exec(t, "UPDATE agent_review_pass SET last_status_key=$2 WHERE pull_request_id=$1", pr.ID, head+" success reviewed")
-	check := func(want int) mergeStallCandidate {
+	check := func(t *testing.T, want int) mergeStallCandidate {
 		t.Helper()
 		rows, err := testPool.Query(ctx, "SELECT * FROM ("+mergeStallCandidates+") candidate WHERE candidate.id=$3", now.Add(-30*time.Minute), false, pr.ID)
 		if err != nil {
@@ -63,9 +63,9 @@ func TestMergeStallCandidate(t *testing.T) {
 		}
 		return mergeStallCandidate{}
 	}
-	check(0)
+	check(t, 0)
 	dbfx.Exec(t, "UPDATE agent_review_pass SET created_at=$2 WHERE pull_request_id=$1", pr.ID, now.Add(-31*time.Minute))
-	candidate := check(1)
+	candidate := check(t, 1)
 	live := &ghsnapshot.PRSnapshot{
 		HeadSHA: head, BaseSHA: base, HasChecks: true,
 		Lifecycle: &ghsnapshot.PRLifecycle{State: "draft"}, Labels: []struct{ Name string }{},
@@ -89,7 +89,7 @@ func TestMergeStallCandidate(t *testing.T) {
 		t.Fatal("changed base must invalidate the PASS")
 	}
 	dbfx.Exec(t, "UPDATE agent_task_queue SET context=jsonb_build_object('merge_stall_heads',jsonb_build_object($2::text,true)) WHERE id=$1", review, head)
-	check(0)
+	check(t, 0)
 
 	fixture, _ := newGitHubFixtureClient(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -115,6 +115,17 @@ func TestMergeStallCandidate(t *testing.T) {
 	testHandler.PRRefresh = testHandler.newPRRefresh(ghsnapshot.NewClient("424242", key, "https://api.github.com", fixture))
 	t.Cleanup(func() { testHandler.PRRefresh = old })
 	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	dbfx.ExerciseRecoveryStops(t, uuidToString(issueID), agent, runtime, nil, func(t *testing.T, allow bool) {
+		dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note LIKE 'Check merge readiness%'"), issueID)
+		if err := testHandler.observeMergeStalls(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		var sent bool
+		dbfx.QueryRow(t, "SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note LIKE 'Check merge readiness%')", issueID).Scan(&sent)
+		if sent != allow {
+			t.Fatalf("merge recovery queued = %t, want %t", sent, allow)
+		}
+	})
 	for range 2 {
 		if err := testHandler.observeMergeStalls(ctx); err != nil {
 			t.Fatal(err)

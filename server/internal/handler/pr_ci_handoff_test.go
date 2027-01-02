@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -392,6 +393,39 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 			}
 		}
 	})
+	if lateCI {
+		t.Run("red handback respects shared Stop history", func(t *testing.T) {
+			const branch = "agent/recovery-test"
+			id := dbfx.Issue(t, "Red review Stop", testutil.Cols{
+				"project_id": project, "status": review, "assignee_type": "agent", "assignee_id": reviewer,
+			})
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), id)
+			dbfx.Cleanup(t, "DELETE FROM issue_pull_request WHERE issue_id=$1", id)
+			dbfx.Exec(t, "INSERT INTO issue_pull_request (issue_id,pull_request_id) VALUES ($1,$2)", id, pr.ID)
+			dbfx.Exec(t, "UPDATE github_pull_request SET branch=$2 WHERE id=$1", pr.ID, branch)
+			t.Cleanup(func() { dbfx.Exec(t, "UPDATE github_pull_request SET branch=NULL WHERE id=$1", pr.ID) })
+			dbfx.Task(t, worker, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "completed",
+				"workflow_step": "in_progress", "started_at": time.Now(), "branch_name": branch})
+			row, err := testHandler.Queries.GetIssue(ctx, parseUUID(id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			prs, err := testHandler.Queries.ListPullRequestsByIssue(ctx, row.ID)
+			if err != nil || len(prs) != 1 {
+				t.Fatalf("linked PR: %v, %v", prs, err)
+			}
+			note := reviewCITimeoutNote(prs[0].PrNumber, prs[0].HeadSha)
+			dbfx.ExerciseRecoveryStops(t, id, worker, runtime, nil, func(t *testing.T, allow bool) {
+				dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND handoff_note=$2"), id, note)
+				sent, err := testHandler.returnRedReviewToAuthor(t.Context(), row, prs[0], db.AgentTaskQueue{
+					AgentID: parseUUID(reviewer), OriginatorUserID: parseUUID(testUserID),
+				})
+				if (allow && (!sent || err != nil)) || (!allow && (sent || !errors.Is(err, errRecoveryStopped))) {
+					t.Fatalf("red handback sent=%t, err=%v, want allowed=%t", sent, err, allow)
+				}
+			})
+		})
+	}
 	t.Run("manual transition waits", func(t *testing.T) {
 		red := clean
 		red.conclusion = "failure"

@@ -12,9 +12,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/integrations/ghsnapshot"
+	"github.com/multica-ai/multica/server/internal/service"
 )
 
-const mergeStallCandidates = `
+var mergeStallCandidates = `
 	SELECT p.id, pass.issue_id, pass.task_id, pass.head_sha, pass.base_sha, pass.labels
 	FROM agent_review_pass pass
 	JOIN github_pull_request p ON p.id=pass.pull_request_id AND p.workspace_id=pass.workspace_id
@@ -25,6 +26,7 @@ const mergeStallCandidates = `
 		AND p.head_sha=pass.head_sha AND p.snapshot_head_sha=p.head_sha
 		AND p.checks_rollup_state='SUCCESS' AND starts_with(pass.last_status_key, pass.head_sha || ' success ')
 		AND i.status IN ('agent_review','in_review') AND i.assignee_type='agent' AND i.triage_state IS NULL
+		AND ` + service.RecoveryAllowedSQL("i.id", "i.assignee_id") + `
 		AND NOT issue_has_open_blockers(i.workspace_id,i.id)
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id
 			AND active.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))

@@ -10,6 +10,8 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+var errRecoveryStopped = errors.New("automatic recovery blocked by member Stop")
+
 // Use the last started run on the PR branch as the author agent. The review
 // step is assigned to the reviewer and is not the author of the draft.
 func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) (bool, error) {
@@ -44,6 +46,13 @@ func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, p
 		(snapshot.State != "open" && snapshot.State != "draft") {
 		return false, err
 	}
+	allowed, err := service.RecoveryAllowed(ctx, tx, issue.ID, author)
+	if err != nil {
+		return false, err
+	}
+	if !allowed {
+		return false, errRecoveryStopped
+	}
 	note := reviewCITimeoutNote(pr.PrNumber, pr.HeadSha)
 	var sent, runnable bool
 	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2),
@@ -59,7 +68,7 @@ func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, p
 	current.AssigneeID = author
 	current.AssigneeType = pgtype.Text{String: "agent", Valid: true}
 	tasks := h.TaskService.ForIssueHandoffTransaction(tx)
-	task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{UserID: review.OriginatorUserID})
+	task, err := tasks.EnqueueTaskForIssueWithHandoff(ctx, current, note, service.RunActor{UserID: review.OriginatorUserID, AttributionOnly: true})
 	if _, declined := service.AdmissionReason(err); declined || errors.Is(err, service.ErrDuplicatePendingTask) {
 		return false, nil
 	}

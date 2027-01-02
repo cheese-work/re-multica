@@ -1136,3 +1136,22 @@ func TestWakeupConditionProviderRoute(t *testing.T) {
 		t.Fatalf("open route started %d runs, want one", n)
 	}
 }
+
+func TestProviderRouteRespectsSharedStopHistory(t *testing.T) {
+	f, s, issue, agent := conditionFixture(t)
+	t.Setenv("MULTICA_FLOW_RECOVERY", "enabled")
+	runtime := f.Runtime(t, "open recovery route", testutil.Cols{"owner_id": f.UserID, "provider": "codex", "status": "online"})
+	f.Exec(t, "UPDATE agent SET runtime_id=$2 WHERE id=$1", agent, runtime)
+	f.ExerciseRecoveryStops(t, util.UUIDToString(issue), agent, runtime, nil, func(t *testing.T, allow bool) {
+		w := wakeCreate(t, f, s, issue, WakeupInput{AgentID: agent, Kind: "event", Instruction: "Resume when the route opens",
+			Condition: condition(t, map[string]any{"type": "provider_route"})})
+		wakeupID := util.UUIDToString(w.ID)
+		f.Cleanup(t, "DELETE FROM issue_wakeup WHERE id=$1", w.ID)
+		f.Cleanup(t, "DELETE FROM issue_wakeup_receipt WHERE wakeup_id=$1", w.ID)
+		f.Cleanup(t, testutil.DeleteTasksWhere("issue_id=$1 AND context->>'wakeup_id'=$2"), issue, wakeupID)
+		wakeTick(t, f, s, w.ID)
+		if got := wakeRuns(t, f, w.ID); (got == 1) != allow || got > 1 {
+			t.Fatalf("provider recovery started %d runs, want allowed=%t", got, allow)
+		}
+	})
+}

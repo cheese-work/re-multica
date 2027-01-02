@@ -38,6 +38,10 @@ func (h *Handler) queuePRStallFollowup(ctx context.Context, issue db.Issue, pr d
 	if err != nil || !ready {
 		return err
 	}
+	allowed, err := service.RecoveryAllowed(ctx, tx, issue.ID, target)
+	if err != nil || !allowed {
+		return err
+	}
 	var sent bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2)`,
 		issue.ID, note).Scan(&sent); err != nil || sent {

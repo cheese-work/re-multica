@@ -10,14 +10,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 // A draft can have an effective checks wait even when no agent is queued.
 // A conflict wait covers a different event. Require the finished task's
 // branch to match the draft so a reviewer cannot be mistaken for its author.
-// Check the latest ended run across the issue so an older author run cannot override Stop.
-const draftCIStallSource = `
+var draftCIStallSource = `
 	SELECT t.id FROM issue i
 	JOIN issue_pull_request l ON l.issue_id=i.id
 	JOIN github_pull_request p ON p.id=l.pull_request_id AND p.workspace_id=i.workspace_id
@@ -29,11 +29,7 @@ const draftCIStallSource = `
 			AND q.question IS NOT NULL AND q.question_answered_at IS NULL AND q.deleted_at IS NULL)
 		AND (t.status IN ('completed','failed','cancelled') OR (t.id=$6 AND t.status='running'))
 		AND ($6::uuid IS NULL OR t.id=$6) AND t.started_at IS NOT NULL
-		AND NOT COALESCE((SELECT latest.status='cancelled'
-			AND (latest.cancellation_actor_type='member' OR latest.cancellation_actor_type='agent')
-			FROM (SELECT ended.status, ended.cancelled_by_type AS cancellation_actor_type
-				FROM agent_task_queue ended WHERE ended.issue_id=i.id AND ended.status IN ('completed','failed','cancelled')
-				ORDER BY ended.completed_at DESC NULLS LAST, ended.id DESC LIMIT 1) latest), false)
+		AND ` + service.RecoveryAllowedSQL("i.id", "t.agent_id") + `
 		AND NOT issue_has_open_blockers(i.workspace_id, i.id)
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id AND active.id IS DISTINCT FROM $6::uuid
 			AND active.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))

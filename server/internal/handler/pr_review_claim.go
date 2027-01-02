@@ -150,14 +150,17 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	ready, err := result.ready, result.err
 	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
 	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
-		if result.requiredCIFailed && result.earlyHandbackAllowed && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled" {
+		earlyHandback := result.requiredCIFailed && result.earlyHandbackAllowed && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+		stopped := false
+		if earlyHandback {
 			var handbackErr error
 			input.Notified, handbackErr = h.returnRedReviewToAuthor(ctx, issue, pr, *task)
-			if handbackErr != nil {
+			stopped = errors.Is(handbackErr, errRecoveryStopped)
+			if handbackErr != nil && !stopped {
 				return h.rejectClaimSourceLoad(ctx, task, handbackErr, "red CI hand-back", uuidToString(issue.ID))
 			}
 		}
-		if !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
+		if !stopped && !input.Notified && time.Since(task.CreatedAt.Time) >= reviewCIWait {
 			input.Notified = h.returnReviewCIToAuthor(ctx, issue, pr, *task)
 		}
 	}
@@ -419,7 +422,7 @@ func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note
 			return err
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID})
+	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID, AttributionOnly: true})
 	if errors.Is(err, service.ErrAgentArchived) {
 		return errNoReviewAuthor
 	}

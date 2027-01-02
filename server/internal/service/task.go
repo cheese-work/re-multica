@@ -744,6 +744,8 @@ func attributionForIssueTaskWithQueries(ctx context.Context, q *db.Queries, issu
 type RunActor struct {
 	// UserID is the member who acted.
 	UserID pgtype.UUID
+	// AttributionOnly carries a historical originator on a system handoff.
+	AttributionOnly bool
 	// Run is the run an agent acted from.
 	Run *ActingRun
 }
@@ -1671,6 +1673,7 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
 		DelegatedFromTaskID:  attrDelegatedFrom,
+		MemberStarted:        pgtype.Bool{Bool: attr.HumanAction && actor.Run == nil && !actor.AttributionOnly, Valid: true},
 		TriggerEvidenceKind:  attrEvidenceKind,
 		TriggerEvidenceRefID: attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
@@ -1934,6 +1937,7 @@ func (s *TaskService) enqueueMentionTaskWithCommentPlan(ctx context.Context, iss
 		RuntimeConnectedApps: runtimeMCPOverlay.ConnectedApps,
 		OriginatorSource:     attrSource,
 		DelegatedFromTaskID:  attrDelegatedFrom,
+		MemberStarted:        pgtype.Bool{Bool: attr.HumanAction && actor.Run == nil && !actor.AttributionOnly, Valid: true},
 		TriggerEvidenceKind:  attrEvidenceKind,
 		TriggerEvidenceRefID: attrEvidenceRef,
 		// Stamp the reviewed head so dedup can distinguish this run's target
@@ -3471,14 +3475,24 @@ func distinctAgentIDs(cancelled []db.AgentTaskQueue) []pgtype.UUID {
 // tasks" action — same shape as CancelTasksForIssue but scoped on agent_id.
 //
 // Returns the cancelled rows so callers can report counts / log them.
-func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UUID) ([]db.AgentTaskQueue, error) {
+func (s *TaskService) CancelTasksForAgent(ctx context.Context, agentID pgtype.UUID, actors ...TaskCancellationActor) ([]db.AgentTaskQueue, error) {
+	actor := TaskCancellationActor{}
+	if len(actors) > 0 {
+		actor = actors[0]
+	}
 	var cancelled []db.AgentTaskQueue
 	if err := s.runInTx(ctx, func(qtx *db.Queries) error {
 		if err := qtx.DeleteCommentDeliveryObligationsForAgent(ctx, agentID); err != nil {
 			return err
 		}
 		var err error
-		cancelled, err = qtx.CancelAgentTasksByAgent(ctx, agentID)
+		cancelled, err = qtx.CancelAgentTasksByAgent(ctx, db.CancelAgentTasksByAgentParams{
+			AgentID:            agentID,
+			CancelledByType:    pgtype.Text{String: actor.Type, Valid: actor.Type != ""},
+			CancelledByID:      actor.ID,
+			CancelledByName:    pgtype.Text{String: util.SanitizeTextForPostgres(actor.Name), Valid: actor.Name != ""},
+			CancellationSource: actor.cancellationSourceJSON(),
+		})
 		if err != nil {
 			return err
 		}
@@ -7824,7 +7838,7 @@ func (s *TaskService) RecoverOrphanedTasksForRuntime(ctx context.Context, runtim
 // non-chat tasks keep their existing behavior.
 func (s *TaskService) CancelTasksForArchivedAgent(ctx context.Context, agentID pgtype.UUID) ([]db.AgentTaskQueue, error) {
 	cancelled, err := s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
-		tasks, err := qtx.CancelAgentTasksByAgent(ctx, agentID)
+		tasks, err := qtx.CancelAgentTasksByAgent(ctx, db.CancelAgentTasksByAgentParams{AgentID: agentID})
 		if err != nil {
 			return nil, err
 		}

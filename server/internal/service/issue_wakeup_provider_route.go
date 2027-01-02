@@ -23,6 +23,7 @@ func evaluateProviderRoute(ctx context.Context, tx pgx.Tx, wake db.IssueWakeup) 
 		CROSS JOIN LATERAL (SELECT a.id AS agent_id, i.id AS issue_id, i.status AS workflow_step,
 			0 AS priority, 'issue_wakeup' AS originator_source) task
 		WHERE a.id=$1 AND a.workspace_id=$2 AND a.archived_at IS NULL
+		  AND `+RecoveryAllowedSQL("i.id", "a.id")+`
 		  AND r.status='online' AND r.paused_at IS NULL AND r.pilot_generation IS NULL
 		  AND r.owner_id IS NOT NULL AND a.owner_id IS NOT NULL
 		  AND (r.owner_id=a.owner_id OR r.visibility='public' OR a.owner_id=ANY(r.shared_with))
