@@ -50,8 +50,8 @@ esac
 	const head = "cccccccccccccccccccccccccccccccccccccccc"
 	const base = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const pass = `{"author":{"login":"re-cheese-dev","__typename":"Bot"},"createdAt":"2026-12-29T00:00:00Z","body":"ReviewMan (Claude) reviewed ` + head + `: PASS\nBase: ` + base + ` · Reviewer: ReviewMan (Anthropic, claude-sonnet-5-6) · Author: DevPool (OpenAI, Codex GPT-6)"}`
-	const fixture = `{"data":{"repository":{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"trunk"},"pullRequest":{
-		"number":7,"state":"OPEN","isDraft":true,"headRefOid":"` + head + `","baseRefOid":"` + base + `","headRefName":"fix/example","baseRefName":"trunk","mergeable":"MERGEABLE",
+	const fixture = `{"data":{"repository":{"nameWithOwner":"acme/app","pullRequest":{
+		"number":7,"state":"OPEN","isDraft":true,"headRefOid":"` + head + `","baseRefOid":"` + base + `","headRefName":"fix/example","baseRefName":"main","mergeable":"MERGEABLE",
 		"labels":{"pageInfo":{"hasNextPage":false},"nodes":[]},
 		"reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[{"isResolved":true}]},
 		"comments":{"nodes":[` + pass + `]},"timelineItems":{"nodes":[]},
@@ -101,11 +101,12 @@ esac
 		{name: "unknown resolution", before: `"isResolved":true`, after: `"isResolved":null`, wantErr: "resolved", wantCalls: "read\n"},
 		{name: "partial evidence", before: `"hasNextPage":false`, after: `"hasNextPage":true`, wantErr: "complete list", wantCalls: "read\n"},
 		{name: "read error", before: fixture, after: `{"errors":[{"message":"not accessible"}]}`, wantErr: "could not read", wantCalls: "read\n"},
-		{name: "release into default branch", before: `"headRefName":"fix/example"`, after: `"headRefName":"release/1.2"`, wantErr: "a human must mark", wantCalls: "read\n"},
-		{name: "release into non-default branch", before: `"headRefName":"fix/example","baseRefName":"trunk"`, after: `"headRefName":"release/1.2","baseRefName":"main"`, wantCalls: "read\nmutate\n"},
+		{name: "lowercase release into default", before: `"headRefName":"fix/example"`, after: `"headRefName":"release/1.2"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "lowercase release into non-default", before: `"headRefName":"fix/example","baseRefName":"main"`, after: `"headRefName":"release/1.2","baseRefName":"staging"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "uppercase release into default", before: `"headRefName":"fix/example"`, after: `"headRefName":"RELEASE/1.2"`, wantErr: "a human must mark", wantCalls: "read\n"},
+		{name: "uppercase release into non-default", before: `"headRefName":"fix/example","baseRefName":"main"`, after: `"headRefName":"RELEASE/1.2","baseRefName":"staging"`, wantErr: "a human must mark", wantCalls: "read\n"},
 		{name: "missing head ref", before: `"headRefName":"fix/example",`, wantErr: "could not read", wantCalls: "read\n"},
-		{name: "missing base ref", before: `"baseRefName":"trunk",`, wantErr: "could not read", wantCalls: "read\n"},
-		{name: "release with unknown default branch", before: fixture, after: strings.NewReplacer(`"defaultBranchRef":{"name":"trunk"}`, `"defaultBranchRef":null`, `"headRefName":"fix/example"`, `"headRefName":"release/1.2"`).Replace(fixture), wantErr: "could not read", wantCalls: "read\n"},
+		{name: "missing base ref", before: `"baseRefName":"main",`, wantErr: "could not read", wantCalls: "read\n"},
 		{name: "undo without lookup", args: []string{"pr", "ready", "7", "--undo"}, wantCalls: "mutate\n"},
 		{name: "ambiguous ready", args: []string{"pr", "ready"}, wantErr: "identify the pull request"},
 	} {

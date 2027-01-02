@@ -103,7 +103,7 @@ const readyFields = `number isDraft state headRefOid baseRefOid headRefName base
  head:commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}`
 
 const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
- nameWithOwner defaultBranchRef{name} pullRequest(number:$n){` + readyFields + `}}}`
+ nameWithOwner pullRequest(number:$n){` + readyFields + `}}}`
 
 var errReadyCI = errors.New("Multica requires green CI on the current head")
 
@@ -176,9 +176,8 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		Errors []json.RawMessage
 		Data   struct {
 			Repository struct {
-				NameWithOwner    string
-				DefaultBranchRef struct{ Name string }
-				PullRequest      readyPR
+				NameWithOwner string
+				PullRequest   readyPR
 			}
 		}
 	}
@@ -191,13 +190,8 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 	if pr.HeadRefName == "" || pr.BaseRefName == "" {
 		return errors.New("Multica could not read pull request branches from GitHub")
 	}
-	if strings.HasPrefix(pr.HeadRefName, "release/") {
-		if result.DefaultBranchRef.Name == "" {
-			return errors.New("Multica could not read the default branch from GitHub")
-		}
-		if pr.BaseRefName == result.DefaultBranchRef.Name {
-			return errors.New("a human must mark a release pull request ready in GitHub")
-		}
+	if strings.HasPrefix(strings.ToLower(pr.HeadRefName), "release/") {
+		return errors.New("a human must mark a release pull request ready in GitHub")
 	}
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
