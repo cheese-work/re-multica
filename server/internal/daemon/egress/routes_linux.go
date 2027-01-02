@@ -42,10 +42,16 @@ func additionalRoutes(id Identity, config Routes, transport http.RoundTripper, m
 		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" {
 		origin = nil
 	}
+	config.Repos = repos
+	github := githubREST(id, origin, config, transport)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, query, hasQuery := strings.Cut(r.RequestURI, "?")
 		if strings.HasPrefix(path, "/model/") {
 			model.ServeHTTP(w, r)
+			return
+		}
+		if strings.HasPrefix(path, "/repos/") {
+			github.ServeHTTP(w, r)
 			return
 		}
 		status := http.StatusForbidden
