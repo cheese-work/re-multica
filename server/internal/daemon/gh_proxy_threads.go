@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
 // Resolve nodes with the SAME single-repository token the run can obtain for
@@ -27,40 +30,58 @@ func (d *Daemon) reviewThreadAuth(ctx context.Context, bearer string, task activ
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	// The claim already supplies this run's repository scope, including
+	// workspace repos when the claim uses workspace defaults.
 	d.mu.Lock()
-	repos := map[string]bool{}
+	var repos []string
 	if ws := d.workspaces[task.WorkspaceID]; ws != nil {
-		for repo := range ws.allowedRepoURLs {
-			repos[repo] = true
-		}
-		for repo := range ws.taskRepoURLs {
-			repos[repo] = true
+		for repo := range ws.taskRepoRefs[task.TaskID] {
+			repos = append(repos, repo)
 		}
 	}
 	d.mu.Unlock()
-	for repo := range repos {
+
+	failures := make(map[string]int)
+	for _, repo := range repos {
+		if ctx.Err() != nil {
+			break
+		}
 		auth, active := d.resolveGHAuthForBearer(ctx, bearer, task, ghAuthRequest{RepoURL: repo})
 		if !active {
 			return ghAuthResponse{}, false
 		}
 		if auth.Mode != "bot" || auth.Token == "" {
+			failures["token_unavailable"]++
 			continue
 		}
-		if reviewThreadsInRepo(ctx, auth.Token, repo, ids) && d.isActiveRepoCheckoutTask(bearer, task.TaskID) {
+		if failure := reviewThreadLookupFailure(ctx, auth.Token, repo, ids); failure != "" {
+			failures[failure]++
+			continue
+		}
+		if ctx.Err() == nil && d.isActiveRepoCheckoutTask(bearer, task.TaskID) {
 			return auth, true
 		}
+		break
 	}
+	d.logger.Info("gh auth proxy: review thread repository lookup failed",
+		"task_id", task.TaskID,
+		"candidate_count", len(repos),
+		"failures", failures,
+		"context_error", ctx.Err(),
+	)
 	return ghAuthResponse{}, false
 }
 
-func reviewThreadsInRepo(ctx context.Context, token, repo string, ids []string) bool {
+// Return a diagnostic code on failure. GitHub bodies, URLs, and transport
+// errors can contain sensitive data and must not reach the lookup log.
+func reviewThreadLookupFailure(ctx context.Context, token, repo string, ids []string) string {
 	body, _ := json.Marshal(map[string]any{
 		"query":     `query($ids:[ID!]!){nodes(ids:$ids){__typename ... on PullRequestReviewThread{pullRequest{repository{nameWithOwner}}}}}`,
 		"variables": map[string]any{"ids": ids},
 	})
 	req, err := http.NewRequestWithContext(ctx, "POST", "https://api.github.com/graphql", bytes.NewReader(body))
 	if err != nil {
-		return false
+		return "request_error"
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
@@ -68,11 +89,11 @@ func reviewThreadsInRepo(ctx context.Context, token, repo string, ids []string) 
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false
+		return "transport_error"
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false
+		return fmt.Sprintf("http_%d", resp.StatusCode)
 	}
 	var result struct {
 		Errors []json.RawMessage `json:"errors"`
@@ -87,13 +108,22 @@ func reviewThreadsInRepo(ctx context.Context, token, repo string, ids []string) 
 			} `json:"nodes"`
 		} `json:"data"`
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil || len(result.Errors) > 0 || len(result.Data.Nodes) != len(ids) {
-		return false
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&result) != nil {
+		return "invalid_response"
+	}
+	if len(result.Errors) > 0 {
+		return "graphql_errors"
+	}
+	if len(result.Data.Nodes) != len(ids) {
+		return "incomplete_response"
 	}
 	for _, node := range result.Data.Nodes {
-		if node == nil || node.Type != "PullRequestReviewThread" || !strings.EqualFold(repoIdentity("https://github.com/"+node.PullRequest.Repository.Name), repoIdentity(repo)) {
-			return false
+		if node == nil || node.Type != "PullRequestReviewThread" {
+			return "review_thread_unavailable"
+		}
+		if !strings.EqualFold(repocache.RepositoryIdentity("https://github.com/"+node.PullRequest.Repository.Name), repocache.RepositoryIdentity(repo)) {
+			return "repository_mismatch"
 		}
 	}
-	return true
+	return ""
 }

@@ -1,7 +1,5 @@
 # Place properties in Numbers
 
-[Source screen doc](https://doop.congvc.dev/c/mRAnnjvGod?frame=Ezw5AwuxkO)
-
 ## Purpose
 
 A Numbers room manager with connector rights places verified properties in the private room and links each to an app.

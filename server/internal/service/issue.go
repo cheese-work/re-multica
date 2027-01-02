@@ -76,6 +76,7 @@ type IssueCreateParams struct {
 	ProjectID     pgtype.UUID
 	StartDate     pgtype.Date
 	DueDate       pgtype.Date
+	DueTime       time.Time
 	OriginType    pgtype.Text
 	OriginID      pgtype.UUID
 	AttachmentIDs []pgtype.UUID
@@ -531,6 +532,18 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		return IssueCreateResult{}, classifyIssueNumberCollision(fmt.Errorf("create issue: %w", err), issueNumber)
 	}
 
+	if p.DueDate.Valid {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO issue_deadline (issue_id,workspace_id,due_time,basis,member_set)
+VALUES ($1,$2,($3::timestamptz AT TIME ZONE 'UTC')::time,'',$4 OR ($3 IS NULL AND EXISTS (
+    SELECT 1 FROM agent_task_queue t WHERE t.id=$5 AND t.context->>'workspace_id'=$2::uuid::text
+      AND t.context->>'type'='quick_create' AND t.context->>'due_date'=$6::date::text
+)))`, issue.ID, issue.WorkspaceID, pgtype.Timestamptz{Time: p.DueTime, Valid: !p.DueTime.IsZero()},
+			p.CreatorType != "agent", p.OriginID, p.DueDate); err != nil {
+			return IssueCreateResult{}, fmt.Errorf("store issue deadline time: %w", err)
+		}
+	}
+
 	for _, blockerID := range p.BlockedBy {
 		if err = AddIssueBlocker(ctx, qtx, p.WorkspaceID, issue.ID, blockerID, p.CreatorType, p.CreatorID); err != nil {
 			return IssueCreateResult{}, err
@@ -623,6 +636,7 @@ func (s *IssueService) createOnce(ctx context.Context, p IssueCreateParams, opts
 		// task. Inserting both rows through qtx makes the unique-index winner
 		// deterministic: any observer that can discover the committed issue also
 		// sees the inert deferred task and must merge into it.
+		//txconn:ignore a deferred task is created without the broadcast that would use the pool
 		assignedTask, err = s.TaskService.createDeferredChannelIssueTaskWithQueries(ctx, qtx, issue, opts.AssignedAgentRunFireAt)
 		if reason, _ := AdmissionReason(err); err != nil && reason != dispatch.ReasonWorkspaceStopped {
 			return IssueCreateResult{}, fmt.Errorf("create deferred channel issue task: %w", err)

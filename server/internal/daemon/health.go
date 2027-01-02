@@ -17,6 +17,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/daemon/controlauth"
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
 	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -1030,6 +1031,7 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		var gitIdentity *repocache.GitIdentityConfig
+		var identityGuidance string
 		if effectiveGitMode == "bot" && managedToken != nil {
 			// A cold checkout may already have exhausted the token retries
 			// during cache sync, even if Git could clone without the token.
@@ -1101,6 +1103,13 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 					GitHubRepo:          tokenResp.Repo,
 					CredentialHelperURL: credHelperURL,
 					CoAuthorTrailer:     trailer,
+				}
+				if repocache.IsTevoGitHubRepository(req.URL) {
+					const name, email = "Tevo Studio", "automation@tevo-studio.invalid"
+					gitIdentity.AuthorName, gitIdentity.AuthorEmail = name, email
+					gitIdentity.CommitterName, gitIdentity.CommitterEmail = name, email
+					gitIdentity.CoAuthorTrailer = repocache.CoAuthorTrailerNone
+					identityGuidance = execenv.TevoGitIdentityGuidance
 				}
 			} else if isCrossUserUnconnectedTrigger(activeTask) {
 				// Hard security guard (MUL-10855): in Managed Bot mode, never
@@ -1175,7 +1184,10 @@ func (d *Daemon) repoCheckoutHandler() http.HandlerFunc {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
+		json.NewEncoder(w).Encode(struct {
+			*repocache.WorktreeResult
+			IdentityGuidance string `json:"identity_guidance,omitempty"`
+		}{result, identityGuidance})
 	}
 }
 

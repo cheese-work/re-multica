@@ -55,6 +55,7 @@ func rewritePayloadStruct(p *Payload, fn func(text string, maxRunes int) string)
 	}
 	apply(&p.HoldsStep, MaxTitleRunes)
 	apply(&p.Text, 0)
+	apply(&p.ConceptDecisionURL, 2048)
 	if p.Details != nil {
 		for _, field := range p.Details.Fields() {
 			apply(field.Value, MaxDescriptionRunes)

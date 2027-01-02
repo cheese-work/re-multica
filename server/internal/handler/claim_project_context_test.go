@@ -379,8 +379,7 @@ func (f failQueryDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.
 // instructions at all.
 //
 // A transient read failure must instead produce NO claim payload and preserve
-// the task for the stale-dispatched reclaim — cancelling would destroy a valid
-// task over a momentary DB error.
+// the task for delayed redelivery after a momentary DB error.
 func TestBuildClaimedTaskResponse_SourceLoadFailure_PreservesTaskAndEmitsNoContext(t *testing.T) {
 	if testHandler == nil || testPool == nil {
 		t.Skip("database not available")
@@ -425,20 +424,16 @@ func TestBuildClaimedTaskResponse_SourceLoadFailure_PreservesTaskAndEmitsNoConte
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			taskID := dbfx.Task(t, agentID, tc.cols)
-			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'dispatched' WHERE id = $1`, taskID)
-
-			task := db.AgentTaskQueue{
-				ID:        parseUUID(taskID),
-				AgentID:   parseUUID(agentID),
-				RuntimeID: parseUUID(runtimeID),
-				Status:    "dispatched",
+			claim := func() db.AgentTaskQueue {
+				t.Helper()
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status='dispatched', dispatched_at=clock_timestamp(), not_before=NULL WHERE id=$1`, taskID)
+				task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(taskID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return task
 			}
-			if issueRef, ok := tc.cols["issue_id"].(string); ok {
-				task.IssueID = parseUUID(issueRef)
-			}
-			if chatRef, ok := tc.cols["chat_session_id"].(string); ok {
-				task.ChatSessionID = parseUUID(chatRef)
-			}
+			task := claim()
 
 			brokenHandler := *testHandler
 			brokenHandler.Queries = db.New(failQueryDBTX{
@@ -475,12 +470,28 @@ func TestBuildClaimedTaskResponse_SourceLoadFailure_PreservesTaskAndEmitsNoConte
 					resp.ProjectID, len(resp.ProjectResources), len(resp.Repos))
 			}
 
-			// A transient failure preserves the task for the reclaim path.
-			var status string
-			dbfx.QueryRow(t, `SELECT status FROM agent_task_queue WHERE id = $1`, taskID).Scan(&status)
-			if status != "dispatched" {
-				t.Errorf("task status = %q, want it preserved as dispatched for reclaim", status)
+			checkDelay := func(seconds int) {
+				t.Helper()
+				var status string
+				var delayed bool
+				dbfx.QueryRow(t, `SELECT status, COALESCE(not_before > now()+make_interval(secs => $2::double precision), false)
+					FROM agent_task_queue WHERE id=$1`, taskID, seconds).Scan(&status, &delayed)
+				if status != "queued" || !delayed {
+					t.Fatalf("task status=%s delay > %ds=%t, want queued with backoff", status, seconds, delayed)
+				}
 			}
+			checkDelay(10)
+
+			// A second dispatch after the hold expires still gets a longer
+			// delay, including when source loading has exhausted its context.
+			task = claim()
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			failure = brokenHandler.rejectClaimSourceLoad(ctx, &task, context.Canceled, tc.name, "")
+			if !failure.settled {
+				t.Fatal("cancelled request context prevented delayed redelivery")
+			}
+			checkDelay(25)
 		})
 	}
 }

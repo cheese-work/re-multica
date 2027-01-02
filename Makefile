@@ -4,6 +4,9 @@ MAIN_ENV_FILE ?= .env
 WORKTREE_ENV_FILE ?= .env.worktree
 ENV_FILE ?= $(if $(wildcard $(MAIN_ENV_FILE)),$(MAIN_ENV_FILE),$(if $(wildcard $(WORKTREE_ENV_FILE)),$(WORKTREE_ENV_FILE),$(MAIN_ENV_FILE)))
 
+# Capture the caller's override before the env file and development defaults.
+check check-main check-worktree: export DATABASE_URL := $(DATABASE_URL)
+
 ifneq ($(wildcard $(ENV_FILE)),)
 include $(ENV_FILE)
 endif

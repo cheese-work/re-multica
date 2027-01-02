@@ -23,10 +23,12 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 	owner, email := newTwoFactorUser(t)
 	ownerKey, _ := enrollPasskey(t, owner, email)
 	admin, _ := newTwoFactorUser(t)
+	member, _ := newTwoFactorUser(t)
 	workspace := dbfx.Workspace(t, "Repo approval", "repo-approval-"+uuid.NewString())
 	f := testutil.New(testPool, workspace, owner)
 	f.Member(t, workspace, owner, "owner")
 	f.Member(t, workspace, admin, "admin")
+	f.Member(t, workspace, member, "member")
 	runtime := f.Runtime(t, "Repo approval runtime")
 	agent := f.Agent(t, "Repo approval requester", runtime)
 	issue := f.Issue(t, "Request a repository")
@@ -75,6 +77,27 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 			map[string]any{"ceremony": proof.Ceremony, "credential": proof.Credential})
 	}
 
+	locate := func(userID string) *testutil.Response {
+		r := request(userID, "browser", true, nil)
+		r.URL.RawQuery = "issue_id=" + issue
+		return testutil.Call(t, testHandler.ListConfigApprovals, r)
+	}
+	var locators []configApprovalLocator
+	locate(owner).Want(http.StatusOK).JSON(&locators)
+	if len(locators) != 1 || locators[0].ID != id || locators[0].SourceID != comment {
+		t.Fatalf("owner repository locators = %+v", locators)
+	}
+	locate(admin).Want(http.StatusOK)
+	if preview := call(testHandler.GetConfigApproval, admin, "admin-browser", true, nil).Want(http.StatusOK).Map(); len(preview) != 3 || preview["changes"] != nil || preview["can_decide"] != nil || preview["status"] != "pending" || preview["id"] != id {
+		t.Fatalf("admin preview should only expose id and status: %+v", preview)
+	}
+	preview := func() map[string]any {
+		return call(testHandler.GetConfigApproval, owner, "owner-browser", true, nil).Want(http.StatusOK).Map()
+	}
+	if got := preview(); got["operation"] != workspaceRepoAddOperation || got["can_decide"] != true || got["expires_at"] == nil {
+		t.Fatalf("unexpected repository preview: %+v", got)
+	}
+
 	begin(owner, "owner-browser", false).Want(http.StatusForbidden)
 	begin(admin, "admin-browser", true).Want(http.StatusForbidden)
 	var ceremony passkeyCeremony
@@ -114,6 +137,28 @@ func TestRepoAddApprovalPasskeyBinding(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `UPDATE workspace SET repos = '[{"url":"https://github.com/example/existing"}]' WHERE id = $1`, workspace); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("owner sees a stale preview without decision actions", func(t *testing.T) {
+		got := testutil.Call(t, testHandler.GetConfigApproval, request(owner, "owner-browser", true, nil)).Want(http.StatusOK).Map()
+		if got["status"] != "stale" || got["can_decide"] != false || got["changes"] == nil {
+			t.Fatalf("repository revision moved but the owner preview is incorrect: %+v", got)
+		}
+	})
+	t.Run("member sees stale status without waiting details", func(t *testing.T) {
+		got := testutil.Call(t, testHandler.GetConfigApproval, request(member, "member-browser", true, nil)).Want(http.StatusOK).Map()
+		if got["status"] != "stale" || len(got) != 2 {
+			t.Fatalf("stale member preview should expose only the id and status: %+v", got)
+		}
+	})
+	t.Run("reminder rejects a stale request without notifying the owner", func(t *testing.T) {
+		testutil.Call(t, testHandler.RemindConfigApproval, request(member, "member-browser", true, nil)).Want(http.StatusConflict)
+		var count int
+		dbfx.QueryRow(t, `SELECT count(*) FROM inbox_item
+			WHERE title = 'Configuration approval reminder' AND details->>'proposal_id' = $1`, id).Scan(&count)
+		if count != 0 {
+			t.Fatalf("stale request generated %d reminders", count)
+		}
+	})
+
 	begin(owner, "owner-browser", true).Want(http.StatusConflict)
 	apply(owner, "owner-browser", true, proof).Want(http.StatusConflict)
 	if _, err := testPool.Exec(ctx, `UPDATE workspace SET repos = '[{"url":"https://github.com/example/existing",

@@ -3,6 +3,7 @@ package agentinvoke
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -13,6 +14,7 @@ import (
 )
 
 // Allowed is the shared invocation decision for request and queue-write gates.
+// It fails closed: a check that could not be completed is a refusal.
 func Allowed(ctx context.Context, q *db.Queries, agent db.Agent, actorType, actorID, originatorUserID, workspaceID string) bool {
 	allowed, err := Decide(ctx, q, agent, actorType, actorID, originatorUserID, workspaceID)
 	return err == nil && allowed
@@ -51,7 +53,7 @@ func decide(ctx context.Context, q *db.Queries, agent db.Agent, effectiveUser, w
 			return false, nil
 		}
 		if err != nil {
-			return false, err
+			return false, fmt.Errorf("load member: %w", err)
 		}
 		// Guests never run agents (MUL-9420), not even one they owned
 		// before becoming a guest.
@@ -74,7 +76,7 @@ func decide(ctx context.Context, q *db.Queries, agent db.Agent, effectiveUser, w
 
 	targets, err := q.ListAgentInvocationTargets(ctx, agent.ID)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("list invocation targets: %w", err)
 	}
 
 	// Agents and system triggers are workspace-internal principals: a

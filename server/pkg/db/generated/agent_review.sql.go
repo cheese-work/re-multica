@@ -26,7 +26,7 @@ func (q *Queries) DeleteAgentReviewPass(ctx context.Context, arg DeleteAgentRevi
 }
 
 const getAgentReviewPass = `-- name: GetAgentReviewPass :one
-SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
+SELECT workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref FROM agent_review_pass WHERE workspace_id = $1 AND pull_request_id = $2
 `
 
 type GetAgentReviewPassParams struct {
@@ -53,12 +53,13 @@ func (q *Queries) GetAgentReviewPass(ctx context.Context, arg GetAgentReviewPass
 		&i.LastStatusKey,
 		&i.RetryAttempts,
 		&i.Generation,
+		&i.BaseRef,
 	)
 	return i, err
 }
 
 const listAgentReviewRetries = `-- name: ListAgentReviewRetries :many
-SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision FROM github_pull_request p
+SELECT p.id, p.workspace_id, p.installation_id, p.repo_owner, p.repo_name, p.pr_number, p.title, p.state, p.html_url, p.branch, p.author_login, p.author_avatar_url, p.merged_at, p.closed_at, p.pr_created_at, p.pr_updated_at, p.created_at, p.updated_at, p.head_sha, p.mergeable_state, p.additions, p.deletions, p.changed_files, p.api_mergeable, p.api_merge_state_status, p.checks_rollup_state, p.snapshot_head_sha, p.snapshot_fetched_at, p.local_reporter_id, p.local_merged_head_sha, p.deployments, p.delivery_class, p.delivery_class_attempted_at, p.queue_state, p.dequeue_reason, p.review_decision, p.base_ref FROM github_pull_request p
 JOIN agent_review_pass r ON r.pull_request_id = p.id AND r.workspace_id = p.workspace_id
 WHERE p.state = 'open' AND r.retry_at <= now()
 ORDER BY r.retry_at, p.id LIMIT 50
@@ -102,12 +103,15 @@ func (q *Queries) ListAgentReviewRetries(ctx context.Context) ([]GithubPullReque
 			&i.ChecksRollupState,
 			&i.SnapshotHeadSha,
 			&i.SnapshotFetchedAt,
+			&i.LocalReporterID,
+			&i.LocalMergedHeadSha,
 			&i.Deployments,
 			&i.DeliveryClass,
 			&i.DeliveryClassAttemptedAt,
 			&i.QueueState,
 			&i.DequeueReason,
 			&i.ReviewDecision,
+			&i.BaseRef,
 		); err != nil {
 			return nil, err
 		}
@@ -141,20 +145,32 @@ WITH linked_issues AS (
         AND (input.author = a.name || ' (Multica)'
             OR (length(input.author) > length(a.name) + length(' () (Multica)')
                 AND right(input.author, length(a.name) + length(' () (Multica)')) = ' (' || a.name || ') (Multica)'))
+), candidates AS (
+    SELECT n.commit_index, n.canonical_author, t.id, t.runtime_id,
+        COALESCE(t.issue_id IN (SELECT id FROM author_issues), false) AS linked,
+        t.completed_at IS NOT NULL OR t.status = 'running' AS established,
+        bool_or(t.issue_id IN (SELECT id FROM author_issues)) OVER same_commit AS has_linked,
+        bool_or(t.started_at < n.authored_at + interval '1 second') OVER same_commit AS covers_author_time,
+        bool_or(t.completed_at IS NULL OR t.completed_at >= n.committed_at) OVER same_commit AS covers_commit_time
+    FROM names n
+    JOIN agent_task_queue t ON t.agent_id = n.id
+        -- Git records whole seconds. A start later within the same second may match.
+        AND t.started_at < n.committed_at + interval '1 second'
+        AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
+    LEFT JOIN issue run_issue ON run_issue.id = t.issue_id AND run_issue.workspace_id = $2
+    WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
+        AND (t.issue_id IS NULL OR run_issue.id IS NOT NULL)
+    WINDOW same_commit AS (PARTITION BY n.commit_index)
 )
-SELECT DISTINCT n.commit_index::bigint AS commit_index, n.canonical_author,
+SELECT DISTINCT c.commit_index::bigint AS commit_index, c.canonical_author,
     -- A non-running task with no end time cannot establish a lab.
-    CASE WHEN t.completed_at IS NOT NULL OR t.status = 'running'
-         THEN COALESCE(r.provider, '') ELSE '' END::text AS provider
-FROM names n
-JOIN agent_task_queue t ON t.agent_id = n.id
-    AND t.issue_id IN (SELECT id FROM author_issues)
-    -- Git records whole seconds. A start later within the same second may match.
-    AND t.started_at IS NOT NULL
-    AND t.started_at < n.committed_at + interval '1 second'
-    AND (t.completed_at IS NULL OR t.completed_at >= n.authored_at)
-LEFT JOIN agent_runtime r ON r.id = t.runtime_id
-WHERE n.matches = 1 AND n.authored_at <= n.committed_at AND n.committed_at <= now()
+    CASE WHEN c.established THEN COALESCE(r.provider, '') ELSE '' END::text AS provider,
+    CASE WHEN c.linked THEN COALESCE(receipt.receipt->>'model', '') ELSE '' END::text AS model,
+    (NOT c.linked)::bool AS workspace_fallback
+FROM candidates c
+LEFT JOIN agent_runtime r ON r.id = c.runtime_id AND r.workspace_id = $2
+LEFT JOIN task_context_receipt receipt ON c.linked AND receipt.task_id = c.id AND receipt.workspace_id = $2
+WHERE c.linked OR (c.has_linked IS NOT TRUE AND c.covers_author_time AND c.covers_commit_time)
 `
 
 type ListPullRequestAuthorProvidersParams struct {
@@ -166,11 +182,15 @@ type ListPullRequestAuthorProvidersParams struct {
 }
 
 type ListPullRequestAuthorProvidersRow struct {
-	CommitIndex     int64  `json:"commit_index"`
-	CanonicalAuthor string `json:"canonical_author"`
-	Provider        string `json:"provider"`
+	CommitIndex       int64  `json:"commit_index"`
+	CanonicalAuthor   string `json:"canonical_author"`
+	Provider          string `json:"provider"`
+	Model             string `json:"model"`
+	WorkspaceFallback bool   `json:"workspace_fallback"`
 }
 
+// When no linked run matches, retain every overlapping run so an amend,
+// cherry-pick or rebase cannot hide conflicting author-time evidence.
 func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPullRequestAuthorProvidersParams) ([]ListPullRequestAuthorProvidersRow, error) {
 	rows, err := q.db.Query(ctx, listPullRequestAuthorProviders,
 		arg.PullRequestID,
@@ -186,7 +206,13 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 	items := []ListPullRequestAuthorProvidersRow{}
 	for rows.Next() {
 		var i ListPullRequestAuthorProvidersRow
-		if err := rows.Scan(&i.CommitIndex, &i.CanonicalAuthor, &i.Provider); err != nil {
+		if err := rows.Scan(
+			&i.CommitIndex,
+			&i.CanonicalAuthor,
+			&i.Provider,
+			&i.Model,
+			&i.WorkspaceFallback,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -199,14 +225,14 @@ func (q *Queries) ListPullRequestAuthorProviders(ctx context.Context, arg ListPu
 
 const upsertAgentReviewPass = `-- name: UpsertAgentReviewPass :one
 INSERT INTO agent_review_pass (
-    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10)
+    workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, clean_session_reason, base_ref
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], $10, $11)
 ON CONFLICT (workspace_id, pull_request_id) DO UPDATE SET (issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels,
-    created_at, retry_at, clean_session_reason) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
-    EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason),
+    created_at, retry_at, clean_session_reason, base_ref) = (EXCLUDED.issue_id, EXCLUDED.task_id, EXCLUDED.reviewer_agent_id, EXCLUDED.reviewer_lab,
+    EXCLUDED.head_sha, EXCLUDED.base_sha, EXCLUDED.labels, now(), now(), EXCLUDED.clean_session_reason, EXCLUDED.base_ref),
     -- A new PASS is posted afresh, even if the last status looked the same.
     last_status_key = '', retry_attempts = 0, generation = agent_review_pass.generation + 1
-RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation
+RETURNING workspace_id, pull_request_id, issue_id, task_id, reviewer_agent_id, reviewer_lab, head_sha, base_sha, labels, created_at, retry_at, clean_session_reason, last_status_key, retry_attempts, generation, base_ref
 `
 
 type UpsertAgentReviewPassParams struct {
@@ -220,6 +246,7 @@ type UpsertAgentReviewPassParams struct {
 	BaseSha            string      `json:"base_sha"`
 	Labels             []string    `json:"labels"`
 	CleanSessionReason string      `json:"clean_session_reason"`
+	BaseRef            string      `json:"base_ref"`
 }
 
 func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentReviewPassParams) (AgentReviewPass, error) {
@@ -234,6 +261,7 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		arg.BaseSha,
 		arg.Labels,
 		arg.CleanSessionReason,
+		arg.BaseRef,
 	)
 	var i AgentReviewPass
 	err := row.Scan(
@@ -252,6 +280,7 @@ func (q *Queries) UpsertAgentReviewPass(ctx context.Context, arg UpsertAgentRevi
 		&i.LastStatusKey,
 		&i.RetryAttempts,
 		&i.Generation,
+		&i.BaseRef,
 	)
 	return i, err
 }

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -44,6 +45,11 @@ type workflowHandoff struct {
 // applyIssueWorkflow runs the workflow rules, then the transition check on the resulting status.
 func (h *Handler) applyIssueWorkflow(ctx context.Context, prev db.Issue, params *db.UpdateIssueParams, statusExplicit, assigneeTouched, enterOnMove bool, run *db.AgentTaskQueue) (*workflowHandoff, error) {
 	hand, err := h.applyIssueWorkflowRules(ctx, prev, params, statusExplicit, assigneeTouched, enterOnMove, run)
+	target := cmp.Or(params.Status.String, prev.Status)
+	queued := target == "todo" && (params.AssigneeType.String == "agent" || params.AssigneeType.String == "squad")
+	if err == nil && (target == "in_progress" && target != prev.Status || queued && (target != prev.Status || prev.AssigneeID != params.AssigneeID)) {
+		err = h.startMilestone(ctx, prev.WorkspaceID, params.ProjectID, prev.Properties, prev.ID, target)
+	}
 	if err == nil && params.Status.Valid {
 		err = transitiongate.Check(ctx, h.Queries, prev.WorkspaceID, prev.ID, prev.Status, params.Status.String, transitiongate.DecisionKindFrom(ctx))
 		if err == nil && ctx.Value(releaseCandidatesContextKey{}) == nil && params.Status.String != prev.Status {
@@ -369,7 +375,7 @@ func (h *Handler) stopPreviousAssigneeRuns(ctx context.Context, prev, issue db.I
 	if len(tasks) == 0 {
 		return
 	}
-	actor := service.TaskCancellationActor{Type: actorType}
+	actor := service.TaskCancellationActor{Type: actorType, Source: runActionSource(ctx)}
 	if id, err := parseUUIDString(actorID); err == nil {
 		actor.ID = id
 		actor.Name = h.actorDisplayName(ctx, issue.WorkspaceID, actorType, id)

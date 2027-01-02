@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal } from "@multica/ui/icons";
+import { AlertCircle, Brain, Check, ChevronRight, CirclePause, Clock3, CornerDownRight, Loader2, MessageSquare, RotateCcw, ScrollText, Square, Terminal, TriangleAlert } from "@multica/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useWorkspaceId } from "@multica/core/hooks";
@@ -35,7 +35,11 @@ import { useLocale, useT, useTimeAgo } from "../../i18n";
 import { formatDuration } from "../../agents/components/agent-activity-hover-content";
 import { failureNeedsAction, isCancelledOutcome, runOutcomeLabel } from "../../agents/components/tabs/task-failure";
 import { TerminateTaskConfirmDialog } from "./terminate-task-confirm-dialog";
+import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
 import { SwitchQueuedAgentPicker } from "./switch-queued-agent-picker";
+import { queuedClaimReason } from "../../runtimes/components/claim-status";
+import { useQueueWaitText } from "../../runtimes/components/claim-warnings";
+import { useClaimText } from "../../runtimes/components/claim-warnings";
 import { countActiveRuntimeTasks, deriveQueuedWaitKind } from "./queued-agent-switch";
 import { TaskStatusIcon } from "./task-status-icon";
 import { useStatusLabel } from "./task-run-labels";
@@ -230,6 +234,11 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const statusText = (ended ? runOutcomeLabel(task, tAgents) : null) ?? status;
   const rawError = ended && task.error?.trim() ? redactSecrets(task.error.trim()) : "";
   const needsAction = failureNeedsAction(task);
+  const memoryRecovery = task.failure_reason === "resource_exhausted.memory"
+    ? run.memoryRetried
+      ? tAgents(($) => $.task_failure.memory_retried)
+      : tAgents(($) => $.task_failure.memory_retry_stopped)
+    : null;
   // Without a reply, how the run ended is the block's content, not metadata.
   const outcomeIsContent = showIdentity && ended;
   const active = isActiveCommentRun(task);
@@ -263,7 +272,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
   const elapsed = end !== undefined && Number.isFinite(Date.parse(start)) && Number.isFinite(end)
     ? formatDuration(start, end) : "";
   const output = !hasReply ? commentRunOutput(task) : null;
-  const latest = steps.findLast((step) => step.kind !== "text" || step.item.content?.trim());
+  const latest = steps.findLast((step) => step.kind !== "notice" && (step.kind !== "text" || step.item.content?.trim()));
   const pendingCall = lastPendingCall(steps);
   const current = pendingCall ?? latest;
   // Keep the last activity visible after a tool returns, until new progress arrives.
@@ -275,10 +284,11 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
     : t(($) => $.inline_run.waiting_response);
   const wsId = useWorkspaceId();
   const queuedSummary = useQueuedWaitSummary(wsId, task, name);
-  const summary = task.status === "queued" ? queuedSummary
+  const held = useHeldRun(task);
+  const summary = held?.label ?? (task.status === "queued" ? queuedSummary
     : task.status === "dispatched" ? t(($) => $.inline_run.starting)
     : task.status === "waiting_local_directory" ? t(($) => $.inline_run.waiting_directory)
-    : activitySummary;
+    : activitySummary);
   const showProgress = active && !hasReply;
   const activityLabel = t(($) => $.inline_run.view_activity);
   const stepLabel = steps.length > 0 ? t(($) => $.inline_run.steps, { count: steps.length }) : "";
@@ -299,7 +309,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
     <TooltipContent>{t(($) => $.inline_run.full_log)}</TooltipContent>
   </Tooltip>;
   // Before the agent session starts there is no transcript to open.
-  const hasTranscript = !PRE_RUN_STATUSES.includes(task.status);
+  const hasTranscript = !PRE_RUN_STATUSES.includes(task.status) && !held;
   const expandedSteps = expanded && (
     <div ref={state.disclosure.contentRef} id={regionId} className={cn("min-w-0 space-y-1", presentation === "quiet-row" ? "mt-1.5 ml-6" : "mt-2")}>
       {isPending && <p className="text-caption text-muted-foreground">{t(($) => $.inline_run.loading)}</p>}
@@ -413,9 +423,10 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
         </button>
         <span className={cn("shrink-0 whitespace-nowrap text-label tabular-nums text-muted-foreground", showIdentity && !active && "@max-[32rem]/run:hidden")}>{elapsed}</span>
         {task.status === "queued" && <SwitchQueuedAgentPicker task={task} issueId={task.issue_id} variant="button" compactOnNarrow={showIdentity} />}
+        {held?.mine && <HeldRunVerifyButton taskId={task.id} />}
         {hasTranscript && fullLogButton}
         {stopButton}
-        {(!hasReply || replacesFailureNotice) && ended && <Button
+        {(!hasReply || replacesFailureNotice) && ended && !run.memoryRetried && <Button
           size="xs" variant="outline" className={cn(showIdentity && "@max-[32rem]/run:size-6 @max-[32rem]/run:p-0")} disabled={retry.isPending || retry.isSuccess}
           onClick={() => retry.mutate(task.id, { onError: (error) => toast.error(
             dispatchReasonCode(error) === "invocation_not_allowed" ? t(($) => $.execution_log.retry_blocked) : t(($) => $.execution_log.retry_failed),
@@ -425,6 +436,7 @@ function InlineCommentRunBody({ run, className, viewState, showIdentity = false,
       </div>
       <div className={cn(showIdentity && "pl-8")}>
         {replyTo}
+        {memoryRecovery && <p className="text-label text-muted-foreground">{memoryRecovery}</p>}
         {output && <div className="mt-2 text-body" data-find-unit={runOutputKey(task.id)}><ReadonlyContent content={redactSecrets(output)} /></div>}
         {needsAction && rawError && <TruncatedTooltip content={rawError} focusable>
           <p
@@ -447,6 +459,8 @@ const PRE_RUN_STATUSES: AgentTask["status"][] = ["queued", "dispatched", "waitin
  */
 function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): string {
   const { t } = useT("issues");
+  const claimText = useClaimText();
+  const queueWaitText = useQueueWaitText();
   const isQueued = task.status === "queued";
   const { data: agents } = useQuery({ ...agentListOptions(wsId), enabled: false });
   const { data: runtimes } = useQuery({ ...runtimeListOptions(wsId), enabled: false });
@@ -455,25 +469,32 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
 
   return useMemo(() => {
     if (!isQueued) return t(($) => $.inline_run.queued);
-    if (task.provider_wait_reason) return task.provider_wait_reason;
+    if (task.queue_wait) return claimText(($) => $.claim_pause.waiting, { reason: queueWaitText(task.queue_wait) });
     const agent = agents?.find((a) => a.id === task.agent_id);
-    const runtime = agent ? (runtimes?.find((r) => r.id === agent.runtime_id) ?? null) : null;
+    const runtime = runtimes?.find((r) => r.id === (task.runtime_id || agent?.runtime_id));
     const presence =
       agent && snapshot
         ? deriveAgentPresenceDetail({
             agent,
-            runtime,
+            runtime: runtime ?? null,
             tasks: snapshot.filter((entry) => entry.agent_id === agent.id),
             now: Date.now(),
           })
         : null;
     const runtimeActiveCount =
       runtime && snapshot ? (countActiveRuntimeTasks(snapshot).get(runtime.id) ?? 0) : 0;
+    const reason = queuedClaimReason(task, runtime, runtimeActiveCount);
+    if (reason && reason !== "unknown") {
+      const label = claimText(($) => $.claim_pause.reason[reason]);
+      return claimText(($) => $.claim_pause.waiting, {
+        reason: task.provider_wait_reason ? `${label} · ${task.provider_wait_reason}` : label,
+      });
+    }
     const waitKind = deriveQueuedWaitKind({
       task,
       presence,
       issueTasks,
-      runtime,
+      runtime: runtime ?? null,
       runtimeActiveCount,
     });
     switch (waitKind) {
@@ -490,9 +511,11 @@ function useQueuedWaitSummary(wsId: string, task: AgentTask, name: string): stri
       case "agent_busy":
         return t(($) => $.inline_run.queued_agent_busy, { name });
       default:
-        return t(($) => $.inline_run.queued);
+        return reason
+          ? claimText(($) => $.claim_pause.waiting, { reason: claimText(($) => $.claim_pause.reason[reason]) })
+          : t(($) => $.inline_run.queued);
     }
-  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t]);
+  }, [isQueued, agents, runtimes, snapshot, issueTasks, task, name, t, claimText, queueWaitText]);
 }
 
 const NO_STEERS: readonly DeliveredSteer[] = [];
@@ -553,7 +576,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const pending = call && live && !row.result;
   const detailsHidden = call && callDetailsHidden(row);
   const error = !grouped && !call && row.kind === "error";
-  const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : AlertCircle;
+  const Icon = grouped || call ? Terminal : row.kind === "text" ? MessageSquare : row.kind === "thinking" ? Brain : row.kind === "notice" ? TriangleAlert : AlertCircle;
   const previewCall = grouped ? row.steps[0] : call ? row : undefined;
   const toolSummary = previewCall
     ? redactSecrets(traceToolArgSummary(previewCall.call?.input, { formatText }) || (previewCall.result ? traceEventSummary(previewCall.result, { formatText }) : ""))
@@ -561,7 +584,7 @@ function InlineStep({ row, live, formatText }: { row: TraceRow; live: boolean; f
   const summary = call
     ? toolSummary || row.tool
     : grouped ? toolSummary ? `${row.tool} · ${toolSummary}` : row.tool
-    : row.kind === "text" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
+    : row.kind === "text" || row.kind === "notice" ? traceEventSummary({ ...row.item, content: redactSecrets(formatText(row.item.content ?? "")) }) || t(($) => $.inline_run.message)
     : row.kind === "thinking" ? thinkingPreview(row.item.content, formatText) || t(($) => $.inline_run.thinking)
     : t(($) => $.inline_run.error);
   const tooltip = call && toolSummary ? `${row.tool} · ${toolSummary}` : summary;

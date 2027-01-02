@@ -207,7 +207,7 @@ Le serveur peut repérer les tâches **In progress** ou **Cheese Decision** que 
 
 - La vérification lance d'abord une exécution de l'agent assigné ou du chef de squad, invité à continuer, ajouter un réveil, poser une carte de question ou changer le statut.
 - Une tâche toujours arrêtée ensuite, ou sans agent à lancer, reçoit le label **Stopped (auto)**. Les cartes du tableau et les lignes de liste l'affichent même quand les labels sont masqués. Il est retiré dès que la tâche avance de nouveau.
-- Une même tâche est réveillée au plus une fois par jour, et personne ne reçoit de notification.
+- Une même tâche est réveillée au plus une fois par jour. Si une tâche en cours est assignée à un agent et que sa dernière exécution a été annulée, la vérification applique le label **Stopped (auto)** sans attendre six heures ni lancer une autre exécution. La surveillance envoie une seule alerte dans la boîte de réception des responsables de l’espace de travail.
 
 Quand `stopped_issue_check` est activé, une exécution terminée ou en échec qui ne peut plus être relancée automatiquement peut réveiller immédiatement l’assigné une seule fois si aucune suite n’est prévue.
 

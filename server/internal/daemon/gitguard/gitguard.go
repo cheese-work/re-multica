@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -73,13 +74,34 @@ func Command(dir string, opts Options, args ...string) (cmd *exec.Cmd, finish fu
 	if err != nil {
 		return nil, nil, err
 	}
+	return command(repo, opts, args)
+}
+
+// ReadSubmoduleGitDir prepares a read-only command on detached Git metadata
+// inside a run's checkout. The caller supplies a directory it has already
+// checked is inside that checkout. There is no separate common directory.
+func ReadSubmoduleGitDir(dir string, opts Options, args ...string) (*exec.Cmd, func() error, error) {
+	// Only object and configuration queries need to inspect detached metadata.
+	if len(args) == 0 || (args[0] != "rev-parse" && args[0] != "ls-tree" &&
+		!(args[0] == "config" && len(args) == 5 && strings.HasPrefix(args[1], "--blob=") &&
+			args[2] == "--null" && args[3] == "--get-regexp") &&
+		!slices.Equal(args, []string{"config", "--local", "--get", "remote.origin.url"})) {
+		return nil, nil, refuse("unsupported read of submodule Git directory")
+	}
+	if err := CheckRepository(dir); err != nil {
+		return nil, nil, err
+	}
+	return command(Repo{WorkTree: dir, GitDir: dir, CommonDir: dir}, opts, args)
+}
+
+func command(repo Repo, opts Options, args []string) (cmd *exec.Cmd, finish func() error, err error) {
 	if opts.RequireLinked && !repo.Linked {
-		return nil, nil, refuse("%s is no longer a linked worktree", dir)
+		return nil, nil, refuse("%s is no longer a linked worktree", repo.WorkTree)
 	}
 	trusted := false
 	if repo.Linked && opts.TrustCommonDir != nil {
 		if trusted = opts.TrustCommonDir(repo.CommonDir); !trusted {
-			return nil, nil, refuse("%s belongs to an unknown repository at %s", dir, repo.CommonDir)
+			return nil, nil, refuse("%s belongs to an unknown repository at %s", repo.WorkTree, repo.CommonDir)
 		}
 	}
 	if err := repo.checkLinks(); err != nil {

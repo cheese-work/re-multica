@@ -176,7 +176,31 @@ func attachmentURLModeFromRequest(r *http.Request) attachmentURLMode {
 }
 
 func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) AttachmentResponse {
+	return h.attachmentToResponseWithProjectChat(a, mode, false)
+}
+
+func (h *Handler) attachmentToResponseForContext(ctx context.Context, a db.Attachment, mode attachmentURLMode) AttachmentResponse {
+	projectChat, err := h.isProjectMainChatAttachment(ctx, a)
+	if err != nil {
+		// Fail closed: keep project-chat-safe proxy URLs rather than minting a
+		// direct storage or CDN URL when session classification fails.
+		projectChat = true
+	}
+	return h.attachmentToResponseWithProjectChat(a, mode, projectChat)
+}
+
+func (h *Handler) attachmentToResponseWithProjectChat(a db.Attachment, mode attachmentURLMode, projectChat bool) AttachmentResponse {
 	id := uuidToString(a.ID)
+	relPath := util.AttachmentDownloadPath(id)
+	markdownURL := h.buildMarkdownURL(a, id)
+	if projectChat {
+		publicURL := strings.TrimRight(h.cfg.PublicURL, "/")
+		if publicURL != "" {
+			markdownURL = publicURL + relPath
+		} else {
+			markdownURL = relPath
+		}
+	}
 	resp := AttachmentResponse{
 		ID:           id,
 		WorkspaceID:  uuidToString(a.WorkspaceID),
@@ -184,8 +208,8 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 		UploaderID:   uuidToString(a.UploaderID),
 		Filename:     a.Filename,
 		URL:          a.Url,
-		DownloadURL:  util.AttachmentDownloadPath(id),
-		MarkdownURL:  h.buildMarkdownURL(a, id),
+		DownloadURL:  relPath,
+		MarkdownURL:  markdownURL,
 		ThumbnailURL: h.attachmentThumbnailURL(a, id),
 		ContentType:  a.ContentType,
 		SizeBytes:    a.SizeBytes,
@@ -198,13 +222,15 @@ func (h *Handler) attachmentToResponse(a db.Attachment, mode attachmentURLMode) 
 	if store, ok := h.Storage.(*storage.S3Storage); ok {
 		_, local = store.LocalURLKey(a.Url)
 	}
-	if a.DocID.Valid || (local && attachmentIsBound(a)) {
+	if projectChat || a.DocID.Valid || (local && attachmentIsBound(a)) {
 		resp.URL = resp.MarkdownURL
 	}
 	// Only CloudFront mode overrides the stable path here; the presign and proxy
 	// modes already leave DownloadURL as the stable path and resolve it at
-	// download time, so stable mode is a no-op for them.
-	if !a.DocID.Valid && h.CFSigner != nil && mode != attachmentURLModeStable {
+	// download time, so stable mode is a no-op for them. Project-chat files
+	// stay on the stable server-checked path so revocation takes effect
+	// immediately instead of waiting for a signed CDN URL to expire.
+	if !projectChat && !a.DocID.Valid && h.CFSigner != nil && mode != attachmentURLModeStable {
 		resp.DownloadURL = h.CFSigner.SignedURL(a.Url, time.Now().Add(h.attachmentDownloadURLTTL()))
 	}
 	if a.Width.Valid && a.Height.Valid {
@@ -403,9 +429,23 @@ func (h *Handler) groupChatMessageAttachments(ctx context.Context, workspaceID s
 		return nil
 	}
 	grouped := make(map[string][]AttachmentResponse, len(messageIDs))
+	projectChatBySession := make(map[pgtype.UUID]bool)
 	for _, a := range attachments {
 		mid := uuidToString(a.ChatMessageID)
-		grouped[mid] = append(grouped[mid], h.attachmentToResponse(a, attachmentURLModeSigned))
+		projectChat := false
+		if a.ChatSessionID.Valid {
+			cached, seen := projectChatBySession[a.ChatSessionID]
+			if !seen {
+				var checkErr error
+				cached, checkErr = h.isProjectMainChatAttachment(ctx, a)
+				if checkErr != nil {
+					cached = true
+				}
+				projectChatBySession[a.ChatSessionID] = cached
+			}
+			projectChat = cached
+		}
+		grouped[mid] = append(grouped[mid], h.attachmentToResponseWithProjectChat(a, attachmentURLModeSigned, projectChat))
 	}
 	return grouped
 }
@@ -514,6 +554,12 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			Sha256:       pgtype.Text{String: hex.EncodeToString(digest[:]), Valid: true},
 		}
 
+		if (r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") &&
+			(r.FormValue("issue_id") != "" || r.FormValue("comment_id") != "") {
+			writeError(w, http.StatusBadRequest, "chat_session_id cannot be combined with issue_id or comment_id")
+			return
+		}
+
 		if issueID := r.FormValue("issue_id"); issueID != "" {
 			issueUUID, ok := parseUUIDOrBadRequest(w, issueID, "issue_id")
 			if !ok {
@@ -569,6 +615,30 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, chatSessionID)
 			if !ok {
 				return
+			}
+			if session.IsProjectMain {
+				if session.Status != "active" {
+					writeError(w, http.StatusBadRequest, "chat session is archived")
+					return
+				}
+				if session.ProjectID.Valid {
+					proj, projErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+						ID:          session.ProjectID,
+						WorkspaceID: session.WorkspaceID,
+					})
+					if projErr != nil {
+						if isNotFound(projErr) {
+							writeError(w, http.StatusNotFound, "chat session not found")
+						} else {
+							writeError(w, http.StatusInternalServerError, "failed to load project")
+						}
+						return
+					}
+					if proj.ArchivedAt.Valid {
+						writeProjectArchived(w)
+						return
+					}
+				}
 			}
 			params.ChatSessionID = session.ID
 		}
@@ -700,17 +770,16 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 				// could leave a committed attachment pointing at a missing object.
 				return
 			}
-			if params.ChatSessionID.Valid && errors.Is(err, pgx.ErrNoRows) {
-				// The chat was deleted while the file uploaded (its owner, or
-				// their account, deleted it), or its whole workspace was:
-				// CreateAttachment found no session or workspace to lock and
-				// wrote no row. Nothing can reference the object, so it goes
-				// too. A failed delete leaves an object nothing points at; it is
-				// logged at error level so it can be removed.
+			if params.ChatSessionID.Valid {
 				if delErr := h.deleteStoredObjects(r.Context(), h.storedObjectKeys([]string{link})); delErr != nil {
-					slog.Error("upload to a deleted chat: stored object left behind", "key", key, "error", delErr)
+					slog.Error("chat upload failed after object write: stored object left behind", "key", key, "error", delErr)
 				}
-				writeError(w, http.StatusNotFound, "chat session not found")
+				if errors.Is(err, pgx.ErrNoRows) {
+					writeError(w, http.StatusNotFound, "chat session not found")
+					return
+				}
+				slog.Error("failed to create chat attachment record", "error", err)
+				writeError(w, http.StatusInternalServerError, "failed to create attachment record")
 				return
 			}
 			if params.DocID.Valid {
@@ -742,7 +811,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 					})
 				}
 			}
-			writeJSON(w, http.StatusOK, h.attachmentToResponse(att.Attachment(), attachmentURLModeFromRequest(r)))
+			writeJSON(w, http.StatusOK, h.attachmentToResponseForContext(r.Context(), att.Attachment(), attachmentURLModeFromRequest(r)))
 			return
 		}
 
@@ -859,19 +928,36 @@ func (h *Handler) GetAttachmentForDownload(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *Handler) writeSignedAttachmentMetadata(w http.ResponseWriter, r *http.Request, att db.Attachment) {
+	projectChat, err := h.isProjectMainChatAttachment(r.Context(), att)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return
+	}
 
 	// Always signed, regardless of what the caller advertised: this endpoint is
 	// the single source of fresh, natively-loadable URLs. Stable-mode callers
 	// (CLI `attachment download`, the web inline-media re-sign hook) exchange a
 	// stable path for a signature HERE, so honoring the capability would break
 	// the very flow that makes stable mode safe elsewhere.
-	resp := h.attachmentToResponse(att, attachmentURLModeSigned)
+	resp := h.attachmentToResponseWithProjectChat(att, attachmentURLModeSigned, projectChat)
 	if att.DocID.Valid {
 		resp.URL = resp.DownloadURL
 		resp.MarkdownURL = resp.DownloadURL
-		resp.DownloadURL = h.docAttachmentCapability(r, att, false)
-		resp.AttachmentDownloadURL = h.docAttachmentCapability(r, att, true)
-		writeJSON(w, 200, resp)
+	}
+	if att.DocID.Valid || projectChat {
+		// Project-chat attachments never emit direct CloudFront/S3 presigned
+		// storage URLs: every download and native preview routes through an
+		// actor-bound proxy capability whose redemption re-verifies live
+		// membership and project visibility.
+		actorUserID := requestUserID(r)
+		actorTaskID := ""
+		if isTaskTokenRequest(r) {
+			actorTaskID = strings.TrimSpace(r.Header.Get("X-Task-ID"))
+		}
+		now := time.Now()
+		resp.DownloadURL = attachmentActorCapabilityPath(resp.ID, actorUserID, actorTaskID, now, false)
+		resp.AttachmentDownloadURL = attachmentActorCapabilityPath(resp.ID, actorUserID, actorTaskID, now, true)
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 	// Token-mode clients use this authenticated endpoint to replace the
@@ -1076,6 +1162,17 @@ func (h *Handler) DownloadAttachment(w http.ResponseWriter, r *http.Request) {
 
 	key := h.Storage.KeyFromURL(att.Url)
 	if att.DocID.Valid {
+		h.proxyAttachmentDownload(w, r, att, key, false)
+		return
+	}
+	projectChat, err := h.isProjectMainChatAttachment(r.Context(), att)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to resolve chat access")
+		return
+	}
+	if projectChat {
+		// Always stream project-chat files through the API instead of issuing
+		// a redirect to a time-bounded CDN/S3 URL that would outlive revocation.
 		h.proxyAttachmentDownload(w, r, att, key, false)
 		return
 	}
@@ -1471,6 +1568,7 @@ func (h *Handler) setAttachmentPreviewSecurityHeaders(w http.ResponseWriter) {
 	// Attachment preview responses may be loaded by the web app in same-origin
 	// deployments or split app/api self-hosted deployments. Allow only the API
 	// origin itself plus configured frontend/CORS origins.
+	w.Header().Del("X-Frame-Options")
 	w.Header().Set("Content-Security-Policy", attachmentPreviewCSPHeader(h.cfg.AttachmentFrameAncestors))
 }
 

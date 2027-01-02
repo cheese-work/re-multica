@@ -2,10 +2,14 @@ package handler
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -67,11 +71,41 @@ func newToolDetailsAudience(visibility string, readerIDs []pgtype.UUID) toolDeta
 	return toolDetailsAudience{restricted: true, readers: readers}
 }
 
-// toolDetailsReader is the user a run-log read is for, or "" when the caller
-// is not a person allowed to be a reader: a machine credential, or an agent
-// acting in the workspace. Tool details are for the people accountable for the
-// agent, so a script or another agent reads the restricted view.
-func (h *Handler) toolDetailsReader(r *http.Request, workspaceID string) string {
+func canGrantRestrictedToolDetailsRead(r *http.Request, actorType string) bool {
+	member, ok := ctxMember(r.Context())
+	return ok && actorType == "member" && middleware.IsLoginSession(r.Context()) &&
+		capability.Can(member.Role, capability.AgentManageAny, capability.Resource{Visible: true, Listed: true})
+}
+
+// toolDetailsReader resolves the reader after checking everyone behind a task token.
+func (h *Handler) toolDetailsReader(r *http.Request, task db.AgentTaskQueue, audience toolDetailsAudience) string {
+	ctx := r.Context()
+	workspaceID := middleware.WorkspaceIDFromContext(ctx)
+	if principal, _ := middleware.PrincipalFromContext(ctx); principal.CredentialType == middleware.CredentialTaskToken {
+		run, ok := middleware.TaskRunFromContext(ctx)
+		if !ok || !run.OriginatorID.Valid {
+			return ""
+		}
+		for _, person := range run.People() {
+			if !audience.allows(uuidToString(person)) {
+				return ""
+			}
+		}
+		agentID := parseUUIDOrInvalid(principal.AgentID)
+		if !agentID.Valid || principal.TaskID == "" {
+			return ""
+		}
+		agent, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{
+			ID: agentID, WorkspaceID: parseUUID(workspaceID),
+		})
+		if err != nil || !agent.MayReadRestrictedToolDetails {
+			return ""
+		}
+		slog.InfoContext(ctx, "agent read restricted tool details",
+			"reader_agent_id", principal.AgentID, "reader_task_id", principal.TaskID,
+			"source_task_id", uuidToString(task.ID))
+		return uuidToString(run.OriginatorID)
+	}
 	if isMachineCredentialActor(r) {
 		return ""
 	}

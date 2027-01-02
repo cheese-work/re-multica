@@ -13,10 +13,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/events"
+	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/projectaccess"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
@@ -73,6 +75,7 @@ func newChatWakeupFixture(t *testing.T) *chatWakeupFixture {
 		Tasks: &TaskService{Queries: q, TxStarter: pool, Bus: bus},
 		now:   func() time.Time { return f.clock },
 	}
+	onOneConnection(t, f.svc.Tasks, pool)
 	return f
 }
 
@@ -168,7 +171,16 @@ func TestChatWakeupReminderStartsTurnInConversation(t *testing.T) {
 	if input.ChannelIngested {
 		t.Fatal("a web-only chat must not mark the wakeup turn for channel delivery")
 	}
-	for _, want := range []string{"[WAKEUP]", "> Tell me when the release ships", "Tell the user what shipped", "Ask before anything irreversible"} {
+	for _, want := range []string{
+		"[WAKEUP]",
+		"> Tell me when the release ships",
+		"Your instruction for this moment:\nTell the user what shipped",
+		"Verify the current state yourself before you reply",
+		"Carry forward the user's explicit authorization and applicable standing workspace approvals.",
+		"A standing workspace approval can authorize merging a PR once you verify that all current merge gates pass.",
+		"If authorization is missing for an irreversible or external action, ask before acting",
+		"obtain any required owner approval",
+	} {
 		if !strings.Contains(input.Content, want) {
 			t.Fatalf("turn input lacks %q:\n%s", want, input.Content)
 		}
@@ -1165,7 +1177,7 @@ func TestChatWakeupTurnInput_FeatureFlagIsolation(t *testing.T) {
 	}
 
 	// With Multica 1.0 flag ON for this workspace, turnInput injects both.
-	f.svc.Tasks.FeatureFlags = projectWorkbenchFlags(util.UUIDToString(w.WorkspaceID))
+	f.svc.Tasks.FeatureFlags = multicaV1Flags(util.UUIDToString(w.WorkspaceID))
 	v1CondPrompt := f.svc.turnInput(ctx, w, ChatWakeupReasonCondition, nil, false)
 	if !strings.Contains(v1CondPrompt, "Self-handled signals") || !strings.Contains(v1CondPrompt, "--silent") {
 		t.Fatalf("V1 condition prompt missing self-handled or silent hint:\n%s", v1CondPrompt)
@@ -1223,4 +1235,13 @@ func TestChatWakeupCyberPolicyRejectsRetry(t *testing.T) {
 	if _, err := f.svc.Retry(t.Context(), f.source.ChatSessionID, w.ID); err == nil || !strings.Contains(err.Error(), "provider policy") {
 		t.Fatalf("retry error = %v, want provider policy refusal", err)
 	}
+}
+
+func multicaV1Flags(workspaceID string) *featureflag.Service {
+	p := featureflag.NewStaticProvider()
+	p.Set(featureflags.MulticaV1, featureflag.Rule{
+		AllowBy: "workspace_id",
+		Allow:   []string{workspaceID},
+	})
+	return featureflag.NewService(p)
 }

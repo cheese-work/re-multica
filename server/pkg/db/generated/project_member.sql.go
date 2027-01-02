@@ -275,7 +275,7 @@ func (q *Queries) GetProjectAccessManager(ctx context.Context, arg GetProjectAcc
 }
 
 const getVaultProjectMembership = `-- name: GetVaultProjectMembership :one
-SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.custom_role_id, u.email, ARRAY(
+SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.join_source, m.join_source_id, m.invited_by, m.custom_role_id, u.email, ARRAY(
     SELECT p.id FROM project_member pm
     JOIN project p ON p.id = pm.project_id AND p.workspace_id = pm.workspace_id
     WHERE pm.workspace_id = m.workspace_id AND pm.user_id = m.user_id
@@ -284,7 +284,7 @@ SELECT m.id, m.workspace_id, m.user_id, m.role, m.created_at, m.pinned_at, m.cus
 FROM member m
 JOIN "user" u ON u.id = m.user_id
 WHERE m.workspace_id = $1 AND m.user_id = $2
-  AND u.deleted_at IS NULL
+  AND u.deleted_at IS NULL AND u.suspended_at IS NULL
 `
 
 type GetVaultProjectMembershipParams struct {
@@ -308,6 +308,9 @@ func (q *Queries) GetVaultProjectMembership(ctx context.Context, arg GetVaultPro
 		&i.Member.Role,
 		&i.Member.CreatedAt,
 		&i.Member.PinnedAt,
+		&i.Member.JoinSource,
+		&i.Member.JoinSourceID,
+		&i.Member.InvitedBy,
 		&i.Member.CustomRoleID,
 		&i.Email,
 		&i.ProjectIds,

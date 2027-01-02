@@ -1,4 +1,54 @@
 {
+  "host": {
+    "title": "Métricas del equipo",
+    "history": "Historial del equipo",
+    "no_sample": "Sin muestra del equipo",
+    "empty": "Sin muestras en este intervalo",
+    "loading": "Cargando muestras...",
+    "usage": "Uso de {{name}}",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Sin conexión",
+    "stale": "Desactualizado",
+    "live": "En directo",
+    "not_measured": "Sin medición"
+  },
+  "claim_pause": {
+    "since": "Desde {{since}}",
+    "since_unknown": "Hora de inicio sin informar",
+    "waiting": "En espera · {{reason}}",
+    "banner": "Ejecuciones en espera de {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Poco espacio en disco",
+      "low_memory": "Memoria insuficiente",
+      "update_hold": "Actualización en curso",
+      "paused": "Pausa manual",
+      "offline": "Sin conexión",
+      "busy": "Todas las plazas ocupadas",
+      "quota": "En espera por la cuota del proveedor",
+      "unknown": "Motivo sin informar"
+    },
+    "task_wait": {
+      "review_evidence_timeout": "Se agotó el tiempo al leer las evidencias de la solicitud de cambios",
+      "review_evidence_unavailable": "Las evidencias de la solicitud de cambios no están disponibles",
+      "claim_input_unavailable": "No se pudieron cargar los datos de esta ejecución",
+      "review_checks": "Esperando las comprobaciones de la solicitud de cambios",
+      "claim_failed": "No se pudo iniciar la ejecución",
+      "attempts_one": "{{count}} intento de inicio fallido",
+      "attempts_other": "{{count}} intentos de inicio fallidos",
+      "next_try": "Próximo intento: {{at}}"
+    },
+    "resume": {
+      "low_disk": "Se reanuda al recuperarse el espacio en disco",
+      "low_memory": "Se reanuda cuando haya memoria disponible",
+      "update_hold": "Se reanuda al finalizar la actualización",
+      "paused": "Se reanuda cuando un operador reactive los envíos",
+      "offline": "Se reanuda al reconectarse el daemon",
+      "busy": "Se reanuda cuando se libere una plaza",
+      "quota": "Se reanuda cuando el proveedor admita más trabajo",
+      "unknown": "Consulta el estado del daemon"
+    }
+  },
   "sandbox": {
     "blocked": "Se requiere aislamiento · Ejecuciones bloqueadas",
     "daemon_sandbox": "Entorno aislado",
@@ -222,13 +272,20 @@
       "agent": "Agente",
       "no_issue": "Ejecución sin tarea",
       "stays_not_an_issue": "No pertenece a una tarea, así que no se puede trasladar.",
-      "stays_no_backup": "No hay ninguna máquina de respaldo lista. Configura una en la página del agente.",
+      "stays_no_backup": "No hay ninguna máquina de respaldo lista.",
       "stays_cannot_steer": "No se le puede pedir que termine antes.",
       "stays_follow_up": "Su próxima ejecución en esta tarea ya está en espera.",
       "stays_no_access": "No puedes iniciar ejecuciones de este agente.",
       "stays_project_folder": "Trabaja en una carpeta del proyecto en esta máquina.",
       "move": "Pasarla a {{name}}",
-      "move_effect": "No hay ninguna máquina de respaldo lista. {{name}} pasa a ser un respaldo del agente y la ejecución continúa allí.",
+      "move_effect": "Al mover una ejecución, su destino se convierte en el respaldo del agente y la ejecución continúa allí.",
+      "backup_settings": "Configuración de respaldo",
+      "group_backup_or_settled": "Con respaldo o con resultado",
+      "group_other_staying": "Otras ejecuciones que se quedan aquí",
+      "run_count_one": "{{count}} ejecución",
+      "run_count_other": "{{count}} ejecuciones",
+      "affected_one": "{{count}} ejecución afectada",
+      "affected_other": "{{count}} ejecuciones afectadas",
       "move_failed": "No se pudo mover la ejecución. Inténtalo de nuevo."
     },
     "shutdown": {
@@ -253,6 +310,20 @@
       "toast_failed": "No se ha podido renombrar la máquina"
     },
     "daemon_title": "Daemon"
+  },
+  "run_verification": {
+    "title": "Verificación en dos pasos",
+    "require": "Verificar antes de iniciar ejecuciones",
+    "scope": "Cada persona verifica sus propias ejecuciones, en todos los espacios de trabajo.",
+    "window": "Volver a pedir después de",
+    "custom": "Personalizado...",
+    "custom_label": "Minutos ({{min}}-{{max}})",
+    "required": "Obligatoria antes de iniciar ejecuciones",
+    "verified_until": "Tu verificación es válida hasta las {{time}}.",
+    "end_now": "Terminar ahora",
+    "save_failed": "No se pudo guardar la verificación en dos pasos",
+    "end_failed": "No se pudo terminar tu verificación",
+    "agent_note": "En esta máquina, las ejecuciones empiezan tras la verificación en dos pasos."
   },
   "health": {
     "online": {

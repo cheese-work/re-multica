@@ -1,0 +1,49 @@
+name: Provision E5 PostHog token
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    if: ${{ github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository }}
+    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    environment:
+      name: e5-production
+      deployment: false
+    concurrency:
+      group: cd-deploy-e5
+      cancel-in-progress: false
+    timeout-minutes: 5
+    steps:
+      - name: Require an E5 owner for this main dispatch
+        env:
+          DEPLOY_OWNERS: ${{ vars.CD_DEPLOY_OWNERS }}
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_REF != refs/heads/main || ! $GITHUB_SHA =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'Provisioning requires main and its dispatch SHA.' >&2
+            exit 1
+          fi
+          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
+          if [[ -z $GITHUB_ACTOR || -z $GITHUB_TRIGGERING_ACTOR ||
+                $owners != *",$GITHUB_ACTOR,"* || $owners != *",$GITHUB_TRIGGERING_ACTOR,"* ]]; then
+            echo 'The dispatch actor and triggering actor must both be allowed E5 owners.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Send the E5 project token to Podman over stdin
+        env:
+          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
+          REGION: us
+        run: |
+          set +x
+          set -euo pipefail
+          token=$POSTHOG_TOKEN
+          unset POSTHOG_TOKEN
+          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
