@@ -175,6 +175,12 @@ describe("property grouping", () => {
     );
   });
 
+  it("shows a milestone card in both release columns", () => {
+    const issue = { ...withValue, properties: { [propertyId]: ["v1", "v2"] } };
+    const columns = ["v1", "v2"].map((title) => ({ id: propertyGroupId(propertyId, title), title }));
+    expect(Object.values(buildColumns([issue], columns, "property:prop-env"))).toEqual([["A"], ["A"]]);
+  });
+
   it("issueMatchesGroup distinguishes option and no-value columns", () => {
     const optionColumn = { id: "c1", title: "Staging", propertyId, propertyOptionId: "opt-staging" };
     const noneColumn = { id: "c2", title: "No value", propertyId, propertyOptionId: null };

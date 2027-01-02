@@ -2027,7 +2027,7 @@ export function IssueDisplayControls({
     [workspaceProperties],
   );
   const groupableProperties = useMemo(
-    () => workspaceProperties.filter((p) => p.type === "select"),
+    () => workspaceProperties.filter((p) => (p.type === "select" || (p.type === "multi_select" && p.name === "Milestone"))),
     [workspaceProperties],
   );
   const tableGroupableProperties = useMemo(

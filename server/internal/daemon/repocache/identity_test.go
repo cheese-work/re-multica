@@ -872,8 +872,7 @@ func TestCheckoutManagedBotTriggererCoAuthorIndependentOfWorkspaceSwitch(t *test
 		t.Fatalf("isolated Managed Bot commit attribution failed while switch is off:\n%s", isoMsg)
 	}
 
-	// 5. Once the Managed Bot linked worktree is gone, ReconcileCoAuthoredByHooks(false)
-	// removes the shared bare hook cleanly.
+	// 5. The shared hook still supports run identity after the Managed Bot checkout is removed.
 	if err := os.RemoveAll(wtBot.Path); err != nil {
 		t.Fatalf("remove wtBot: %v", err)
 	}
@@ -881,8 +880,8 @@ func TestCheckoutManagedBotTriggererCoAuthorIndependentOfWorkspaceSwitch(t *test
 		t.Fatalf("ReconcileCoAuthoredByHooks(false) after removal: %v", err)
 	}
 	hookPath := filepath.Join(f.cache.Lookup("ws-1", f.source), "hooks", "prepare-commit-msg")
-	if _, err := os.Stat(hookPath); !os.IsNotExist(err) {
-		t.Fatalf("expected shared hook to be removed once Managed Bot worktree is deleted, stat err=%v", err)
+	if _, err := os.Stat(hookPath); err != nil {
+		t.Fatalf("shared hook missing after Managed Bot worktree removal: %v", err)
 	}
 }
 
@@ -1032,7 +1031,7 @@ func TestCheckoutManagedBotPauseAndResumeRespectsMasterSwitch(t *testing.T) {
 		t.Fatalf("precondition isolated bot missing Alice:\n%s", msg)
 	}
 
-	// 1. Pause GitHub features: even BEFORE hook reconciliation removes hooks,
+	// 1. Pause GitHub features: even before hook reconciliation,
 	// the state file gate stops Alice's email immediately.
 	if err := f.cache.WriteGitHubEnabledState("ws-1", false); err != nil {
 		t.Fatalf("WriteGitHubEnabledState(false): %v", err)
@@ -1044,7 +1043,7 @@ func TestCheckoutManagedBotPauseAndResumeRespectsMasterSwitch(t *testing.T) {
 		t.Fatalf("paused isolated bot still wrote Co-authored-by before reconcile:\n%s", msg)
 	}
 
-	// Reconcile while paused also removes the daemon-installed hooks cleanly.
+	// Reconciliation while paused still suppresses co-author credits.
 	if err := f.cache.ReconcileCoAuthoredByHooks("ws-1", false); err != nil {
 		t.Fatalf("ReconcileCoAuthoredByHooks(paused): %v", err)
 	}

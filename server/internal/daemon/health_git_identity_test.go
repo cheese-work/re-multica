@@ -372,6 +372,7 @@ func TestRepoCheckoutHandler_BlocksCrossUserUnconnectedRepoInBotMode(t *testing.
 }
 
 func TestRepoCheckoutHandler_PassesManagedBotIdentityToWorktree(t *testing.T) {
+	t.Setenv("MULTICA_TASK_ID", "task-1")
 	for _, owner := range []string{"cheese-work", "Tevo-Studio"} {
 		t.Run(owner, func(t *testing.T) {
 			testManagedBotCheckoutIdentity(t, owner)
@@ -457,8 +458,7 @@ func testManagedBotCheckoutIdentity(t *testing.T, owner string) {
 		t.Fatalf("unexpected credential helper URL: %q", got)
 	}
 
-	// Use the handler's actual identity configuration with a local fixture
-	// remote, so the test exercises Git and the managed commit hook offline.
+	// Use a local mirror while preserving the registered URL in Git config.
 	runGit := func(dir string, args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
@@ -471,11 +471,13 @@ func testManagedBotCheckoutIdentity(t *testing.T, owner string) {
 	runGit(source, "init", "-q")
 	runGit(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
 		"-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	runGit(source, "config", "--global", "url."+source+".insteadOf", repoURL)
 	localCache := repocache.New(t.TempDir(), discardLogger())
-	if err := localCache.Sync(params.WorkspaceID, []repocache.RepoInfo{{URL: source}}); err != nil {
+	if err := localCache.Sync(params.WorkspaceID, []repocache.RepoInfo{{URL: repoURL}}); err != nil {
 		t.Fatal(err)
 	}
-	params.RepoURL = source
 	for _, isolated := range []bool{false, true} {
 		params.IsolatedGitMetadata = isolated
 		params.WorkDir = t.TempDir()
@@ -486,9 +488,11 @@ func testManagedBotCheckoutIdentity(t *testing.T, owner string) {
 		runGit(wt.Path, "commit", "-q", "--allow-empty", "-m", "managed fixture commit")
 		wantIdentity := "Emacs (Multica)|123+multica[bot]@users.noreply.github.com|multica[bot]|123+multica[bot]@users.noreply.github.com"
 		wantTrailer := "Co-authored-by: Alice <42+alice@users.noreply.github.com>"
+		wantRunTrailer := "Multica-Run: task-1"
 		if owner == "Tevo-Studio" {
 			wantIdentity = "Tevo Studio|automation@tevo-studio.invalid|Tevo Studio|automation@tevo-studio.invalid"
 			wantTrailer = ""
+			wantRunTrailer = ""
 		}
 		if got := runGit(wt.Path, "show", "-s", "--format=%an|%ae|%cn|%ce", "HEAD"); got != wantIdentity {
 			t.Errorf("isolated=%v: identity = %q, want %q", isolated, got, wantIdentity)
@@ -496,7 +500,24 @@ func testManagedBotCheckoutIdentity(t *testing.T, owner string) {
 		if got := runGit(wt.Path, "show", "-s", "--format=%(trailers:key=Co-authored-by)", "HEAD"); got != wantTrailer {
 			t.Errorf("isolated=%v: trailer = %q, want %q", isolated, got, wantTrailer)
 		}
-		t.Logf("isolated=%v: fixture commit %s", isolated, runGit(wt.Path, "rev-parse", "HEAD"))
+		checkRunTrailer := func() {
+			t.Helper()
+			if got := runGit(wt.Path, "show", "-s", "--format=%(trailers:key=Multica-Run)", "HEAD"); got != wantRunTrailer {
+				t.Errorf("isolated=%v: run trailer = %q, want %q", isolated, got, wantRunTrailer)
+			}
+		}
+		checkRunTrailer()
+
+		if isolated {
+			err = localCache.ReconcileCoAuthoredByHookInCheckout(wt.Path, params.WorkspaceID, false)
+		} else {
+			err = localCache.ReconcileCoAuthoredByHooks(params.WorkspaceID, false)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		runGit(wt.Path, "commit", "-q", "--allow-empty", "-m", "reconciled fixture commit")
+		checkRunTrailer()
 	}
 }
 
