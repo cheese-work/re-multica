@@ -3056,5 +3056,50 @@
       "4h": "En 4 horas",
       "tomorrow": "Mañana por la mañana"
     }
+  },
+  "email": {
+    "title": "Correo",
+    "description": "Configura los correos que envía este servidor.",
+    "fallback": "Falló el remitente guardado {{saved}}. Se usa {{active}}.",
+    "reload": "Recargar ajustes",
+    "reset_field": "Restablecer {{field}}",
+    "reset": "Restablecer",
+    "override": "Valor guardado · {{value}}",
+    "server": "Valor del servidor · {{value}}",
+    "preview": "Vista previa",
+    "phone": "Ancho de móvil",
+    "dark": "Vista oscura",
+    "preview_error": "Revisa los campos para ver el correo.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "Enviarme una prueba",
+    "save": "Guardar con llave de acceso",
+    "passkey": "Añade una llave de acceso en tu perfil para guardar.",
+    "saved": "Ajustes guardados.",
+    "sent": "El servidor de correo aceptó la prueba.",
+    "failed": "No se pudieron guardar los ajustes.",
+    "history": "Historial de cambios",
+    "empty_history": "Aún no hay cambios.",
+    "fields": {
+      "name": "Nombre del remitente",
+      "address": "Dirección del remitente",
+      "support": "Contacto de soporte",
+      "logo": "URL del logotipo",
+      "footer": "Pie del correo"
+    },
+    "fields_default": {
+      "name": "Sin configurar",
+      "address": "Sin configurar",
+      "support": "Propietario del espacio",
+      "logo": "Marca Multica",
+      "footer": "Vacío"
+    },
+    "kinds": {
+      "verification": "Código de inicio de sesión",
+      "invitation": "Invitación al espacio",
+      "deletion": "Código de eliminación de cuenta",
+      "deleted": "Cuenta eliminada",
+      "setup": "Código de verificación en dos pasos",
+      "notice": "Aviso de seguridad"
+    }
   }
 }

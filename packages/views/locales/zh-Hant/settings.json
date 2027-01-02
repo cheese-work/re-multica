@@ -3029,5 +3029,50 @@
       "4h": "4 小時後",
       "tomorrow": "明天早上"
     }
+  },
+  "email": {
+    "title": "郵件",
+    "description": "設定此伺服器寄送的郵件。",
+    "fallback": "已儲存的寄件者 {{saved}} 寄送失敗，目前使用 {{active}}。",
+    "reload": "重新載入已儲存的設定",
+    "reset_field": "重設{{field}}",
+    "reset": "重設",
+    "override": "已儲存的值 · {{value}}",
+    "server": "伺服器預設值 · {{value}}",
+    "preview": "預覽郵件",
+    "phone": "手機寬度",
+    "dark": "深色預覽",
+    "preview_error": "請檢查欄位以預覽郵件。",
+    "from": "寄件者 {{name}} <{{address}}>",
+    "test": "傳送測試郵件給我",
+    "save": "使用通行密鑰儲存",
+    "passkey": "請在個人資料中新增通行密鑰以儲存變更。",
+    "saved": "已儲存設定。",
+    "sent": "郵件伺服器已接受測試郵件。",
+    "failed": "無法更新郵件設定。",
+    "history": "變更記錄",
+    "empty_history": "目前沒有變更。",
+    "fields": {
+      "name": "寄件者名稱",
+      "address": "寄件者地址",
+      "support": "支援聯絡方式",
+      "logo": "標誌網址",
+      "footer": "頁尾文字"
+    },
+    "fields_default": {
+      "name": "未設定",
+      "address": "未設定",
+      "support": "工作區擁有者",
+      "logo": "Multica 字標",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登入驗證碼",
+      "invitation": "工作區邀請",
+      "deletion": "帳號刪除驗證碼",
+      "deleted": "帳號已刪除",
+      "setup": "兩步驟驗證設定驗證碼",
+      "notice": "兩步驟驗證安全通知"
+    }
   }
 }

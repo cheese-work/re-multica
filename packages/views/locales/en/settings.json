@@ -3056,5 +3056,50 @@
       "4h": "In 4 hours",
       "tomorrow": "Tomorrow morning"
     }
+  },
+  "email": {
+    "title": "Email",
+    "description": "Configure the emails sent by this server.",
+    "fallback": "Saved sender {{saved}} failed. Mail is sent from {{active}}.",
+    "reload": "Reload saved settings",
+    "reset_field": "Reset {{field}}",
+    "reset": "Reset",
+    "override": "Saved override · {{value}}",
+    "server": "Server default · {{value}}",
+    "preview": "Preview email",
+    "phone": "Phone width",
+    "dark": "Dark preview",
+    "preview_error": "Check the fields to preview this email.",
+    "from": "From {{name}} <{{address}}>",
+    "test": "Send me a test",
+    "save": "Save with passkey",
+    "passkey": "Add a passkey in your profile to save changes.",
+    "saved": "Settings saved.",
+    "sent": "Test accepted by the mail server.",
+    "failed": "Email settings could not be updated.",
+    "history": "Change history",
+    "empty_history": "No changes yet.",
+    "fields": {
+      "name": "Sender name",
+      "address": "Sender address",
+      "support": "Support contact",
+      "logo": "Logo URL",
+      "footer": "Footer text"
+    },
+    "fields_default": {
+      "name": "Unset",
+      "address": "Unset",
+      "support": "Workspace owner",
+      "logo": "Multica wordmark",
+      "footer": "Empty"
+    },
+    "kinds": {
+      "verification": "Sign-in code",
+      "invitation": "Workspace invitation",
+      "deletion": "Account deletion code",
+      "deleted": "Account deleted",
+      "setup": "Two-step setup code",
+      "notice": "Two-step security notice"
+    }
   }
 }

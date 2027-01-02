@@ -3059,5 +3059,50 @@
       "4h": "Dans 4 heures",
       "tomorrow": "Demain matin"
     }
+  },
+  "email": {
+    "title": "E-mails",
+    "description": "Configurez les e-mails envoyés par ce serveur.",
+    "fallback": "Échec de l’expéditeur {{saved}}. Les e-mails partent de {{active}}.",
+    "reload": "Recharger les paramètres",
+    "reset_field": "Réinitialiser {{field}}",
+    "reset": "Réinitialiser",
+    "override": "Valeur enregistrée · {{value}}",
+    "server": "Valeur du serveur · {{value}}",
+    "preview": "Aperçu de l’e-mail",
+    "phone": "Largeur mobile",
+    "dark": "Aperçu sombre",
+    "preview_error": "Vérifiez les champs pour afficher l’aperçu.",
+    "from": "De {{name}} <{{address}}>",
+    "test": "M’envoyer un test",
+    "save": "Enregistrer avec une clé d’accès",
+    "passkey": "Ajoutez une clé d’accès dans votre profil pour enregistrer.",
+    "saved": "Paramètres enregistrés.",
+    "sent": "Le serveur de messagerie a accepté le test.",
+    "failed": "Impossible de mettre à jour les paramètres.",
+    "history": "Historique des modifications",
+    "empty_history": "Aucune modification.",
+    "fields": {
+      "name": "Nom de l’expéditeur",
+      "address": "Adresse de l’expéditeur",
+      "support": "Contact d’assistance",
+      "logo": "URL du logo",
+      "footer": "Pied de page"
+    },
+    "fields_default": {
+      "name": "Non défini",
+      "address": "Non défini",
+      "support": "Propriétaire de l’espace",
+      "logo": "Mot-symbole Multica",
+      "footer": "Vide"
+    },
+    "kinds": {
+      "verification": "Code de connexion",
+      "invitation": "Invitation à l’espace",
+      "deletion": "Code de suppression de compte",
+      "deleted": "Compte supprimé",
+      "setup": "Code de validation en deux étapes",
+      "notice": "Avis de sécurité"
+    }
   }
 }
