@@ -72,7 +72,9 @@ it("shows safe waiting details and retries a reminder from a shared issue", asyn
   expect(await screen.findByText("Mai Trần · Workspace owner")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Remind" }));
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
-  expect(await screen.findByText(/^Reminder sent/)).toHaveFocus();
+  await waitFor(() => {
+    expect(screen.getByText(/^Reminder sent/)).toHaveFocus();
+  });
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
 });
 
