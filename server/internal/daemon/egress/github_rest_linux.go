@@ -171,20 +171,35 @@ func checkedGitHubJSON(body io.Reader, root byte, credentials ...string) []byte 
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	for {
-		token, err := dec.Token()
-		if err == io.EOF {
-			return data
+	var value any
+	if dec.Decode(&value) != nil || !sanitizeGitHubJSON(value, credentials) {
+		return nil
+	}
+	payload, _ := json.Marshal(value)
+	return payload
+}
+
+func sanitizeGitHubJSON(value any, credentials []string) bool {
+	switch value := value.(type) {
+	case map[string]any:
+		delete(value, "temp_clone_token")
+		for key, child := range value {
+			if !sanitizeGitHubJSON(key, credentials) || !sanitizeGitHubJSON(child, credentials) {
+				return false
+			}
 		}
-		if err != nil {
-			return nil
+	case []any:
+		for _, child := range value {
+			if !sanitizeGitHubJSON(child, credentials) {
+				return false
+			}
 		}
-		if value, ok := token.(string); ok {
-			for _, credential := range credentials {
-				if credential != "" && strings.Contains(value, credential) {
-					return nil
-				}
+	case string:
+		for _, credential := range credentials {
+			if credential != "" && strings.Contains(value, credential) {
+				return false
 			}
 		}
 	}
+	return true
 }

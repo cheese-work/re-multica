@@ -17,9 +17,10 @@ import (
 
 func TestGitHubRESTSocket(t *testing.T) {
 	const (
-		repo   = "/repos/owner/canary"
-		draft  = `{"title":"Draft","body":"Details","head":"rc-isolated/task/topic","base":"main","draft":true}`
-		marker = "fixture-installation-token"
+		repo       = "/repos/owner/canary"
+		draft      = `{"title":"Draft","body":"Details","head":"rc-isolated/task/topic","base":"main","draft":true}`
+		marker     = "fixture-installation-token"
+		cloneToken = "fixture-upstream-clone-token"
 	)
 	binary := filepath.Join(t.TempDir(), "gh")
 	if out, err := exec.Command("go", "build", "-o", binary, "../../../cmd/egress-gh").CombinedOutput(); err != nil {
@@ -50,6 +51,8 @@ func TestGitHubRESTSocket(t *testing.T) {
 		{"failed mint", "GET", repo, "", 502, 1, 0},
 		{"echo", "GET", repo, "", 502, 1, 1},
 		{"one draft", "POST", repo + "/pulls", draft, 201, 1, 1},
+		{"draft mint retry", "POST", repo + "/pulls", draft, 502, 2, 1},
+		{"draft ambiguous", "POST", repo + "/pulls", draft, 502, 1, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,14 +64,21 @@ func TestGitHubRESTSocket(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					var mu sync.Mutex
 					var mints, requests int
-					reply := `{"number":42}`
+					reply := `{"full_name":"owner/canary"}`
+					upstream := `{"full_name":"owner/canary","temp_clone_token":"` + cloneToken + `"}`
+					if strings.Contains(tc.path, "/pulls") {
+						reply = `{"base":{"repo":{"id":2}},"head":{"repo":{"id":1}},"number":42}`
+						upstream = `{"base":{"repo":{"id":2,"temp_clone_token":"` + cloneToken +
+							`"}},"head":{"repo":{"id":1,"temp_clone_tok\u0065n":"` + cloneToken + `"}},"number":42}`
+					}
 					if tc.name == "list" {
 						reply = "[" + reply + "]"
+						upstream = "[" + upstream + "]"
 					}
 					transport := routeTransport(func(r *http.Request) (*http.Response, error) {
 						mu.Lock()
 						defer mu.Unlock()
-						status, body := 200, reply
+						status, body := 200, upstream
 						if strings.HasSuffix(r.URL.Path, "/github/repo-token") {
 							mints++
 							var fields map[string]string
