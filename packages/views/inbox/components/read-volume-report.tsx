@@ -1,14 +1,13 @@
-import { parseWithFallback } from "@multica/core/api/schema";
 import { readVolumeReportSchema, type ReadVolumeReportDetails } from "@multica/core/api/schemas";
 import { useWorkspacePaths } from "@multica/core/paths";
 import { Button } from "@multica/ui/components/ui/button";
 import { useT } from "../../i18n";
 import { AppLink } from "../../navigation";
 
-export function parseReadVolumeReport(raw: string | undefined) {
+export function parseReadVolumeReport(raw: string | undefined): ReadVolumeReportDetails | null {
   if (!raw) return null;
   try {
-    return parseWithFallback<ReadVolumeReportDetails | null>(JSON.parse(raw), readVolumeReportSchema, null, { endpoint: "inbox read-volume report" });
+    return readVolumeReportSchema.safeParse(JSON.parse(raw)).data ?? null;
   } catch {
     return null;
   }
@@ -54,11 +53,11 @@ export function ReadVolumeReport({ report }: { report: NonNullable<ReturnType<ty
         <h3 className="font-semibold">{t(($) => $.read_volume.trigger)}</h3>
         <dl className="grid grid-cols-2 gap-3 @lg:grid-cols-4">
           <div className="min-w-0">
-            <dt className="text-muted-foreground">{agent ? t(($) => $.read_volume.agent_owner) : t(($) => $.read_volume.reader)}</dt>
+            <dt className="text-muted-foreground">{agent ? tAgents(($) => $.columns.owner) : t(($) => $.read_volume.reader)}</dt>
             <dd className="break-words"><strong>{report.reader_name}</strong><br />{report.reader_email}</dd>
           </div>
-          {metric(t(($) => $.read_volume.sign_in), agent ? t(($) => $.read_volume.agent_run) : token ? tRuntimes(($) => $.qoder.connect.token) : session ? t(($) => $.read_volume.session) : report.sign_in === "mcp_oauth" ? "MCP OAuth" : unknown)}
-          {token && metric(t(($) => $.read_volume.token_name), report.token_name ?? unknown)}
+          {metric(t(($) => $.filters.type), agent ? t(($) => $.read_volume.agent_run) : token ? tRuntimes(($) => $.qoder.connect.token) : session ? tAgents(($) => $.transcript.context_receipt_session) : report.sign_in === "mcp_oauth" ? "MCP OAuth" : unknown)}
+          {token && metric(tAgents(($) => $.inspector.name_label), report.token_name ?? unknown)}
           {report.agent_name && metric(tAgents(($) => $.columns.agent), report.agent_name)}
           {report.task_id && metric(tAgents(($) => $.held_runs.untitled), report.task_id)}
           {report.issue_key && metric(t(($) => $.filters.section_issue), report.issue_key)}
@@ -68,29 +67,26 @@ export function ReadVolumeReport({ report }: { report: NonNullable<ReturnType<ty
       <section className="space-y-2">
         <h3 className="font-semibold">{t(($) => $.read_volume.top_routes)}</h3>
         {report.routes.length ? (
-          <>
-            <p className="text-muted-foreground">{t(($) => $.read_volume.route_coverage)}</p>
-            <table className="w-full table-fixed text-start tabular-nums">
-              <thead><tr className="border-b">
-                <th scope="col" className="w-1/2 py-2 text-start">{t(($) => $.read_volume.route)}</th>
-                <th scope="col" className="py-2 text-end">{t(($) => $.read_volume.volume)}</th>
-                <th scope="col" className="py-2 text-end">{tAgents(($) => $.transcript.tool_kind_read)}</th>
-              </tr></thead>
-              <tbody>{report.routes.map((route) => (
-                <tr key={route.template} className="border-b">
-                  <th scope="row" className="py-2 pe-2 text-start font-normal [overflow-wrap:anywhere]">
-                    <code>{route.template}</code>
-                    <div aria-hidden="true" className="mt-1 hidden h-1 bg-primary/30 @md:block" style={{ width: `${100 * route.bytes / (report.routes[0]?.bytes || 1)}%` }} />
-                  </th>
-                  <td className="py-2 text-end">{size.format(route.bytes / 1e6)}</td>
-                  <td className="py-2 text-end">{count.format(route.reads)}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </>
+          <table className="w-full table-fixed text-start tabular-nums">
+            <thead><tr className="border-b">
+              <th scope="col" className="w-1/2 py-2 text-start">{t(($) => $.read_volume.route)}</th>
+              <th scope="col" className="py-2 text-end">{tAgents(($) => $.transcript.context_receipt_col_size)}</th>
+              <th scope="col" className="py-2 text-end">{tAgents(($) => $.transcript.tool_kind_read)}</th>
+            </tr></thead>
+            <tbody>{report.routes.map((route) => (
+              <tr key={route.template} className="border-b">
+                <th scope="row" className="py-2 pe-2 text-start font-normal [overflow-wrap:anywhere]">
+                  <code>{route.template}</code>
+                  <div aria-hidden="true" className="mt-1 hidden h-1 bg-primary/30 @md:block" style={{ width: `${100 * route.bytes / (report.routes[0]?.bytes || 1)}%` }} />
+                </th>
+                <td className="py-2 text-end">{size.format(route.bytes / 1e6)}</td>
+                <td className="py-2 text-end">{count.format(route.reads)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
         ) : <p className="text-muted-foreground">{t(($) => $.read_volume.no_routes)}</p>}
       </section>
-      {(token || session || agent) && (
+      {(token || session || (agent && report.task_id)) && (
         <div className="space-y-3 rounded-md border bg-muted p-3">
           {token ? (
             <p>{report.viewer_is_reader ? t(($) => $.read_volume.token_self) : t(($) => $.read_volume.token_for_other_viewer)}</p>
@@ -99,7 +95,7 @@ export function ReadVolumeReport({ report }: { report: NonNullable<ReturnType<ty
           ) : report.issue_key && report.task_id ? (
             <p>{t(($) => $.read_volume.run_issue, { issue: report.issue_key, run: report.task_id })}</p>
           ) : (
-            <p>{report.task_id ? t(($) => $.read_volume.run_no_issue) : t(($) => $.read_volume.run_hidden)}</p>
+            <p>{t(($) => $.read_volume.run_no_issue)}</p>
           )}
           {token && report.viewer_is_reader && (
             <Button className="min-h-11 w-full @sm:w-auto" render={<AppLink href={`${paths.settings()}?tab=tokens`} />}>

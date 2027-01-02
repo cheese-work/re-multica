@@ -346,17 +346,11 @@
     "window": "Janela de 5 minutos",
     "coverage": "Totais até {{time}}, quando o alerta foi disparado. Contam as leituras de todas as sessões desta pessoa neste espaço de trabalho.",
     "trigger": "Solicitação que disparou o alerta",
-    "agent_owner": "Proprietário do agente",
     "reader": "Leitor",
-    "sign_in": "Tipo de login",
     "agent_run": "Execução do agente",
-    "session": "Sessão do navegador",
-    "token_name": "Nome do token",
     "client": "Cliente",
     "top_routes": "5 principais grupos de API",
-    "route_coverage": "Leituras do espaço até o alerta, ordenadas por volume.",
     "route": "Grupo e modelo de rota",
-    "volume": "Volume",
     "no_routes": "Não há detalhes por rota.",
     "token_self": "Se você não reconhece esta atividade, revise seus tokens de acesso pessoal.",
     "token_for_other_viewer": "O proprietário do token pode gerenciar esta credencial.",
@@ -364,7 +358,6 @@
     "session_for_other_viewer": "Pergunte a {{reader}} se fez essas leituras. Sair do seu navegador não afeta o dele.",
     "run_issue": "Abra o registro de execução da tarefa {{issue}} e encontre {{run}}. Se a execução estiver ativa e você tiver permissão, selecione Cancelar execução e confirme com Parar execução.",
     "run_no_issue": "Esta execução não está vinculada a uma tarefa. Peça ao proprietário do agente ou a um administrador do espaço para verificá-la.",
-    "run_hidden": "Peça ao proprietário do agente ou a um administrador do espaço para verificar a execução.",
     "open_tokens": "Abrir configurações de tokens"
   }
 }

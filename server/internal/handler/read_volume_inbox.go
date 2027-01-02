@@ -10,12 +10,6 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
-func (h *Handler) projectReadVolumeReports(r *http.Request, workspace pgtype.UUID, items []InboxItemResponse) {
-	for i := range items {
-		h.projectReadVolumeReport(r, workspace, &items[i])
-	}
-}
-
 func (h *Handler) projectReadVolumeReport(r *http.Request, workspace pgtype.UUID, item *InboxItemResponse) {
 	if item.Type != inbox.TypeReadVolumeAlert {
 		return

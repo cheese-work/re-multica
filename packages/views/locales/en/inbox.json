@@ -346,17 +346,11 @@
     "window": "5-minute window",
     "coverage": "Totals through {{time}}, when the alert fired. Reads across this user’s sign-ins in this workspace count.",
     "trigger": "Request that triggered the alert",
-    "agent_owner": "Agent owner",
     "reader": "Reader",
-    "sign_in": "Sign-in type",
     "agent_run": "Agent run",
-    "session": "Browser session",
-    "token_name": "Token name",
     "client": "Client",
     "top_routes": "Top 5 API groups",
-    "route_coverage": "Workspace reads through alert time, sorted by volume.",
     "route": "Group and route template",
-    "volume": "Volume",
     "no_routes": "No route breakdown is available.",
     "token_self": "If you don’t recognize this activity, review your personal access tokens.",
     "token_for_other_viewer": "The token owner can manage this credential.",
@@ -364,7 +358,6 @@
     "session_for_other_viewer": "Ask {{reader}} whether they made these reads. Signing out on your browser does not affect theirs.",
     "run_issue": "Open the Execution log on issue {{issue}} and find {{run}}. If the run is still active and you have permission, select Cancel run, then confirm with Stop run.",
     "run_no_issue": "This run is not linked to an issue. Ask the agent’s owner or a workspace admin to check it.",
-    "run_hidden": "Ask the agent’s owner or a workspace admin to check the run.",
     "open_tokens": "Open token settings"
   }
 }

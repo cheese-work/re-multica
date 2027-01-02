@@ -109,21 +109,23 @@ func (m *ReadVolumeMonitor) BulkRead(next http.Handler) http.Handler {
 				_, user = requestClass(r)
 			}
 			if user != "" {
-				var route string
-				if m.notify != nil {
-					if routing := chi.RouteContext(r.Context()); routing != nil {
-						route = routing.RoutePattern()
-						if len(route) > 256 || strings.ContainsAny(route, "?#") {
-							route = ""
-						} else if route != "" {
-							route = r.Method + " " + route
-						}
-					}
-				}
-				m.record(r.Context(), user, principal.CredentialType, written.BytesWritten(), route)
+				m.record(r.Context(), user, principal.CredentialType, written.BytesWritten(), m.readVolumeRoute(r))
 			}
 		}
 	})
+}
+
+// readVolumeRoute reads the registered Chi template after the handler runs.
+func (m *ReadVolumeMonitor) readVolumeRoute(r *http.Request) string {
+	routing := chi.RouteContext(r.Context())
+	if routing == nil || m.notify == nil {
+		return ""
+	}
+	route := routing.RoutePattern()
+	if route == "" || len(route) > 256 || strings.ContainsAny(route, "?#") {
+		return ""
+	}
+	return r.Method + " " + route
 }
 
 // One hash per user holds the current window and an exponentially weighted
@@ -176,8 +178,8 @@ if alerted or (total < tonumber(ceiling) and not relative_spike) then
     return {}
 end
 redis.call('HSET', key, 'alerted', 1)
-local hard_limit = total >= tonumber(ceiling) and 1 or 0
-local result = {total, reads, baseline, workspace_bytes, workspace_reads, hard_limit}
+local rule = total >= tonumber(ceiling) and 'hard_limit' or 'sudden_spike'
+local result = {total, reads, baseline, workspace_bytes, workspace_reads, rule}
 if workspace_bytes > 0 then
     local fields = redis.call('HGETALL', workspace)
     local routes = {}
@@ -226,11 +228,8 @@ func (m *ReadVolumeMonitor) record(ctx context.Context, user string, credential 
 	}
 	report := ReadVolumeAlert{
 		WorkspaceID: *workspace, UserID: user, Credential: credential,
-		Bytes: alert[3].(int64), Reads: alert[4].(int64), Rule: "sudden_spike",
+		Bytes: alert[3].(int64), Reads: alert[4].(int64), Rule: alert[5].(string),
 		WindowStart: time.Unix(slot*int64(readVolumeWindow/time.Second), 0).UTC(), AlertTime: now,
-	}
-	if alert[5].(int64) == 1 {
-		report.Rule = "hard_limit"
 	}
 	for i := 6; i < len(alert); i += 3 {
 		report.Routes = append(report.Routes, ReadVolumeRoute{Template: alert[i].(string), Bytes: alert[i+1].(int64), Reads: alert[i+2].(int64)})

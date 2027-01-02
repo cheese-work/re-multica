@@ -410,9 +410,9 @@ func (h *Handler) ListInbox(w http.ResponseWriter, r *http.Request) {
 	resp := make([]InboxItemResponse, len(items))
 	for i, item := range items {
 		resp[i] = inboxRowToResponse(item, issuePrefix)
+		h.projectReadVolumeReport(r, wsUUID, &resp[i])
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
-	h.projectReadVolumeReports(r, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -501,9 +501,9 @@ func (h *Handler) ListArchivedInbox(w http.ResponseWriter, r *http.Request) {
 	resp := make([]InboxItemResponse, len(items))
 	for i, item := range items {
 		resp[i] = archivedInboxRowToResponse(item, issuePrefix)
+		h.projectReadVolumeReport(r, wsUUID, &resp[i])
 	}
 	h.resolveAppAutopilotInboxTitles(r.Context(), wsUUID, hidden, resp)
-	h.projectReadVolumeReports(r, wsUUID, resp)
 
 	writeJSON(w, http.StatusOK, resp)
 }

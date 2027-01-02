@@ -336,17 +336,11 @@
     "window": "5 分钟窗口",
     "coverage": "统计截至警报触发时刻 {{time}}，涵盖此用户以各种登录方式在此工作区发起的读取。",
     "trigger": "触发警报的请求",
-    "agent_owner": "智能体所有者",
     "reader": "读取者",
-    "sign_in": "登录方式",
     "agent_run": "智能体运行",
-    "session": "浏览器会话",
-    "token_name": "令牌名称",
     "client": "客户端",
     "top_routes": "前 5 个 API 分组",
-    "route_coverage": "按读取量排列，统计截至警报触发时刻的工作区读取。",
     "route": "分组和路由模板",
-    "volume": "读取量",
     "no_routes": "没有按路由划分的明细。",
     "token_self": "如果你不认识这项活动，请检查你的个人访问令牌。",
     "token_for_other_viewer": "令牌所有者可以管理此凭据。",
@@ -354,7 +348,6 @@
     "session_for_other_viewer": "请询问 {{reader}} 是否发起了这些读取。在你的浏览器退出登录不会影响对方的浏览器。",
     "run_issue": "打开事项 {{issue}} 的执行日志并找到 {{run}}。若运行仍在进行且你有权限，请选择\"取消运行\"，再选择\"停止运行\"确认。",
     "run_no_issue": "此运行未关联事项。请让智能体所有者或工作区管理员检查。",
-    "run_hidden": "请让智能体所有者或工作区管理员检查此运行。",
     "open_tokens": "打开令牌设置"
   }
 }
