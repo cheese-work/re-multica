@@ -626,6 +626,7 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 				{"timeout, then checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
 				{"conflict with green checks", "review_conflict", func(s *githubState) { s.mergeable = false }},
 				{"conflict resolved, checks are pending", "review_checks", func(s *githubState) { s.conclusion = "" }},
+				{"conflict again", "review_conflict", func(s *githubState) { s.mergeable = false }},
 			} {
 				current := clean
 				tc.change(&current)
@@ -643,6 +644,43 @@ func testPRCIHandoff(t *testing.T, terminal string) {
 					t.Errorf("%s: wait = %+v, want %s with a next try and no failed attempts; context %s", tc.name, wait, tc.want, row.Context)
 				}
 			}
+
+			wantReason := func(when, want string) {
+				t.Helper()
+				row, err := testHandler.Queries.GetAgentTask(ctx, parseUUID(queued))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if wait := taskQueueWaitFrom(row); wait == nil || wait.Reason != want {
+					t.Errorf("%s: wait = %+v, want %s; context %s", when, wait, want, row.Context)
+				}
+			}
+			claimWhilePending := func() {
+				t.Helper()
+				dbfx.Exec(t, "UPDATE github_pull_request SET updated_at=clock_timestamp() WHERE id=$1", pr.ID)
+				dbfx.Exec(t, "UPDATE agent_task_queue SET not_before=NULL WHERE id=$1", queued)
+				if claimed, _, _, _ := claimAgentInstructionsForTest(t, reviewRuntime); claimed != "" {
+					t.Fatalf("claimed %s while the lookup is pending", claimed)
+				}
+			}
+			githubDelay.Store(int64(2 * time.Second))
+			defer githubDelay.Store(0)
+			claimWhilePending()
+			wantReason("lookup pending on the same head", "review_conflict")
+
+			const pushed = "5afe0000000000000000000000000000000000a3"
+			defer dbfx.Exec(t, "UPDATE github_pull_request SET head_sha=$2, pr_updated_at=$3 WHERE id=$1", pr.ID, clean.head, pr.PrUpdatedAt)
+			var push ghPullRequestPayload
+			push.Action, push.Repository.Name, push.Repository.Owner.Login = "synchronize", "ci-handoff", "acme"
+			push.PullRequest.Number, push.PullRequest.Title, push.PullRequest.State, push.PullRequest.Draft = 1, "Fix", "open", true
+			push.PullRequest.Head.SHA, push.PullRequest.UpdatedAt = pushed, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+			testHandler.mirrorPullRequestForWorkspace(ctx, parseUUID(testWorkspaceID), inst, &push, prLinkPolicy{indeterminate: true})
+			wantReason("pushed, before the next claim", "review_checks")
+
+			// A claim that read the old head may write it after the push.
+			dbfx.Exec(t, "UPDATE agent_task_queue SET context=context || jsonb_build_object('review_ci_conflict_head',$2::text) WHERE id=$1", queued, clean.head)
+			claimWhilePending()
+			wantReason("first lookup pending on the pushed head", "review_checks")
 		})
 	}
 	for _, mode := range []string{

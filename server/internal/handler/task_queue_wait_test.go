@@ -16,7 +16,7 @@ func TestTaskQueueWaitNamesCurrentReason(t *testing.T) {
 		{"CI lookup still failing", "queued", `{"review_ci_delayed":true,"review_ci_unavailable":true,"claim_source_error":"load review CI: context deadline exceeded","claim_source_failures":2}`, "review_evidence_timeout"},
 		{"CI lookup works again", "queued", `{"review_ci_delayed":true,"review_ci_unavailable":false,"claim_source_error":"load review CI: context deadline exceeded","claim_source_failures":2}`, "review_checks"},
 		{"another error stays", "queued", `{"review_ci_delayed":true,"review_ci_unavailable":false,"claim_source_error":"load skill: timeout","claim_source_failures":1}`, "claim_input_unavailable"},
-		{"merge conflict", "queued", `{"review_ci_delayed":true,"review_ci_unavailable":false,"review_ci_conflict":true}`, "review_conflict"},
+		{"merge conflict", "queued", `{"review_ci_delayed":true,"review_ci_unavailable":false,"review_ci_conflict_head":"abc"}`, "review_conflict"},
 		{"started", "running", `{"review_unknown_author_lab":false}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

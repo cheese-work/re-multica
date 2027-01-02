@@ -176,6 +176,8 @@ export function QueuedRunReason({ task, fallback }: { task: AgentTask; fallback:
   const reason = useQueuedRunReason(task);
   if (!reason) return fallback;
   const { short, detail } = reason;
+  // In a narrow row the reason shrinks to a touch target before the issue key
+  // does. The factor is large so the key loses no subpixel, which would add "…".
   return (
     <Popover>
       <PopoverTrigger className="flex h-6 min-w-12 max-w-[70%] shrink-[9999] items-center gap-1 rounded-xs text-caption text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">

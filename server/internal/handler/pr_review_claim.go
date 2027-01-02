@@ -90,7 +90,7 @@ func (h *Handler) isWorkflowReviewer(ctx context.Context, issue db.Issue, task d
 func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, task *db.AgentTaskQueue, starting bool) *claimBuildFailure {
 	var input struct {
 		Unavailable   bool   `json:"review_ci_unavailable"`
-		Conflict      bool   `json:"review_ci_conflict"`
+		ConflictHead  string `json:"review_ci_conflict_head"`
 		Delayed       bool   `json:"review_ci_delayed"`
 		Notified      bool   `json:"review_ci_timeout_notified"`
 		LoggedRedHead string `json:"review_ci_logged_red_head"`
@@ -187,9 +187,13 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	// An in-flight lookup has no availability result yet.
 	lastUnavailable := unavailable || (pending && input.Unavailable)
+	conflictHead := ""
+	if result.conflict || (pending && input.ConflictHead == pr.HeadSha) {
+		conflictHead = pr.HeadSha
+	}
 	fields := map[string]any{
 		"review_ci_delayed": true, "review_ci_timeout_notified": input.Notified, "review_ci_unavailable": lastUnavailable,
-		"review_ci_conflict": result.conflict || (pending && input.Conflict),
+		"review_ci_conflict_head": conflictHead,
 	}
 	if unavailable {
 		fields["claim_source_error"] = fmt.Sprintf("load review CI: %v", err)
@@ -207,6 +211,10 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}
+	if requeued && conflictHead != "" {
+		// A push may have landed while this claim was being decided.
+		h.clearOldReviewConflicts(ctx, pr.ID)
+	}
 	if requeued && logRed {
 		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),
 			"task_id", uuidToString(task.ID), "pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
@@ -218,6 +226,31 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
 	}
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
+}
+
+// clearOldReviewConflicts stops queued reviews from naming a conflict that was
+// found on a commit no linked pull request points at any more. It changes only
+// the shown reason, not when the review is claimed.
+func (h *Handler) clearOldReviewConflicts(ctx context.Context, prID pgtype.UUID) {
+	rows, err := h.DB.Query(ctx, `UPDATE agent_task_queue t SET context=t.context-'review_ci_conflict_head'
+		WHERE t.status='queued' AND t.context->>'review_ci_conflict_head'<>''
+		  AND t.issue_id IN (SELECT issue_id FROM issue_pull_request WHERE pull_request_id=$1)
+		  AND NOT EXISTS (SELECT 1 FROM issue_pull_request ip JOIN github_pull_request pr ON pr.id=ip.pull_request_id
+			WHERE ip.issue_id=t.issue_id AND pr.head_sha=t.context->>'review_ci_conflict_head')
+		RETURNING t.id`, prID)
+	var ids []pgtype.UUID
+	if err == nil {
+		ids, err = pgx.CollectRows(rows, pgx.RowTo[pgtype.UUID])
+	}
+	if err != nil {
+		slog.Warn("clear old review conflict", "pr_id", uuidToString(prID), "error", err)
+		return
+	}
+	for _, id := range ids {
+		if task, err := h.Queries.GetAgentTask(ctx, id); err == nil {
+			h.TaskService.BroadcastTaskQueued(ctx, task)
+		}
+	}
 }
 
 type reviewClaimLookupKey struct {

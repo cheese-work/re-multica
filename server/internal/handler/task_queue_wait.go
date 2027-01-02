@@ -23,8 +23,9 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		ReviewCI   bool   `json:"review_ci_delayed"`
 		// The latest CI lookup. Rows that predate this field keep their error.
 		CIUnavailable *bool `json:"review_ci_unavailable"`
-		CIConflict    bool  `json:"review_ci_conflict"`
-		ReviewRuntime bool  `json:"review_runtime_deferred"`
+		// The commit the latest lookup found a merge conflict on.
+		CIConflictHead string `json:"review_ci_conflict_head"`
+		ReviewRuntime  bool   `json:"review_runtime_deferred"`
 		// Set while no runtime may take the review, removed when one may.
 		UnknownAuthor *bool `json:"review_unknown_author_lab"`
 	}
@@ -52,7 +53,7 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		wait.Reason = "review_author_unknown"
 	case state.UnknownAuthor != nil:
 		wait.Reason = "review_no_runtime"
-	case state.ReviewCI && state.CIConflict:
+	case state.ReviewCI && state.CIConflictHead != "":
 		wait.Reason = "review_conflict"
 	case state.ReviewCI:
 		wait.Reason = "review_checks"

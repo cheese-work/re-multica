@@ -346,17 +346,17 @@ export function ActiveTaskRow({
         <button
           type="button"
           onClick={onJump}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 self-stretch overflow-hidden rounded-xs text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {triggerText}
           <TaskCommentCoverage task={task} />
           <span className="sr-only">{t(($) => $.execution_log.jump_to_run)}</span>
         </button>
       ) : (
-        <>
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           {triggerText}
           <TaskCommentCoverage task={task} />
-        </>
+        </div>
       )}
       {task.status === "queued" ? null : held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
         {task.status === "running" ? (
@@ -650,11 +650,8 @@ export function TaskCommentCoverage({ task }: { task: AgentTask }) {
   if (commentIds.size <= 1) return null;
 
   const label = t(($) => $.execution_log.included_comments, { count: commentIds.size });
-  // A narrow row takes width from the count first, then the wait reason down to
-  // a touch target, then the issue key. The steps are large so that the next
-  // one loses nothing (not even a subpixel, which would add an ellipsis).
   return (
-    <span title={label} className="min-w-0 shrink-[99999999] truncate text-micro text-muted-foreground">
+    <span title={label} className="min-w-0 truncate text-micro text-muted-foreground">
       {label}
     </span>
   );

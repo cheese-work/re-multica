@@ -77,10 +77,12 @@ test("a queued run keeps its wait reason in reach on a 320px touch screen", asyn
     await expect(row).toContainText(child.identifier);
     await expect(row).toContainText("Включает 5 комментариев");
     const count = row.getByText("Включает 5 комментариев", { exact: true });
-    for (const identifier of ["RC-1", "RC-1567", "PLATFORM-12345"]) {
+    const key = row.getByText(child.identifier, { exact: true });
+    expect(await key.evaluate((el) => el.scrollWidth - el.clientWidth), "the count gives way before the issue key").toBe(0);
+    for (const identifier of [child.identifier, "PLATFORM-12345"]) {
       await row.locator(".font-mono").evaluate((el, text) => { el.textContent = text; }, identifier);
       expect(Math.round((await reason.boundingBox())!.width), `touch width next to ${identifier}`).toBeGreaterThanOrEqual(48);
-      expect(await count.evaluate((el) => el.getBoundingClientRect().width), "the count gives way first").toBeLessThan(1);
+      expect(await count.evaluate((el) => el.getBoundingClientRect().width), "the count is gone before anything else shrinks").toBeLessThan(1);
       expect((await row.boundingBox())!.height, "row stays on one line").toBeLessThanOrEqual(32);
       expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth), `row overflow next to ${identifier}`).toBe(0);
     }
