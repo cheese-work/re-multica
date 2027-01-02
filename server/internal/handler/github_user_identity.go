@@ -894,14 +894,15 @@ type daemonGitHubRepoTokenRequest struct {
 }
 
 type daemonGitHubRepoTokenResponse struct {
-	Managed            bool   `json:"managed"`
-	ReadGrant          bool   `json:"read_grant,omitempty"`
-	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
-	Token              string `json:"token,omitempty"`
-	BotLogin           string `json:"bot_login,omitempty"`
-	BotEmail           string `json:"bot_email,omitempty"`
-	Owner              string `json:"owner,omitempty"`
-	Repo               string `json:"repo,omitempty"`
+	RepositorySelection string `json:"repository_selection,omitempty"`
+	Managed             bool   `json:"managed"`
+	ReadGrant           bool   `json:"read_grant,omitempty"`
+	PermissionsMissing  bool   `json:"permissions_missing,omitempty"`
+	Token               string `json:"token,omitempty"`
+	BotLogin            string `json:"bot_login,omitempty"`
+	BotEmail            string `json:"bot_email,omitempty"`
+	Owner               string `json:"owner,omitempty"`
+	Repo                string `json:"repo,omitempty"`
 }
 
 // parseGitHubOwnerRepo parses a GitHub HTTPS or SSH remote URL into lowercase
@@ -953,12 +954,13 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 // repositoriesInstallationToken is what GitHub answered for a multi-repository
 // token request.
 type repositoriesInstallationToken struct {
-	Token       string
-	ExpiresAt   time.Time
-	Permissions map[string]string
-	OwnerID     int64
-	OwnerType   string
-	Repository  string
+	RepositorySelection string
+	Token               string
+	ExpiresAt           time.Time
+	Permissions         map[string]string
+	OwnerID             int64
+	OwnerType           string
+	Repository          string
 }
 
 func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
@@ -972,12 +974,17 @@ func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, in
 // requestRepositoryInstallationGrant retains a returned token on a scope
 // mismatch so task-bound mints can schedule its revocation.
 func requestRepositoryInstallationGrant(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
+	return requestGitHubInstallationToken(ctx, appJWT, installationID, owner, repos, permissions, false)
+}
+
+func requestGitHubInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string, installationWide bool) (repositoriesInstallationToken, error) {
 	client := &http.Client{Timeout: 15 * time.Second}
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", strings.TrimRight(githubAPIBase, "/"), installationID)
-	body, err := json.Marshal(map[string]any{
-		"repositories": repos,
-		"permissions":  permissions,
-	})
+	scope := map[string]any{"permissions": permissions}
+	if !installationWide {
+		scope["repositories"] = repos
+	}
+	body, err := json.Marshal(scope)
 	if err != nil {
 		return repositoriesInstallationToken{}, err
 	}
@@ -1007,10 +1014,11 @@ func requestRepositoryInstallationGrant(ctx context.Context, appJWT string, inst
 		return repositoriesInstallationToken{}, fmt.Errorf("create multi-repo installation token: github status %d", res.StatusCode)
 	}
 	var payload struct {
-		Token        string            `json:"token"`
-		ExpiresAt    time.Time         `json:"expires_at"`
-		Permissions  map[string]string `json:"permissions"`
-		Repositories []struct {
+		RepositorySelection string            `json:"repository_selection"`
+		Token               string            `json:"token"`
+		ExpiresAt           time.Time         `json:"expires_at"`
+		Permissions         map[string]string `json:"permissions"`
+		Repositories        []struct {
 			Name  string `json:"name"`
 			Owner struct {
 				Login string `json:"login"`
@@ -1027,6 +1035,19 @@ func requestRepositoryInstallationGrant(ctx context.Context, appJWT string, inst
 	}
 	grant := repositoriesInstallationToken{
 		Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions,
+		RepositorySelection: payload.RepositorySelection,
+	}
+	// The CI watcher requests the entire owner installation.
+	if installationWide {
+		for _, repo := range payload.Repositories {
+			if !strings.EqualFold(repo.Owner.Login, owner) {
+				if err := revokeGitHubInstallationToken(client, payload.Token); err != nil {
+					slog.ErrorContext(ctx, "GitHub CI watcher token revocation failed", "installation_id", installationID)
+				}
+				return repositoriesInstallationToken{}, errors.New("GitHub installation token owner mismatch")
+			}
+		}
+		return grant, nil
 	}
 	allowed := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
@@ -1154,6 +1175,11 @@ func (h *Handler) handleDaemonGitHubRepoToken(w http.ResponseWriter, r *http.Req
 		}
 	} else if req.Profile != "" {
 		writeError(w, http.StatusBadRequest, "unexpected token profile")
+		return
+	}
+	if req.Purpose == "ci-watch" && bucket == "" {
+		audit.purpose = "ci-watch"
+		h.issueCIWatchToken(w, r, workspaceID, req, &audit)
 		return
 	}
 	if req.Purpose != "" && !isolated {

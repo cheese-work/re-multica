@@ -1469,6 +1469,19 @@ type GithubPullRequestCheckSuite struct {
 	UpdatedAt  pgtype.Timestamptz `json:"updated_at"`
 }
 
+type GithubPushEvidence struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	IssueID     pgtype.UUID `json:"issue_id"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	Repo        string      `json:"repo"`
+	Ref         string      `json:"ref"`
+	BeforeSha   string      `json:"before_sha"`
+	HeadSha     string      `json:"head_sha"`
+	AuthorName  string      `json:"author_name"`
+	AuthorLab   string      `json:"author_lab"`
+	BotLogin    string      `json:"bot_login"`
+}
+
 type InboxItem struct {
 	ID            pgtype.UUID        `json:"id"`
 	WorkspaceID   pgtype.UUID        `json:"workspace_id"`

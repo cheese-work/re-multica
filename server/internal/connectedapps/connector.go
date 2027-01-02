@@ -374,6 +374,7 @@ func (s *Service) AccountQuota(ctx context.Context) (pgtype.UUID, []Row, bool, e
 				q.Run = sub2apiBurnQuota
 				q.Fields = append(slices.Clone(q.Fields),
 					Field{Name: "rejection_reason", Type: "string"},
+					Field{Name: "saver_only", Type: "boolean"},
 					Field{Name: "last_used_at", Type: "string", Nullable: true},
 				)
 				rows, err := c.run(ctx, q, s.now())

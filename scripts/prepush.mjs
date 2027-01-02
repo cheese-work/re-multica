@@ -69,7 +69,7 @@ function unitTests(root, goFiles) {
 export function selectChecks(root, files, base, hasUpstream = false, pr = {}) {
   const touches = (pattern) => files.some((file) => pattern.test(file));
   const inScope = (scope) => files.some((file) => filters[scope].some((glob) => matchesGlob(file, glob)));
-  const checks = [];
+  const checks = [node("Service adapter guard", "scripts/check-service-adapters.mjs", base, "--fetch-upstream")];
   const goFiles = files.filter((file) => /^server\/.+\.go$/.test(file));
   const units = unitTests(root, goFiles);
   if (touches(/^server\/(.+\.go|go\.(mod|sum))$/)) {

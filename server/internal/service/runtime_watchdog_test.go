@@ -7,9 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func (f *fallbackFixture) watchdog(want int) {
@@ -599,26 +601,145 @@ func TestRuntimeQueueWaitKnownReasonsOnSharedMachine(t *testing.T) {
 	}
 }
 
-func TestRuntimeWatchdogRecoversOnlyTheAgentWhoseRunsCleared(t *testing.T) {
+func TestRuntimeWatchdogGroupsDeliveryUntilLastAgentClears(t *testing.T) {
 	f := newFallbackFixture(t, false)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
 	f.setOnline(0, false)
+	f.setOnline(1, false)
 	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
-	second := f.fx.Agent(t, "second agent", f.runtimes[0])
-	f.fx.Task(t, second, testutil.Cols{"runtime_id": f.runtimes[0], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
-	f.watchdog(2)
+	f.watchdog(1)
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `SELECT id FROM inbox_item WHERE workspace_id=$1
+		AND details->>'runtime_stall'='queue/stalled' AND NOT read`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE inbox_item SET read=true WHERE id=$1", notice)
+
+	secondAgent := f.fx.Agent(t, "second agent", f.runtimes[1])
+	second := f.fx.Task(t, secondAgent, testutil.Cols{
+		"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	if unread := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND NOT read`, f.fx.WorkspaceID); unread != 0 {
+		t.Fatalf("joining an existing notice marked %d notices unread", unread)
+	}
+	if incidents := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1`, f.fx.WorkspaceID); incidents != 2 {
+		t.Fatalf("agent incidents = %d, want 2", incidents)
+	}
+
 	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id=$2
+		AND title='Machine queue is stalled' AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("recovering the first agent must leave the machine notice stalled")
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1 AND agent_id=$2`, f.fx.WorkspaceID, secondAgent); n != 1 {
+		t.Fatal("recovering the first agent must leave the second incident open")
+	}
+
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", second, f.now)
+	f.watchdog(1)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id=$2 AND read
+		AND title='Machine queue stall cleared' AND details->>'runtime_stall'='queue/recovered'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("recovering the last agent must clear the original machine notice")
+	}
+
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
 	f.watchdog(2)
-	for _, tc := range []struct {
-		title, phase string
-		snapshot     bool
-	}{
-		{"fallback-agent's queue stall cleared", "queue/recovered", false},
-		{"second agent's queue is stalled", "queue/stalled", true},
-	} {
-		if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND title=$2
-			AND details->>'runtime_stall'=$3 AND (details ? 'machine_queue_wait')=$4`,
-			f.fx.WorkspaceID, tc.title, tc.phase, tc.snapshot); n != 1 {
-			t.Fatalf("notices matching %q = %d, want 1", tc.title, n)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id<>$2 AND NOT read
+		AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("a new machine incident must create a new unread notice")
+	}
+}
+
+func TestRuntimeWatchdogNewAgentReopensActionDoneMachineNotice(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.setOnline(0, true)
+	f.setOnline(1, true)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[0], f.now)
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(1)
+	f.exec("UPDATE agent_runtime SET paused_at=NULL WHERE id=$1", f.runtimes[0])
+	f.watchdog(1)
+
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `UPDATE inbox_item SET archived=true WHERE workspace_id=$1
+		AND details->>'runtime_stall'='queue/action_done' AND read RETURNING id`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatalf("archive settled notice: %v", err)
+	}
+	var unread int
+	f.svc.Bus.Subscribe(protocol.EventInboxUnread, func(e events.Event) {
+		payload, _ := e.Payload.(map[string]any)
+		if e.WorkspaceID == f.fx.WorkspaceID && payload["item_id"] == notice && payload["recipient_id"] == f.fx.UserID {
+			unread++
 		}
+	})
+	f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[1], f.now)
+	secondAgent := f.fx.Agent(t, "second agent", f.runtimes[1])
+	f.fx.Task(t, secondAgent, testutil.Cols{
+		"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND NOT read AND NOT archived
+		AND details->>'runtime_stall'='queue/stalled'`, notice); n != 1 || unread != 1 {
+		t.Fatalf("reopened notice rows = %d, unread events = %d, want one each", n, unread)
+	}
+}
+
+func TestRuntimeWatchdogDiscardedBuilderSettlesMachineNotice(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
+	f.setOnline(0, false)
+	f.setOnline(1, false)
+	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(1)
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `UPDATE inbox_item SET read=true, archived=true
+		WHERE workspace_id=$1 AND details->>'runtime_stall'='queue/stalled' RETURNING id`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+
+	builder := f.fx.Agent(t, "builder", f.runtimes[1], testutil.Cols{
+		"kind": "system", "system_key": "agent_builder:" + f.fx.UserID,
+	})
+	chatID := f.fx.ChatSession(t, builder)
+	f.fx.Task(t, builder, testutil.Cols{
+		"runtime_id": f.runtimes[1], "chat_session_id": chatID, "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1 AND agent_id=$2`, f.fx.WorkspaceID, builder); n != 1 {
+		t.Fatal("the Builder must join the machine incident before discard")
+	}
+	if err := f.svc.runInTx(t.Context(), func(q *db.Queries) error {
+		chat, err := q.GetChatSession(t.Context(), util.MustParseUUID(chatID))
+		if err != nil {
+			return err
+		}
+		_, err = DeleteChatSessionRows(t.Context(), q, chat)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND details->>'runtime_stall'='queue/stalled'`, notice); n != 1 {
+		t.Fatal("discarding the Builder must keep the remaining agent's notice stalled")
+	}
+
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE id=$1 AND details->>'runtime_stall'='queue/recovered'`, notice); n != 1 {
+		t.Fatal("finishing the last run must clear the notice after the Builder was discarded")
+	}
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.watchdog(2)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id<>$2 AND NOT read AND NOT archived
+		AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("the next stall on the machine must produce a new unread notice")
 	}
 }

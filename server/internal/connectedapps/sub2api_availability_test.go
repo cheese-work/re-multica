@@ -140,3 +140,28 @@ func TestSub2APIBurnWindowReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestSub2APICodexFiveHour(t *testing.T) {
+	for _, age := range []time.Duration{time.Minute, 2 * time.Hour} {
+		get := func(_ context.Context, _ string, _ url.Values, out any) error {
+			reset := contractNow.Add(time.Hour).Format(time.RFC3339)
+			body := fmt.Sprintf(`{"data":{"total":1,"items":[{"id":1,"platform":"openai","extra":{
+    "codex_5h_used_percent":0,"codex_5h_reset_at":%q,"codex_7d_used_percent":55,"codex_7d_reset_at":%q,
+    "codex_usage_updated_at":%q}}]}}`, reset, reset, contractNow.Add(-age).Format(time.RFC3339))
+			return json.Unmarshal([]byte(body), out)
+		}
+		for _, read := range []func(context.Context, Get, time.Time) ([]Row, error){sub2apiAccountQuota, sub2apiBurnQuota} {
+			rows, err := read(t.Context(), get, contractNow)
+			if err != nil || len(rows) != 2 || rows[1]["window"] != "5h" {
+				t.Fatalf("Codex 5h is missing: rows=%v err=%v", rows, err)
+			}
+			var want any
+			if age == time.Minute {
+				want = 0.0
+			}
+			if got := rows[1]["used_percent"]; got != want {
+				t.Fatalf("Codex 5h (%s) = %v, want %v", age, got, want)
+			}
+		}
+	}
+}

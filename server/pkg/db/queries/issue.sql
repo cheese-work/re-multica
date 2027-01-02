@@ -720,7 +720,9 @@ cleared_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE issue_id IN (SELECT target.id FROM target)
 ),
 cleared_github_push_evidence AS (
-    DELETE FROM github_push_evidence WHERE issue_id IN (SELECT target.id FROM target) AND workspace_id = sqlc.arg(workspace_id)
+    DELETE FROM github_push_evidence AS evidence
+    WHERE evidence.issue_id IN (SELECT target.id FROM target)
+      AND evidence.workspace_id = $2
 ),
 cleared_description_collab_state AS (
     DELETE FROM issue_description_collab_state WHERE issue_id IN (SELECT target.id FROM target)

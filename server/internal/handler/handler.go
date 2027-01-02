@@ -241,6 +241,8 @@ type RuntimeRecoveryNotifier interface {
 }
 
 type Handler struct {
+	// FileProjectOnCreate is wired by the project folders extension at startup.
+	FileProjectOnCreate    func(context.Context, pgx.Tx, db.Project, pgtype.UUID, string) (pgtype.UUID, error)
 	EnvironmentScreens     *EnvironmentScreens
 	browserPush            *browserPushConfig
 	InboxReads             *inboxread.Guard
