@@ -11,6 +11,7 @@ ORDER BY id;
 -- Read queued rows only after a fresh slot report says the source is full.
 -- Include ineligible waits so the observation can explain a zero yield.
 SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queued_at,
+       (provider_wait_reason(t, source) IS NULL)::bool AS provider_admitted,
        (CASE
          WHEN t.capacity_spilled_at IS NOT NULL THEN 'already_spilled'
          WHEN t.pilot_runtime_id IS NOT NULL THEN 'pilot_pinned'
@@ -37,6 +38,7 @@ SELECT t.id, t.agent_id, COALESCE(t.fire_at, t.created_at)::timestamptz AS queue
          ELSE ''
        END)::text AS blocker
 FROM agent_task_queue t
+JOIN agent_runtime source ON source.id = t.runtime_id
 JOIN agent a ON a.id = t.agent_id
 LEFT JOIN issue i ON i.id = t.issue_id AND i.workspace_id = a.workspace_id
 WHERE t.status = 'queued' AND t.runtime_id = @runtime_id

@@ -95,8 +95,10 @@ UPDATE workspace SET
                                           THEN COALESCE(sqlc.narg('settings')::jsonb, settings)
                                           ELSE settings END) -> 'transition_evidence_gate', 'null'::jsonb), '{}'::jsonb)
                     || sqlc.narg('transition_evidence_gate')::jsonb) END
-    END - 'provider_limits') || CASE WHEN settings ? 'provider_limits'
-        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END,
+    END - 'provider_limits' - 'meter_provider_limits') || CASE WHEN settings ? 'provider_limits'
+        THEN jsonb_build_object('provider_limits', settings->'provider_limits') ELSE '{}'::jsonb END
+        || CASE WHEN settings ? 'meter_provider_limits'
+        THEN jsonb_build_object('meter_provider_limits', settings->'meter_provider_limits') ELSE '{}'::jsonb END,
     repos = COALESCE(sqlc.narg('repos'), repos),
     issue_prefix = COALESCE(sqlc.narg('issue_prefix'), issue_prefix),
     avatar_url = COALESCE(sqlc.narg('avatar_url'), avatar_url),

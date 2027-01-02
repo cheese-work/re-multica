@@ -271,7 +271,7 @@ func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntime
 		if from.RuntimeID != source.ID {
 			continue
 		}
-		if RuntimeFallbackBlocked(from) != "" {
+		if !capacityProviderUsable(from, row.ProviderAdmitted) {
 			return noTarget, "source_unusable", nil
 		}
 		reason := "no_later_same_provider_peer"
@@ -281,7 +281,7 @@ func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntime
 				continue
 			}
 			switch {
-			case !peer.OwnerID.Valid || RuntimeFallbackBlocked(entry) != "":
+			case !peer.OwnerID.Valid || !capacityProviderUsable(entry, row.ProviderAdmitted):
 				reason = "peer_unusable"
 			case peer.RuntimeMode != source.RuntimeMode || len(entry.ExclusiveTags) != 0:
 				reason = "peer_restricted"
@@ -327,4 +327,10 @@ func capacityWaitDecision(ctx context.Context, q *db.Queries, row db.ListRuntime
 		return noTarget, reason, nil
 	}
 	return noTarget, "source_not_in_order", nil
+}
+
+// The peer shares the source's workspace and provider policy.
+func capacityProviderUsable(entry fallbackEntry, admitted bool) bool {
+	blocked := RuntimeFallbackBlocked(entry)
+	return blocked == "" || (blocked == "provider_saver" && admitted)
 }
