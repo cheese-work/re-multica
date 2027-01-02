@@ -1910,6 +1910,12 @@
     "change_role": "역할 변경",
     "remove_action": "워크스페이스에서 제거",
     "cannot_demote_last_owner_title": "먼저 다른 멤버를 소유자로 승격하세요. 워크스페이스에는 최소 한 명의 소유자가 필요합니다.",
+    "show_permissions": "멤버와 게스트에게 역할 권한 표시",
+    "show_permissions_help": "켜면 각 사용자는 자신의 역할에 허용된 작업을 볼 수 있습니다.",
+    "permissions_saved_shown": "저장했습니다. 멤버와 게스트가 자신의 역할 요약을 볼 수 있습니다.",
+    "permissions_saved_hidden": "저장했습니다. 멤버와 게스트에게 역할 요약이 표시되지 않습니다.",
+    "permissions_failed_shown": "저장하지 못했습니다. 요약이 계속 표시됩니다.",
+    "permissions_failed_hidden": "저장하지 못했습니다. 요약이 계속 숨겨져 있습니다.",
     "role_facts": {
       "open_any": "모든 에이전트의 비밀 값을 열 수 있습니다",
       "open_own": "본인 에이전트의 비밀 값만 열 수 있습니다",

@@ -2074,6 +2074,12 @@
     "change_role": "更改角色",
     "remove_action": "从工作区移除",
     "cannot_demote_last_owner_title": "请先把另一位成员升级为所有者——工作区必须至少保留一位所有者。",
+    "show_permissions": "向成员和访客显示角色权限",
+    "show_permissions_help": "开启后，每个人都能看到其角色允许执行的操作。",
+    "permissions_saved_shown": "已保存。成员和访客可以查看自己角色的权限摘要。",
+    "permissions_saved_hidden": "已保存。角色权限摘要已对成员和访客隐藏。",
+    "permissions_failed_shown": "无法保存。权限摘要仍然显示。",
+    "permissions_failed_hidden": "无法保存。权限摘要仍然隐藏。",
     "role_facts": {
       "open_any": "可查看任何智能体的密钥",
       "open_own": "只能查看自己拥有的智能体的密钥",

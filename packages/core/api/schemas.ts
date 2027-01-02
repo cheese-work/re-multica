@@ -5028,6 +5028,16 @@ const BatchAgentEnvResultSchema = z
     }),
   );
 
+export const AgentEnvAccessSchema = z.object({
+  workspace_roles: z.array(z.string()),
+  can_reveal: z.boolean(),
+  last_reveal: z.object({
+    actor_name: z.string(),
+    created_at: z.iso.datetime({ offset: true }),
+    keys: z.array(z.string()),
+  }).nullable(),
+}).optional().catch(undefined);
+
 export const BatchUpdateAgentEnvResponseSchema = z
   .object({
     dry_run: z.boolean().catch(false),
