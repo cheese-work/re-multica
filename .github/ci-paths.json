@@ -58,6 +58,7 @@
     "packages/core/types/inbox.ts",
     "packages/views/common/config-approval-card.tsx",
     "packages/views/agents/components/tabs/env-tab.tsx",
+    "packages/views/agents/components/tabs/test-fixtures/server-failure-reasons.json",
     "packages/views/locales/role-facts.generated.json",
     "packages/views/run-verification/held-run.tsx",
     "packages/views/settings/components/members-tab.tsx",
