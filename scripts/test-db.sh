@@ -42,7 +42,7 @@ label=io.multica.test-db
 remove() {
   local options=()
   [[ $engine != podman ]] || options+=(--ignore)
-  "$engine" rm --force "${options[@]}" "$1" >/dev/null
+  "$engine" rm --force ${options[@]+"${options[@]}"} "$1" >/dev/null
 }
 
 if [[ $action == stop ]]; then
@@ -84,7 +84,7 @@ fi
 
 password=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
 container=$(POSTGRES_PASSWORD="$password" "$engine" create --rm \
-  --name "$name" --label "$label=true" --log-driver none "${options[@]}" \
+  --name "$name" --label "$label=true" --log-driver none ${options[@]+"${options[@]}"} \
   --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD \
   --tmpfs /var/lib/postgresql/data:rw,size=2g \
   "$image" -c fsync=off)

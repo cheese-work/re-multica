@@ -2,6 +2,36 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+if [[ ${1:-} == --stub-docker ]]; then
+  stub_dir=$(mktemp -d)
+  trap 'rm -r "$stub_dir"' EXIT
+  export PATH="$stub_dir:$PATH" TEST_DB_ENGINE=docker
+  unset MULTICA_TASK_ID MULTICA_ISSUE_ID
+  export TEST_DB_STUB_ID=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+  export TEST_DB_STUB_LOG="$stub_dir/calls"
+  cat >"$stub_dir/docker" <<'DOCKER'
+#!/bin/bash
+set -eu
+printf '%s\n' "$1" >>"$TEST_DB_STUB_LOG"
+case "$1" in
+  create) printf '%s\n' "$TEST_DB_STUB_ID" ;;
+  start|exec) [[ $2 == "$TEST_DB_STUB_ID" ]] ;;
+  port) printf '127.0.0.1:54321\n' ;;
+  inspect) printf '%s true\n' "$TEST_DB_STUB_ID" ;;
+  rm) [[ $# == 3 && $2 == --force && $3 == "$TEST_DB_STUB_ID" ]] ;;
+  *) exit 1 ;;
+esac
+DOCKER
+  chmod +x "$stub_dir/docker"
+  url=$(/bin/bash test-db.sh start bash32-test-db)
+  [[ $url == postgresql://postgres:*@127.0.0.1:54321/postgres?sslmode=disable ]]
+  /bin/bash test-db.sh stop bash32-test-db
+  [[ $(cat "$TEST_DB_STUB_LOG") == $'create\nstart\nexec\nport\ninspect\nrm' ]]
+  echo "PASS: Docker start and stop with the system Bash"
+  exit 0
+fi
+
 name="multica-test-db-smoke-$$-$RANDOM"
 if [[ -z ${TEST_DB_ENGINE:-} ]]; then
   if command -v podman >/dev/null; then
