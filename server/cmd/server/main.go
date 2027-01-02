@@ -996,6 +996,15 @@ func main() {
 	// logging them on the tick that fails and retrying on the next
 	// cycle, so a temporary outage does not crash the server.
 	schedulerMgr := scheduler.NewManager(pool, scheduler.Options{})
+	docsLintJob, err := scheduler.DocsLintJob(pool, os.Getenv("MULTICA_DOCS_LINT_WORKSPACE"),
+		os.Getenv("MULTICA_DOCS_LINT_ISSUE"), os.Getenv("MULTICA_DOCS_LINT_SEED"), os.Getenv("MULTICA_DOCS_LINT_EXEMPT_ROOTS"))
+	if err != nil {
+		slog.Error("scheduler: docs lint disabled by invalid configuration", "error", err)
+	} else if docsLintJob != nil {
+		if err := schedulerMgr.Register(*docsLintJob); err != nil {
+			slog.Error("scheduler: register docs lint", "error", err)
+		}
+	}
 	if err := schedulerMgr.Register(scheduler.TaskUsageHourlyJob(pool)); err != nil {
 		slog.Warn("scheduler: failed to register task_usage_hourly rollup job", "error", err)
 	}
