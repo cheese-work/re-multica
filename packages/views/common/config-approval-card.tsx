@@ -85,7 +85,6 @@ const brakeImpactKey = (impact: NonNullable<BrakePreview["provider_brake_impacts
 function ProviderBrakePreview({ data }: { data: BrakePreview }) {
   const locale = useLocale();
   const { t } = useT("common");
-  const locale = useLocale();
   const limits = data.changes.after.provider_limits;
   if (!limits.enabled) return <p className="mt-3">{t(($) => $.config_approval.clear_provider_limits)}</p>;
   return <ul className="mt-3 space-y-2">
