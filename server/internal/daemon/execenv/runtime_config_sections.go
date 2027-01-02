@@ -1614,6 +1614,9 @@ type briefSegment struct {
 // buildMetaSkillSegments builds the brief and reports, in order, the spans
 // that make it up. The spans concatenate to the brief.
 func buildMetaSkillSegments(provider string, ctx TaskContextForEnv) (string, []briefSegment) {
+	if ctx.ConfigReview {
+		return "", nil
+	}
 	if ctx.CodeVerification {
 		const rules = "Review the supplied shell block by inspection only. Never use tools or execute the block. Return the requested JSON in your final response."
 		return rules, []briefSegment{{kind: briefSegmentRules, text: rules}}

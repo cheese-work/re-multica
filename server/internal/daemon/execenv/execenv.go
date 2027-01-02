@@ -150,6 +150,7 @@ type PrepareParams struct {
 type TaskContextForEnv struct {
 	ScratchEnabled    bool // managed workdir with a rebuildable-download scratch directory
 	CodeVerification  bool
+	ConfigReview      bool
 	IsProjectMainChat bool
 	IssueID           string
 	TriggerCommentID  string // comment that triggered this task (empty for on_assign)

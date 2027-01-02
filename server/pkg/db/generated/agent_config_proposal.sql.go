@@ -17,7 +17,7 @@ INSERT INTO agent_config_proposal (
     request_key, input_digest, changes, reason, before_hash, operation, expires_at, approval_generation
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (workspace_id, task_id, request_key) DO NOTHING
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict
 `
 
 type CreateAgentConfigProposalParams struct {
@@ -78,6 +78,9 @@ func (q *Queries) CreateAgentConfigProposal(ctx context.Context, arg CreateAgent
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }
@@ -105,7 +108,7 @@ func (q *Queries) DeclineWorkspaceConfigApproval(ctx context.Context, arg Declin
 }
 
 const getAgentConfigProposalByRequestKey = `-- name: GetAgentConfigProposalByRequestKey :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict FROM agent_config_proposal
 WHERE workspace_id = $1 AND task_id = $2 AND request_key = $3
 `
 
@@ -141,12 +144,15 @@ func (q *Queries) GetAgentConfigProposalByRequestKey(ctx context.Context, arg Ge
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }
 
 const getConfigApproval = `-- name: GetConfigApproval :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation IN ('workspace.repo.add.v1', 'agent.task-cap.update.v1', 'agent.model-args.update.v1', 'agent.model-args.resend.v1', 'agent.runtime-order.update.v1', 'agent.profile.update.v1', 'workspace.settings.patch.v1', 'machine.pause.update.v1')
 `
 
@@ -181,12 +187,15 @@ func (q *Queries) GetConfigApproval(ctx context.Context, arg GetConfigApprovalPa
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }
 
 const getRepoAddApproval = `-- name: GetRepoAddApproval :one
-SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at FROM agent_config_proposal
+SELECT id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict FROM agent_config_proposal
 WHERE id = $1 AND workspace_id = $2 AND operation = 'workspace.repo.add.v1'
 `
 
@@ -221,6 +230,9 @@ func (q *Queries) GetRepoAddApproval(ctx context.Context, arg GetRepoAddApproval
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }
@@ -231,7 +243,7 @@ SET status = 'applied', applied_by = $2, applied_at = clock_timestamp()
 WHERE id = $1 AND operation = $3
     AND status = CASE WHEN operation = 'agent.model-args.resend.v1' THEN 'approved_awaiting_caller' ELSE 'pending' END
     AND expires_at > clock_timestamp()
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict
 `
 
 type RecordConfigApprovalParams struct {
@@ -266,6 +278,9 @@ func (q *Queries) RecordConfigApproval(ctx context.Context, arg RecordConfigAppr
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }
@@ -276,7 +291,7 @@ SET status = 'approved_awaiting_caller', approved_by = $2, approval_period_id = 
     expires_at = LEAST(expires_at, clock_timestamp() + interval '5 minutes')
 WHERE id = $1 AND operation = 'agent.model-args.resend.v1' AND status = 'pending'
     AND expires_at > clock_timestamp()
-RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at
+RETURNING id, workspace_id, target_agent_id, requester_agent_id, task_id, source_kind, source_id, request_key, input_digest, changes, reason, before_hash, status, created_at, operation, expires_at, approval_generation, applied_by, applied_at, approved_by, approval_period_id, reminder_next_at, review_next_at, review_task_id, review_verdict
 `
 
 type RecordConfigAwaitingCallerParams struct {
@@ -311,6 +326,9 @@ func (q *Queries) RecordConfigAwaitingCaller(ctx context.Context, arg RecordConf
 		&i.ApprovedBy,
 		&i.ApprovalPeriodID,
 		&i.ReminderNextAt,
+		&i.ReviewNextAt,
+		&i.ReviewTaskID,
+		&i.ReviewVerdict,
 	)
 	return i, err
 }

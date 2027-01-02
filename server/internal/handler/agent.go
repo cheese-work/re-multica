@@ -788,6 +788,7 @@ type AgentTaskResponse struct {
 	GitHubBotEmail       string `json:"github_bot_email,omitempty"`
 
 	CodeVerification bool `json:"code_verification,omitempty"`
+	ConfigReview     bool `json:"config_review,omitempty"`
 }
 
 // TaskAttribution is the wire shape of a run's accountable-human provenance

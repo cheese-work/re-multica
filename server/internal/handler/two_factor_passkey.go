@@ -555,7 +555,11 @@ func (h *Handler) storePasskey(ctx context.Context, userID pgtype.UUID, credenti
 // passkeys signs a challenge. It answers the request itself when the account
 // has no passkey or the ceremony cannot be started.
 func (h *Handler) beginPasskeyAssertion(w http.ResponseWriter, r *http.Request, user db.User, scope passkeyCeremonyScope) {
-	passkeys, err := h.listPasskeys(r.Context(), user.ID)
+	h.beginPasskeyAssertionWith(w, r, h.Queries, user, scope, nil)
+}
+
+func (h *Handler) beginPasskeyAssertionWith(w http.ResponseWriter, r *http.Request, q *db.Queries, user db.User, scope passkeyCeremonyScope, commit func() error) {
+	passkeys, err := h.listPasskeysWith(r.Context(), q, user.ID)
 	if err != nil {
 		slog.Warn("two-step verification lookup failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to start passkey verification")
@@ -571,7 +575,15 @@ func (h *Handler) beginPasskeyAssertion(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusInternalServerError, "failed to start passkey verification")
 		return
 	}
-	ceremony, err := h.startPasskeyCeremony(r.Context(), user.ID, scope, session)
+	var ceremony string
+	if commit == nil {
+		ceremony, err = h.startPasskeyCeremony(r.Context(), user.ID, scope, session)
+	} else {
+		ceremony, err = storePasskeyCeremony(r.Context(), q, user.ID, scope, session)
+		if err == nil {
+			err = commit()
+		}
+	}
 	if err != nil {
 		slog.Warn("two-step verification: store passkey ceremony failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to start passkey verification")

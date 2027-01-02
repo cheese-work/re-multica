@@ -33,8 +33,8 @@ func (h *Handler) BeginConfigApproval(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "configuration proposal not found")
 		return
 	}
-	if proposal.Operation.String == workspaceSettingsOperation && !providerBrakeOnly(proposal.Changes) {
-		writeError(w, http.StatusConflict, workspaceSettingsWaiting)
+	if requiresWorkspaceSettingsReview(proposal) {
+		h.beginReviewedWorkspaceSettings(w, r, member, proposal, sessionID, generation)
 		return
 	}
 	task, ok := reviewConfigApprovalSource(w, r, h.Queries, h.DB, proposal, member, false, "configuration proposal not found")

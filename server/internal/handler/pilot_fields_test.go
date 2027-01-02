@@ -38,7 +38,7 @@ WakeupSystemRule WakeupJoined HandoffNote SquadID SquadName ParentIssueID Parent
 ParentIssue ConfirmedAnswers RequestingUserName RequestingUserProfileDescription InitiatorType
 InitiatorID InitiatorName InitiatorEmail Kind Attribution Usage Preset stepPreset ChatFeishuSource
 RuntimeMode RuntimeOwnerID AccountableUserID InitiatorGitHubLogin InitiatorGitName InitiatorGitEmail
-AgentGitIdentityMode GitHubBotName GitHubBotEmail CodeVerification CapacitySpillFromRuntimeID CapacitySpillReason
+AgentGitIdentityMode GitHubBotName GitHubBotEmail CodeVerification ConfigReview CapacitySpillFromRuntimeID CapacitySpillReason
 NeedsVerificationFrom`},
 		{reflect.TypeOf(TaskAgentData{}),
 			`ID Name Instructions Model ThinkingLevel ServiceTier`,

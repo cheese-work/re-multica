@@ -12,8 +12,10 @@ import (
 )
 
 const createTaskToken = `-- name: CreateTaskToken :one
-INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at, id)
-SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
+INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at, purpose, id)
+SELECT $1, $2, $3, $4, $5, $6,
+    CASE WHEN EXISTS (SELECT 1 FROM agent_task_queue WHERE id=$2 AND context ? 'config_review')
+        THEN 'config_review' ELSE 'standard' END, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $4 FOR KEY SHARE)
 RETURNING id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at, purpose, pilot_runtime_id, pilot_generation
 `
@@ -76,7 +78,7 @@ WHERE tt.token_hash = $1
   AND tt.expires_at > now()
   AND q.status NOT IN ('completed', 'failed', 'cancelled')
   AND (
-    tt.purpose = 'standard'
+    tt.purpose IN ('standard', 'config_review')
     OR (tt.purpose = 'pilot' AND q.runtime_id = tt.pilot_runtime_id
         AND q.agent_id = tt.agent_id AND a.workspace_id = tt.workspace_id AND EXISTS (
         SELECT 1 FROM agent_runtime r

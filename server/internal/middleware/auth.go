@@ -163,7 +163,7 @@ func Auth(queries *db.Queries, patCache *auth.PATCache, cfSigner *auth.CloudFron
 					return
 				}
 				// Pilot runs have no user API operations while admission is off.
-				if tt.Purpose != standardCredentialPurpose {
+				if tt.Purpose != standardCredentialPurpose && !(tt.Purpose == "config_review" && isConfigReviewRequest(r)) {
 					writeError(w, http.StatusForbidden, "credential purpose does not allow this operation")
 					return
 				}
@@ -539,4 +539,11 @@ func mcpResourceMetadataURL(publicAPIURL string, r *http.Request) string {
 		return "/.well-known/oauth-protected-resource" + reqPath
 	}
 	return origin + "/.well-known/oauth-protected-resource" + reqPath
+}
+
+func isConfigReviewRequest(r *http.Request) bool {
+	parts := strings.Split(r.URL.Path, "/")
+	return (r.Method == http.MethodGet || r.Method == http.MethodPost) &&
+		len(parts) == 7 && parts[1] == "api" && parts[2] == "workspaces" &&
+		parts[4] == "confirmations" && parts[6] == "review"
 }

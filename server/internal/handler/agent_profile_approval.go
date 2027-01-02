@@ -173,11 +173,12 @@ func (h *Handler) GetConfigApproval(w http.ResponseWriter, r *http.Request) {
 			response["reason"] = p.Reason
 		}
 		current := status == "pending"
-		response["can_decide"] = current && (p.Operation.String != workspaceSettingsOperation || providerOnly)
+		reviewed := current && requiresWorkspaceSettingsReview(p) && workspaceSettingsReviewAccepted(r.Context(), h.DB, p)
+		response["can_decide"] = current && (!requiresWorkspaceSettingsReview(p) || reviewed)
 		if p.Operation.String == workspaceSettingsOperation {
 			response["can_decline"] = current
 			if !providerOnly {
-				response["waiting_for_review"] = current
+				response["waiting_for_review"] = current && !reviewed
 			}
 			if p.SourceKind == "issue" && generation != "" {
 				another, err := h.hasOtherPendingIssueContext(r.Context(), p, generation)

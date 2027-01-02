@@ -244,6 +244,7 @@ type Task struct {
 	AuthToken string `json:"auth_token,omitempty"`
 
 	CodeVerification bool `json:"code_verification,omitempty"`
+	ConfigReview     bool `json:"config_review,omitempty"`
 }
 
 // ChatAttachmentMeta is the structured attachment metadata the daemon

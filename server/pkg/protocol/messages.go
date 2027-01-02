@@ -92,6 +92,7 @@ const (
 	// stays untouched on disk.
 	DaemonCapabilityCheckoutKeepsWorkV1 = "checkout-keeps-work-v1"
 	DaemonCapabilityCodeVerificationV1  = "code-verification-v1"
+	DaemonCapabilityConfigReview        = "workspace-config-review-v1"
 	// DaemonCapabilityJoinedWakeupsV1 advertises that the daemon renders the
 	// claim's wakeup_joined field into the prompt. Only such a claim takes
 	// along the inputs of wakeup rules that waited for this run; for any other

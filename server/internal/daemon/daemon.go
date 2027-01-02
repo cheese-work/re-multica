@@ -9944,6 +9944,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// repos, connected apps) so filing stays fast and faithful (MUL-11485).
 	taskCtx := execenv.TaskContextForEnv{
 		CodeVerification:    task.CodeVerification,
+		ConfigReview:        task.ConfigReview,
 		IssueID:             task.IssueID,
 		TriggerCommentID:    task.TriggerCommentID,
 		TriggerThreadID:     task.TriggerThreadID,
@@ -10062,7 +10063,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 	// handleTask already validated + locked the path for worker tasks; leader
 	// tasks intentionally skip the assignment.
 	localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
-	taskCtx.ScratchEnabled = !task.CodeVerification && !slices.ContainsFunc(task.ProjectResources, func(resource ProjectResourceData) bool {
+	taskCtx.ScratchEnabled = !task.CodeVerification && !task.ConfigReview && !slices.ContainsFunc(task.ProjectResources, func(resource ProjectResourceData) bool {
 		return resource.ResourceType == localDirectoryResourceType
 	})
 

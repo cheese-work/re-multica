@@ -38,6 +38,11 @@ func (h *Handler) RunAgentReviewRetries(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			batch, cancel := context.WithTimeout(ctx, 10*time.Second)
+			if err := h.routeWorkspaceSettingsReviews(batch); err != nil && ctx.Err() == nil {
+				slog.Warn("workspace settings review dispatch failed", "err", err)
+			}
+			cancel()
 			if err := h.routeQueuedReviews(ctx); err != nil && ctx.Err() == nil {
 				slog.Warn("review runtime sweep failed", "err", err)
 			}
