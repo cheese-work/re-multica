@@ -805,6 +805,7 @@
     "tool_kind_read": "読み取り",
     "tool_kind_misc": "その他",
     "trigger_wakeup": "起動",
+    "commit_receipts": "この実行で記録されたコミット",
     "context_receipt_title": "コンテキストの配信記録",
     "context_receipt_scope": "起動前の配信状況です。エージェントが実際に読み取ったファイルは確認できません。",
     "context_receipt_summary_other": "{{count}} 件のソース",

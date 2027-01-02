@@ -274,7 +274,7 @@ func (h *Handler) queueAgentReviewRetry(ctx context.Context, pr db.GithubPullReq
 // be clean merges of the base have no author entry.
 type agentReviewSource struct {
 	meta                    agentReviewPRMeta
-	files, authors          []string
+	files, authors, shas    []string
 	authoredAt, committedAt []pgtype.Timestamptz
 	refused                 bool // an App merge commit could not be proven clean
 	previousReviewProven    bool
@@ -381,6 +381,7 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 			out.refused = true
 		}
 		authors = append(authors, name)
+		out.shas = append(out.shas, commit.SHA)
 		authorDate, committerDate := commit.Commit.Author.Date, commit.Commit.Committer.Date
 		authoredAt = append(authoredAt, pgtype.Timestamptz{Time: authorDate, Valid: !authorDate.IsZero()})
 		committedAt = append(committedAt, pgtype.Timestamptz{Time: committerDate, Valid: !committerDate.IsZero()})
@@ -417,6 +418,9 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 	rows, err := h.Queries.ListPullRequestAuthorProviders(ctx, db.ListPullRequestAuthorProvidersParams{
 		PullRequestID: pr.ID, WorkspaceID: pr.WorkspaceID, Authors: authors, AuthoredAt: source.authoredAt, CommittedAt: source.committedAt,
 	})
+	if err != nil {
+		return out, err
+	}
 	canonical := slices.Clone(authors)
 	labs := make([][]string, len(authors))
 	models := make([][]string, len(authors))
@@ -427,6 +431,30 @@ func (h *Handler) resolveAgentReviewSource(ctx context.Context, pr db.GithubPull
 		fallback[index] = row.WorkspaceFallback
 		labs[index] = append(labs[index], agentreview.LabForProvider(row.Provider))
 		models[index] = append(models[index], row.Model)
+	}
+	if strings.EqualFold(pr.RepoOwner, "tevo-studio") {
+		var neutralSHAs []string
+		for i, name := range authors {
+			if name == neutralTevoAuthor && i < len(source.shas) && agentReviewSHA.MatchString(source.shas[i]) {
+				neutralSHAs = append(neutralSHAs, source.shas[i])
+			}
+		}
+		if len(neutralSHAs) != 0 {
+			proved, err := h.tevoCommitAuthors(ctx, pr, neutralSHAs)
+			if err != nil {
+				return out, err
+			}
+			for i, name := range authors {
+				if name != neutralTevoAuthor || i >= len(source.shas) {
+					continue
+				}
+				for _, author := range proved[source.shas[i]] {
+					canonical = append(canonical, author.name)
+					labs[i] = append(labs[i], author.lab)
+					models[i] = append(models[i], author.model)
+				}
+			}
+		}
 	}
 	out.AuthorNames = canonical
 	for i, commitLabs := range labs {

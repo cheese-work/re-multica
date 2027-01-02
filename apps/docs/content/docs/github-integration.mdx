@@ -63,6 +63,8 @@ In **Managed Bot identity** mode, `multica repo checkout` uses a repository-scop
 
 To receive `Co-authored-by` attribution in **Managed Bot identity** mode, each member sets up their personal **Git identity** under **Settings → Profile**: click **Connect GitHub** to sync your GitHub username and noreply email automatically (so agent commits count toward your contributions), or click **Configure** to enter a manual commit name and email (for GitLab, self-hosted Git, or unlinked accounts). Multica never falls back to your Multica login email.
 
+For repositories that use a neutral managed Git identity, run `multica repo checkout` in the current run before committing. Open that run’s **Context receipt** to see the repository and full SHA of each recorded commit.
+
 ## Link a PR to an issue
 
 The simplest approach is to put the issue identifier in the branch name or PR title. For example, for issue `MUL-123`:

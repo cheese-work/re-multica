@@ -269,6 +269,9 @@ deleted_channel_task_deliveries AS (
 deleted_draft_restores AS (
     DELETE FROM chat_draft_restore WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_agent_commit_receipts AS (
+    DELETE FROM agent_commit_receipt WHERE task_id IN (SELECT id FROM batch)
+),
 deleted_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE task_id IN (SELECT id FROM batch)
 )
@@ -376,6 +379,9 @@ deleted_orphan_task_supplements AS (
 ),
 deleted_orphan_task_supplement_capabilities AS (
     DELETE FROM task_supplement_capability WHERE workspace_id = $1
+),
+deleted_orphan_agent_commit_receipts AS (
+    DELETE FROM agent_commit_receipt WHERE workspace_id = $1
 ),
 deleted_orphan_task_context_receipts AS (
     DELETE FROM task_context_receipt WHERE workspace_id = $1

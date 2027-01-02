@@ -63,6 +63,8 @@ import { PrLinkDemo } from "@/components/demos/pr-link-demo";
 
 在 **託管 Bot 身分** 模式下，每位成員可在 **設定 → 個人資料** 的 **Git 身分** 中設定個人署名：點擊 **關聯 GitHub** 自動同步 GitHub 使用者名稱與 noreply 電子郵件（讓 AI 代理提交計入個人貢獻），或點擊 **填寫** 手動輸入提交姓名與電子郵件（適用於 GitLab、自託管 Git 或不關聯 GitHub 的情境）。Multica 不會自動使用你的 Multica 登入電子郵件。
 
+對於使用中立託管 Git 身分的儲存庫，請在目前執行中先執行 `multica repo checkout`，再提交。開啟該執行的上下文回執，即可查看每筆已記錄提交的儲存庫與完整 SHA。
+
 ## 讓 PR 關聯到任務
 
 最簡單的做法，是把任務編號寫進分支名或 PR 標題。例如任務為 `MUL-123`：

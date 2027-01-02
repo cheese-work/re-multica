@@ -63,6 +63,8 @@ No modo **Identidade Bot gerenciada**, se o repositório solicitado em `https://
 
 Para receber atribuição `Co-authored-by` no modo **Identidade Bot gerenciada**, cada membro configura sua **Identidade Git** pessoal em **Configurações → Perfil**: clique em **Conectar GitHub** para sincronizar automaticamente seu usuário e e-mail noreply do GitHub (fazendo os commits contarem nas suas contribuições), ou clique em **Configurar** para informar manualmente nome e e-mail de commit (para GitLab, Git auto-hospedado ou contas não vinculadas). O Multica nunca usa automaticamente seu e-mail de login do Multica.
 
+Em repositórios com uma identidade Git gerenciada neutra, execute `multica repo checkout` na execução atual antes de criar um commit. Abra o recibo de contexto dessa execução para ver o repositório e o SHA completo de cada commit registrado.
+
 ## Vincular um PR a uma tarefa
 
 A forma mais simples é colocar o identificador da tarefa no nome da branch ou no título do PR. Por exemplo, para a tarefa `MUL-123`:

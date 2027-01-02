@@ -36,6 +36,7 @@ func TestDaemonRouteAccess(t *testing.T) {
 		"/disk-usage":                  {http.MethodGet, controlAccess},
 		"/storage/clean":               {http.MethodPost, controlAccess},
 		"/repo/checkout":               {http.MethodPost, taskAccess},
+		"/repo/commit-receipt":         {http.MethodPost, taskAccess},
 		"/repo/git-credential":         {http.MethodPost, taskAccess},
 		"/repo/package-token":          {http.MethodPost, taskAccess},
 		"/repo/gh-auth":                {http.MethodPost, taskAccess},

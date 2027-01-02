@@ -978,6 +978,7 @@
     "tool_kind_read": "Leituras",
     "tool_kind_misc": "Outros",
     "trigger_wakeup": "Retomada",
+    "commit_receipts": "Commits registrados nesta execução",
     "context_receipt_title": "Registro de contexto",
     "context_receipt_scope": "Registro feito antes da inicialização. Ele não indica quais arquivos o agente leu.",
     "context_receipt_summary_one": "{{count}} origem",

@@ -99,6 +99,14 @@ type AgentBuilderDraft struct {
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
 }
 
+type AgentCommitReceipt struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Repo        string      `json:"repo"`
+	Sha         string      `json:"sha"`
+	TaskID      pgtype.UUID `json:"task_id"`
+	SourceShas  []string    `json:"source_shas"`
+}
+
 type AgentConfigProposal struct {
 	ID                 pgtype.UUID        `json:"id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
