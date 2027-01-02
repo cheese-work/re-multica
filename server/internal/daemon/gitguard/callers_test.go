@@ -16,7 +16,7 @@ import (
 // themselves, each with the reason a run cannot steer it. Everything else goes
 // through Command.
 var allowedGitStarters = map[string]string{
-	"gc_git_origin.go:git":                    "disposable, daemon-owned directory with only an isolated network remote URL",
+	"gc_git_origin.go:run":                    "disposable, daemon-owned directory with only an isolated network remote URL",
 	"gc.go:runGitCommandWithEnvContext":       "only shared clones, after CheckRepository",
 	"repocache/cache.go:newGitCommandContext": "called through guardedGitCommand, which sends checkouts to Command",
 	"execenv/worktree_git.go:gitCommand":      "sends a run's worktree to Command; the rest is the user's repository",
