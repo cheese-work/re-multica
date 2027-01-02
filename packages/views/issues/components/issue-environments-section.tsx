@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -21,6 +21,7 @@ import {
 } from "@multica/ui/icons";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isActiveTaskStatus } from "@multica/core/issues/agent-handoff-fold";
 import { useControlIssueEnvironment, type IssueEnvironmentControl } from "@multica/core/issues/environments";
 import { useCreateComment } from "@multica/core/issues/mutations";
 import { issueEnvironmentsOptions, issueKeys, issueTasksOptions } from "@multica/core/issues/queries";
@@ -172,7 +173,21 @@ export function IssueEnvironmentsSection({
   const runtimeOnline = useMemo(() => new Map(runtimes.map((runtime) => [runtime.id, runtime.status === "online"])), [runtimes]);
   const ordinals = useMemo(() => runOrdinals(tasks), [tasks]);
 
-  const envs = data?.environments ?? [];
+  const [screenRunsEnded, setScreenRunsEnded] = useState<Record<string, string>>({});
+  const endScreenRun = useCallback((taskId: string) => {
+    const endedAt = new Date().toISOString();
+    setScreenRunsEnded((ended) => ({ ...ended, [taskId]: endedAt }));
+    void qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+  }, [issueId, qc]);
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  const envs = (data?.environments ?? []).map((env): IssueEnvironment => {
+    if (env.kind !== "android_screen" || !isLive(env)) return env;
+    const task = tasksById.get(env.task_id);
+    const endedAt = task && !isActiveTaskStatus(task.status)
+      ? task.completed_at ?? env.last_seen_at
+      : screenRunsEnded[env.task_id];
+    return endedAt ? { ...env, state: "stopped", ended_at: endedAt } : env;
+  });
   const configs = data?.configs ?? [];
   const pendingStarts = data?.pending_starts ?? [];
   const failedStarts = data?.failed_starts ?? [];
@@ -352,6 +367,8 @@ export function IssueEnvironmentsSection({
       access={access(env, group)}
       pinned={pinned.includes(env)}
       actorName={actorName}
+      screenAgentName={getActorName("agent", env.agent_id ?? tasksById.get(env.task_id)?.agent_id ?? "")}
+      onScreenRunEnd={endScreenRun}
       onControl={runControl}
     />
   );
@@ -558,6 +575,8 @@ function EnvironmentRow({
   access,
   pinned,
   actorName,
+  screenAgentName,
+  onScreenRunEnd,
   onControl,
 }: {
   issueId: string;
@@ -565,12 +584,20 @@ function EnvironmentRow({
   access: RowAccess;
   pinned: boolean;
   actorName: (record: IssueEnvironmentActionRecord) => string;
+  screenAgentName: string;
+  onScreenRunEnd: (taskId: string) => void;
   onControl: (control: IssueEnvironmentControl) => void;
 }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const [logsOpen, setLogsOpen] = useState(false);
   const [screenOpen, setScreenOpen] = useState(false);
+  const screenExpired = t(($) => $.environments.screen_expired);
+  const closeScreen = useCallback((reason?: "ended" | "expired") => {
+    setScreenOpen(false);
+    if (reason === "ended") onScreenRunEnd(env.task_id);
+    if (reason === "expired") toast.info(screenExpired);
+  }, [env.task_id, onScreenRunEnd, screenExpired]);
   const [confirmStop, setConfirmStop] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -690,7 +717,9 @@ function EnvironmentRow({
           </Button>
         </div>
       )}
-      {screenOpen && <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} onClose={() => setScreenOpen(false)} />}
+      {live && screenOpen && (
+        <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} agentName={screenAgentName} onClose={closeScreen} />
+      )}
       {pinned && (
         <div className="px-2 pb-2 pl-8">
           {env.excerpt && (

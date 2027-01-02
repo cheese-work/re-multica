@@ -83,8 +83,8 @@ vi.mock("@multica/core/api", async (importOriginal) => ({
 }));
 const copyText = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText }));
-const toastError = vi.hoisted(() => vi.fn());
-vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
+const { toastError, toastInfo } = vi.hoisted(() => ({ toastError: vi.fn(), toastInfo: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: toastError, info: toastInfo, success: vi.fn() } }));
 const focusEnvironment = vi.fn();
 
 import { IssueEnvironmentsSection } from "./issue-environments-section";
@@ -726,11 +726,14 @@ describe("IssueEnvironmentsSection", () => {
 
 it("opens a detected device screen and aborts capture on close", async () => {
   mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
-  apiMock.getIssueEnvironmentScreen.mockImplementationOnce(() => new Promise(() => {}));
+  mockTasks = [task({ status: "running" })];
+  mockAgents = [lambda];
+  apiMock.getIssueEnvironmentScreen.mockReset().mockImplementationOnce(() => new Promise(() => {}));
   renderSection();
 
   fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
   await waitFor(() => expect(apiMock.getIssueEnvironmentScreen).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("dialog", { name: "Pixel" })).toHaveAccessibleDescription(/Agent: Lambda · View only/);
   const signal = apiMock.getIssueEnvironmentScreen.mock.calls[0]?.[2] as AbortSignal | undefined;
   expect(signal?.aborted).toBe(false);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
@@ -740,6 +743,7 @@ it("opens a detected device screen and aborts capture on close", async () => {
 it.each([503, 502, 504, 429, "network"])("keeps the last screen and retries after %s", async (failure) => {
   const { ApiError } = await import("@multica/core/api");
   mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  mockTasks = [task({ status: "running" })];
   const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pixel");
   const revokeURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const request = apiMock.getIssueEnvironmentScreen.mockReset()
@@ -767,6 +771,7 @@ it.each([503, 502, 504, 429, "network"])("keeps the last screen and retries afte
 it("pauses screen capture while hidden and stops after the run ends", async () => {
   const { ApiError } = await import("@multica/core/api");
   mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  mockTasks = [task({ status: "running" })];
   const request = apiMock.getIssueEnvironmentScreen.mockReset()
     .mockImplementationOnce(() => new Promise(() => {}))
     .mockRejectedValueOnce(new ApiError("screen run ended", 410, "Gone"));
@@ -785,7 +790,10 @@ it("pauses screen capture while hidden and stops after the run ends", async () =
     hidden.mockReturnValue(false);
     await act(async () => { fireEvent(document, new Event("visibilitychange")); });
     expect(request).toHaveBeenCalledTimes(2);
-    expect(screen.getByText(enIssues.environments.screen_ended)).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "View screen" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /1 ended/ }));
+    expect(screen.getByText("Stopped")).toBeVisible();
     fireEvent(document, new Event("visibilitychange"));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(request).toHaveBeenCalledTimes(2);
@@ -795,4 +803,43 @@ it("pauses screen capture while hidden and stops after the run ends", async () =
     hidden.mockRestore();
     request.mockReset();
   }
+});
+
+
+it("closes an expired screen, aborts capture, and reopens it in one click", async () => {
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  mockTasks = [task({ status: "running" })];
+  const request = apiMock.getIssueEnvironmentScreen.mockReset().mockImplementation(() => new Promise(() => {}));
+  const view = renderSection();
+  try {
+    const open = await screen.findByRole("button", { name: "View screen" });
+    vi.useFakeTimers();
+    fireEvent.click(open);
+    const signal = request.mock.calls[0]?.[2] as AbortSignal;
+    await act(() => vi.advanceTimersByTimeAsync(59_999));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(signal.aborted).toBe(true);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(toastInfo).toHaveBeenCalledWith(enIssues.environments.screen_expired);
+    fireEvent.click(open);
+    expect(screen.getByRole("dialog")).toBeVisible();
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+    request.mockReset();
+  }
+});
+
+it("moves a stale running device row to ended when the owning task is already complete", async () => {
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  mockTasks = [task({ status: "completed", completed_at: new Date().toISOString() })];
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: /1 ended/ }));
+  const row = screen.getByTestId("environment-row");
+  expect(within(row).getByText("Stopped")).toBeVisible();
+  expect(within(row).queryByText("Running")).not.toBeInTheDocument();
+  expect(within(row).queryByRole("button", { name: "View screen" })).not.toBeInTheDocument();
 });
