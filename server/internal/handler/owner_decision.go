@@ -13,12 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
 	"github.com/multica-ai/multica/server/internal/logger"
+	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 func ownerDecisionGate(p agentquestion.Payload) bool {
-	return p.DecisionKind == "" && (p.Gate == "product" || p.Gate == "unclear_request")
+	return (p.Gate == "product" || p.Gate == "unclear_request") &&
+		(p.DecisionKind == "" || p.DecisionKind == transitiongate.DecisionRisk)
 }
 
 func (h *Handler) ownerDecisionPilot(ctx context.Context, workspaceID pgtype.UUID) pgtype.UUID {

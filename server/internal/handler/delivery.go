@@ -173,7 +173,7 @@ func (h *Handler) claimDelivery(ctx context.Context, workspaceID, issueID pgtype
 	if !willRun {
 		return nil
 	}
-	status, reason := h.dispatchIssueRun(ctx, issue, trigger, "system", "", "")
+	status, reason := h.dispatchIssueRun(ctx, issue, trigger, "system", "", service.RunActor{}, "")
 	if status != DispatchBlocked {
 		return nil
 	}

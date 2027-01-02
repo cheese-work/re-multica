@@ -52,7 +52,7 @@ func ConnectorsFromEnv(getenv func(string) string) []Connector {
 
 var errConnectorStopped = errors.New("connector reads are stopped in this workspace")
 
-var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector, firebaseConnector}
+var connectorBuilders = []func(func(string) string) (Connector, bool){Sub2APIConnector, firebaseConnector, googleSheetsConnector}
 
 // ServesWorkspace is false for a connector configured for another workspace.
 func (a RemoteApp) ServesWorkspace(workspaceID string) bool {

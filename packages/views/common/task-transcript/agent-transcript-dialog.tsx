@@ -39,6 +39,7 @@ import {
   Search,
   Terminal,
   Trash2,
+  TriangleAlert,
   Wrench,
   X,
   XCircle,
@@ -81,7 +82,7 @@ import { ActorAvatar } from "../actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
-import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
+import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
 import { api } from "@multica/core/api";
 import {
@@ -277,6 +278,7 @@ function StepIcon({ step, className }: { step: TranscriptStep; className?: strin
   if (!isCallStep(step)) {
     if (step.kind === "thinking") return <Brain className={className} />;
     if (step.kind === "error") return <CircleAlert className={className} />;
+    if (step.kind === "notice") return <TriangleAlert className={className} />;
     return <Bot className={className} />;
   }
 
@@ -1047,7 +1049,7 @@ export function AgentTranscriptDialog({
             title={cancelStatus}
           >
             <XCircle className="h-3 w-3 shrink-0" />
-            <span className="truncate">{cancelStatus}</span>
+            <span className={isScriptCredential(task?.cancelled_by?.credential_type) ? "min-w-0 wrap-anywhere" : "truncate"}>{cancelStatus}</span>
           </span>
         );
       }
@@ -1376,6 +1378,7 @@ export function AgentTranscriptDialog({
         <TaskModelSource
           taskId={task.id}
           open={open}
+          machine={runtimeInfo && runtimeInfo.id === task.runtime_id ? runtimeDisplayName(runtimeInfo) : task.runtime_id}
           models={(task.usage ?? fetchedUsage)?.map((entry) => entry.model)}
           error={task.status === "failed" ? task.error : null}
         />
@@ -1845,7 +1848,7 @@ function TranscriptRow(props: TranscriptRowProps) {
       <SteerRow {...props} row={row} />
     ) : isGroupRow(row) ? (
       <GroupRow {...props} row={row} />
-    ) : !isCallStep(row) && row.kind === "text" ? (
+    ) : !isCallStep(row) && (row.kind === "text" || row.kind === "notice") ? (
       <ProseRow {...props} row={row} />
     ) : (
       <StepRow {...props} row={row} depth={0} />
@@ -2020,7 +2023,8 @@ function WaterfallBarTrack({
 }
 
 /**
- * Agent prose stays open at full reading measure on an opaque surface.
+ * Agent prose and runtime notices stay open at full reading measure on an
+ * opaque surface; the icon and colour tell who is talking.
  * Offset aligns to the right so the narrative aligns with the step list's left edge.
  */
 function ProseRow({
@@ -2029,11 +2033,14 @@ function ProseRow({
   offsetChars,
   streamingProseSeq,
 }: TranscriptRowProps & { row: TraceMessageStep }) {
+  const { t } = useT("agents");
+  const notice = row.kind === "notice";
   return (
     <div className="group flex items-start gap-2 bg-surface px-4 py-3">
-      <span aria-hidden className="mt-1 w-0.5 self-stretch rounded-full bg-success" />
-      <StepIcon step={row} className="mt-1 h-3 w-3 shrink-0 text-success" />
+      <span aria-hidden className={cn("mt-1 w-0.5 self-stretch rounded-full", notice ? "bg-warning" : "bg-success")} />
+      <StepIcon step={row} className={cn("mt-1 h-3 w-3 shrink-0", notice ? "text-warning" : "text-success")} />
       <div className="min-w-0 flex-1 pr-2">
+        {notice && <span className="sr-only">{t(($) => $.transcript.kind_notice)}</span>}
         <RichContent
           content={row.item.content ?? ""}
           density="compact"

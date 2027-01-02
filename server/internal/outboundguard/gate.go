@@ -3,8 +3,12 @@ package outboundguard
 
 import (
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"unicode/utf8"
+
+	"github.com/multica-ai/multica/server/internal/ciguard"
 )
 
 type Reason string
@@ -45,8 +49,7 @@ type Term struct {
 	Value string `json:"value"`
 }
 
-// CheckedDelivery is created only by Dispatch. An adapter receives the
-// reviewed target and the original text, with no transformations after the check.
+// CheckedDelivery carries the target and original text after checks or owner approval.
 type CheckedDelivery struct {
 	draft Draft
 }
@@ -72,7 +75,14 @@ func (g Gate) Dispatch(ctx context.Context, draft Draft, deliver func(context.Co
 	if deliver == nil || ctx.Err() != nil {
 		return Unavailable, nil
 	}
+	warnCause(ctx, draft.Messages)
 	return "", deliver(ctx, CheckedDelivery{draft})
+}
+
+func warnCause(ctx context.Context, messages []string) {
+	if notice := ciguard.CauseNotice(strings.Join(messages, "")); notice != "" {
+		slog.WarnContext(ctx, notice, "guard", "cause_evidence")
+	}
 }
 
 func (g Gate) check(ctx context.Context, draft Draft) Reason {

@@ -443,8 +443,8 @@ describe("SettingsPage information architecture", () => {
       "Personal",
       "Acme",
       "Issues",
-      "Capabilities & infra",
       "Integrations",
+      "Capabilities & infra",
     ]);
     const personal = within(nav()).getByRole("region", { name: "Personal" });
     expect(within(personal).getByRole("link", { name: "Preferences" })).toBeInTheDocument();

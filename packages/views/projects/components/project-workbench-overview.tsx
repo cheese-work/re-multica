@@ -138,7 +138,7 @@ export function ProjectWorkbenchOverview({
                   </button>
                 }
               />
-              <DropdownMenuContent align="start" className="w-44">
+              <DropdownMenuContent align="start" className="w-auto min-w-44">
                 {PROJECT_STATUS_ORDER.map((s) => (
                   <DropdownMenuItem
                     key={s}
@@ -228,7 +228,7 @@ export function ProjectWorkbenchOverview({
                           </button>
                         }
                       />
-                      <DropdownMenuContent align="start" className="w-44">
+                      <DropdownMenuContent align="start" className="w-auto min-w-44">
                         {PROJECT_PRIORITY_ORDER.map((p) => (
                           <DropdownMenuItem
                             key={p}
@@ -385,7 +385,6 @@ export function ProjectWorkbenchOverview({
           <ProjectResourcesSection
             projectId={project.id}
             readOnly={isArchived}
-            defaultOpen={false}
           />
         </div>
       </div>

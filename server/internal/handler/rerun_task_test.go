@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
@@ -39,6 +40,10 @@ func TestRerunTaskByUserContinuity(t *testing.T) {
 				"trigger_comment_id": commentID,
 			})
 			req := withURLParam(newRequest(http.MethodPost, "/api/tasks/"+sourceID+"/rerun", map[string]any{"fresh": fresh}), "taskId", sourceID)
+			req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
+				CredentialType: middleware.CredentialPAT, UserID: testUserID,
+			}))
+			req = req.WithContext(middleware.SetClientMetadata(req.Context(), "cli", "", ""))
 			var result struct {
 				ID string `json:"id"`
 			}
@@ -53,6 +58,14 @@ func TestRerunTaskByUserContinuity(t *testing.T) {
 			}
 			if !row.ForceFreshSession || service.IsFreshRerun(row) != fresh {
 				t.Fatalf("fresh=%v: unexpected stored continuity flags", fresh)
+			}
+			var details map[string]string
+			dbfx.QueryRow(t, `
+                SELECT details FROM activity_log
+                WHERE issue_id = $1 AND action = 'task_rerun' AND details->>'task_id' = $2
+            `, issueID, result.ID).Scan(&details)
+			if details["credential_type"] != "pat" || details["client_platform"] != "cli" {
+				t.Fatalf("unexpected rerun activity details: %v", details)
 			}
 			claimed := claimTaskForRuntimeGuard(t, runtimeID, daemonID)
 			if fresh {

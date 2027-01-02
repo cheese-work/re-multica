@@ -17,6 +17,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/integrations/channel"
 	"github.com/multica-ai/multica/server/internal/service"
+	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
@@ -342,6 +343,7 @@ type fakeTasks struct {
 	err                 error
 	prepared            bool
 	prepareErr          error
+	held                bool
 	runtimeOffline      bool
 	runtimeErr          error
 }
@@ -395,6 +397,9 @@ func (f *fakeTasks) EnqueuePreparedChannelChatTaskInTx(ctx context.Context, _ pg
 	return f.EnqueueChannelChatTask(ctx, session, initiator, forceFresh, contextRevision, pgtype.UUID{}, 0)
 }
 func (f *fakeTasks) FinalizeChatTaskEnqueue(context.Context, db.AgentTaskQueue) {}
+func (f *fakeTasks) TaskAwaitsVerification(context.Context, pgtype.UUID) (bool, error) {
+	return f.held, nil
+}
 func (f *fakeTasks) TaskAwaitsRuntime(context.Context, db.AgentTaskQueue) (bool, error) {
 	return f.runtimeOffline, f.runtimeErr
 }
@@ -846,10 +851,11 @@ func TestRouter_AccessAllowlist_RefusesUnlistedSenderBeforeAnythingIsStored(t *t
 	}
 }
 
-func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
-	t.Cleanup(func() { auth.SetAccessAllowlist(nil) })
+func TestRouter_SuspendedSender_Drops(t *testing.T) {
+	const suspended = "8a1f0c52-0000-4000-8000-000000000001"
+	testutil.SetAccountState(t, suspended, auth.AccountSuspended)
 	h := newHarness(t)
-	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, "514492f7-b30f-4147-bd33-c0e8ce5d6d4f")}
+	h.ident.id = ResolvedIdentity{UserID: uuidFromString(t, suspended)}
 
 	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -858,13 +864,13 @@ func TestRouter_TemporarilyDisabledSender_Drops(t *testing.T) {
 		t.Fatalf("audit = %q, want %q", r, DropReasonAccessNotAllowed)
 	}
 	if h.dedup.marks() != 1 {
-		t.Fatalf("disabled sender drop must mark dedup, got %d", h.dedup.marks())
+		t.Fatalf("suspended sender drop must mark dedup, got %d", h.dedup.marks())
 	}
 	h.binder.mu.Lock()
 	ensures := h.binder.ensureCalls
 	h.binder.mu.Unlock()
 	if ensures != 0 || h.issues.called || h.media.calls() != 0 {
-		t.Fatal("disabled sender must not create session, issue, or resolve media")
+		t.Fatal("suspended sender must not create session, issue, or resolve media")
 	}
 }
 
@@ -1249,6 +1255,33 @@ func TestRouter_RearmsUnownedContextGenerationsAfterBatcherRestart(t *testing.T)
 	}
 	if got := notices(); got != 1 {
 		t.Fatalf("waiting notices = %d, want 1", got)
+	}
+}
+
+// A run that waits for the sender's two-step verification answers them with
+// where to verify, and nothing else: it is not being worked on.
+func TestRouter_HeldRunTellsTheSenderWhereToVerify(t *testing.T) {
+	h := newHarness(t)
+	timers := &fakeTimerFactory{}
+	h.router.batcher = newTestBatcher(timers)
+	h.router.appURL = "https://app.example"
+	h.tasks.held = true
+	h.tasks.runtimeOffline = true
+	if err := h.router.Handle(context.Background(), p2pMessage(t)); err != nil {
+		t.Fatalf("Handle: %v", err)
+	}
+	// Force the asynchronous ingest outcome to reach the fake before the
+	// run flush. Adapters only send ingested outcomes that carry an issue ID.
+	h.router.replyWg.Wait()
+	timers.fireArmed()
+
+	replies := h.replier.calls()
+	if len(replies) != 2 || replies[0].Outcome != OutcomeIngested || replies[0].IssueID.Valid ||
+		replies[1].Outcome != OutcomeNeedsVerification {
+		t.Fatalf("outcomes = %+v, want a silent ingest followed by one needs_verification", replies)
+	}
+	if got, want := replies[1].VerifyURL, "https://app.example/demo-web/chat?session="+uuidString(h.binder.ensureID); got != want {
+		t.Fatalf("verify URL = %q, want %q", got, want)
 	}
 }
 
