@@ -129,8 +129,10 @@ describe("AppDetailPage", () => {
     const picker = await screen.findByRole("combobox", { name: "Project" });
     const link = screen.getByRole("button", { name: "Link project" });
     expect(link).toBeDisabled();
-    expect(within(picker).queryByRole("option", { name: "Archived" })).not.toBeInTheDocument();
-    await user.selectOptions(picker, "project-1");
+    await user.click(picker);
+    const option = await screen.findByRole("option", { name: "Usage" });
+    expect(screen.queryByRole("option", { name: "Archived" })).not.toBeInTheDocument();
+    await user.click(option);
     await user.click(link);
     expect(api.setConnectorProject).toHaveBeenNthCalledWith(1, "ws-1", "sub2api", "project-1", true);
     const unlink = await screen.findByRole("button", { name: "Unlink project" });
