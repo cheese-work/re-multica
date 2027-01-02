@@ -33,7 +33,7 @@ func requireContextLimitRefusal(t *testing.T, w *httptest.ResponseRecorder, curr
 	if w.Code != http.StatusUnprocessableEntity ||
 		!strings.Contains(body, `"code":"workspace_context_limit"`) ||
 		!strings.Contains(body, "limit is 5500 characters") ||
-		!strings.Contains(body, "Current length is "+current+".") ||
+		!strings.Contains(body, "Saved length is "+current+".") ||
 		!strings.Contains(body, "at least "+remove+" to save.") {
 		t.Fatalf("expected context limit refusal (current %s, remove %s), got %d %s", current, remove, w.Code, body)
 	}

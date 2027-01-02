@@ -1,3 +1,4 @@
+-- old-version-safe: Existing reads, writes of contexts up to 5500 characters, shorter or unchanged contexts, and other settings still work. A refused write stores nothing; the previous server returns a generic HTTP 500 (409 for setup copy) until the new server maps it to 422.
 CREATE FUNCTION guard_workspace_context_limit() RETURNS trigger
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -20,7 +21,7 @@ BEGIN
         ERRCODE = 'check_violation',
         CONSTRAINT = 'workspace_context_limit',
         MESSAGE = format(
-            'Workspace context limit is %s characters. Current length is %s. Shorten the draft by at least %s to save.',
+            'Workspace context limit is %s characters. Saved length is %s. Shorten the draft by at least %s to save.',
             context_limit, stored_length, proposed_length - GREATEST(context_limit, stored_length - 1)
         );
 END;

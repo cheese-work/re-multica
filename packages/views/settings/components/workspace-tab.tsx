@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Maximize2, Minimize2, Trash2 } from "@multica/ui/icons";
 import { Input } from "@multica/ui/components/ui/input";
 import { Textarea } from "@multica/ui/components/ui/textarea";
@@ -165,6 +165,7 @@ export function WorkspaceTab() {
     variant?: "destructive";
     onConfirm: () => Promise<void>;
   } | null>(null);
+  const mountedRef = useRef(true);
   const [contextSaveError, setContextSaveError] = useState<{
     workspaceId: string;
     draft: string;
@@ -206,6 +207,13 @@ export function WorkspaceTab() {
     setDeleteConfirmOpen(false);
     setDeleteTyped("");
   }, [workspace?.id]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Reset the typed workspace name whenever the inline confirmation toggles
   // or the workspace is renamed elsewhere, preventing stale matches.
@@ -266,7 +274,8 @@ export function WorkspaceTab() {
     savedValue: savedDetails,
     onSave: saveDetails,
     onError: (error) => {
-      if (errorCode(error) === "workspace_context_limit") return;
+      // The inline refusal disappears when the user leaves Settings.
+      if (mountedRef.current && errorCode(error) === "workspace_context_limit") return;
       toast.error(
         error instanceof Error
           ? error.message
