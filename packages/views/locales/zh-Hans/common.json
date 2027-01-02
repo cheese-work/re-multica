@@ -134,9 +134,10 @@
   "config_approval": {
     "workspace_settings": "更新工作区设置",
     "agent_context": "智能体上下文",
-    "context_change_count_other": "{{count}} 处更改",
+    "update_agent_context": "更新智能体上下文",
+    "context_change_count_other": "{{count}} 处文本更改",
     "another_context_pending": "此问题还有一项代理上下文提案正在等待。",
-    "waiting_for_review": "等待独立审核",
+    "waiting_for_review": "审核不会自动开始。请让未参与此提案的团队成员审核更改，或拒绝此请求。",
     "filed_via": "提交渠道：{{channel}} · {{name}}",
     "pause_effect": "此工作区中该机器上的所有运行时都会停止接收新任务。正在执行的运行将继续。",
     "resume_effect": "此工作区中该机器上的运行时可以重新接收新任务。",

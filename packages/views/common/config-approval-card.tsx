@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { diffArrays, diffWordsWithSpace, type Change } from "diff";
+import { diffArrays, diffWords, diffWordsWithSpace, type Change } from "diff";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspacePaths } from "@multica/core/paths";
@@ -92,10 +92,30 @@ function contextHeadings(units: string[]) {
 type ContextRow = { heading?: string; parts: Change[] };
 type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number };
 
+const withoutWhitespace = (text: string) => text.replace(/\s+/gu, "");
+
+function countContextChanges(before: string, after: string): number | undefined {
+  if (withoutWhitespace(before) === withoutWhitespace(after)) return 0;
+  const words = diffWords(before, after, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
+  if (!words) return undefined;
+  let count = 0;
+  for (let index = 0; index < words.length; index++) {
+    const word = words[index]!;
+    if (word.removed && words[index + 1]?.added) {
+      const replacement = words[++index]!;
+      if (withoutWhitespace(word.value) !== withoutWhitespace(replacement.value)) count++;
+    } else if ((word.added || word.removed) && withoutWhitespace(word.value)) {
+      count++;
+    }
+  }
+  return count;
+}
+
 function previewContextChange(before: string, after: string | undefined): ContextPreview {
   const preview: ContextPreview = { before: [], after: [], count: 0 };
   if (after === undefined || before === after) return preview;
 
+  const wordChangeCount = countContextChanges(before, after);
   const oldUnits = contextUnits(before);
   const newUnits = contextUnits(after);
   const oldHeadings = contextHeadings(oldUnits);
@@ -106,6 +126,9 @@ function previewContextChange(before: string, after: string | undefined): Contex
   let wordBudget = MAX_CONTEXT_DIFF_LENGTH;
 
   function addChanges(removed: string[], added: string[]) {
+    if (wordChangeCount === undefined && withoutWhitespace(removed.join("")) !== withoutWhitespace(added.join(""))) {
+      preview.count++;
+    }
     for (let index = 0; index < Math.max(removed.length, added.length); index++) {
       const previous = removed[index] ?? "";
       const next = added[index] ?? "";
@@ -122,7 +145,6 @@ function previewContextChange(before: string, after: string | undefined): Contex
         heading: newHeadings[newOffset + index],
         parts: words?.filter((word) => !word.removed) ?? [{ removed: false, added: true, count: 0, value: next }],
       });
-      preview.count++;
     }
     oldOffset += removed.length;
     newOffset += added.length;
@@ -151,6 +173,7 @@ function previewContextChange(before: string, after: string | undefined): Contex
     while (suffix < sharedLength - oldOffset && oldUnits.at(-1 - suffix) === newUnits.at(-1 - suffix)) suffix++;
     addChanges(oldUnits.slice(oldOffset, oldUnits.length - suffix), newUnits.slice(newOffset, newUnits.length - suffix));
   }
+  preview.count = wordChangeCount ?? preview.count;
   return preview;
 }
 
@@ -359,7 +382,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   let title;
   switch (data.operation) {
     case "workspace.settings.patch.v1":
-      title = isBrake ? t(($) => $.config_approval.provider_limits) : t(($) => $.config_approval.workspace_settings);
+      title = t(($) => $.config_approval.workspace_settings);
+      if (isBrake) title = t(($) => $.config_approval.provider_limits);
+      else if (data.changes.after.context !== undefined && Object.keys(data.changes.after).length === 1) title = t(($) => $.config_approval.update_agent_context);
       break;
     case "machine.pause.update.v1": {
       const values = { machine: visibleApprovalText(data.changes.machine_name) };

@@ -245,7 +245,9 @@ it("shows the issue-source context and token while independent review is pending
   });
   decide.mockResolvedValueOnce({ status: "declined" });
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="issue" />);
-  expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
+  expect(await screen.findByText(/^Review does not start automatically\./)).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Update Agent context" })).toBeVisible();
+  expect(screen.getByText("3 text changes")).toBeVisible();
   const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
   const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
   expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
@@ -263,7 +265,10 @@ it("shows the issue-source context and token while independent review is pending
   expect(begin).not.toHaveBeenCalled();
 });
 
-it("shows whitespace changes under their heading, the request reason and another waiting proposal", async () => {
+it.each([
+  ["## Release notes\n  Send the report.\n\nCheck the queue.", "0 text changes"],
+  ["## Release notes\n  Send the\nreport.\n\nCheck the inbox.", "1 text change"],
+])("shows whitespace changes without counting them in %j", async (context, changeCount) => {
   get.mockResolvedValue({
     status: "pending",
     operation: "workspace.settings.patch.v1",
@@ -274,17 +279,17 @@ it("shows whitespace changes under their heading, the request reason and another
     reason: "Keep\u202E layout consistent",
     changes: {
       before: { context: "## Release notes\nSend the report.\nCheck the queue." },
-      after: { context: "## Release notes\n  Send the report.\n\nCheck the queue." },
+      after: { context },
     },
   });
   open();
   expect(await screen.findByText("Keep⟦U+202E⟧ layout consistent")).toBeVisible();
-  expect(screen.getByText("2 changes")).toBeVisible();
+  expect(screen.getByText(changeCount)).toBeVisible();
   expect(screen.getByText("Another Agent context proposal for this issue is waiting.")).toBeVisible();
   const after = within(screen.getByRole("region", { name: "After" }));
   expect(after.getByText("## Release notes")).toBeVisible();
   expect(after.getByText("··")).toBeVisible();
-  expect(after.getByText("↵")).toBeVisible();
+  expect(after.getAllByText("↵").length).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
 });
 
@@ -335,7 +340,7 @@ it("shows mixed workspace settings without approval or provider confirmations", 
     changes: { before: {}, after: { ...brake.changes.after, run_preset_steps: false } },
   });
   open();
-  expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
+  expect(await screen.findByText(/^Review does not start automatically\./)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Decline" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();

@@ -134,9 +134,10 @@
   "config_approval": {
     "workspace_settings": "ワークスペース設定を更新",
     "agent_context": "エージェントのコンテキスト",
-    "context_change_count_other": "{{count}} 件の変更",
+    "update_agent_context": "エージェントのコンテキストを更新",
+    "context_change_count_other": "{{count}} 件のテキスト変更",
     "another_context_pending": "この課題には、保留中のエージェントコンテキストの提案がもう1件あります。",
-    "waiting_for_review": "独立レビュー待ち",
+    "waiting_for_review": "レビューは自動で始まりません。提案に関わっていないチームメンバーに変更の確認を依頼するか、このリクエストを却下してください。",
     "filed_via": "提出元：{{channel}} · {{name}}",
     "pause_effect": "このワークスペース内にあるこのマシンのすべてのランタイムが新しい作業の受け付けを停止します。実行中の処理は継続します。",
     "resume_effect": "このワークスペース内にあるこのマシンのランタイムは、新しい作業を再び受け付けられます。",
