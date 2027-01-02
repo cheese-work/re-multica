@@ -101,7 +101,7 @@ describe("RuntimeOrderTab", () => {
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
       { runtime_id: "rt-1", model: "model-x", keep_settings: true },
       { runtime_id: "rt-2", keep_settings: true },
-      { runtime_id: "rt-3", keep_settings: false },
+      { runtime_id: "rt-3", keep_settings: true },
     ]);
   });
 
@@ -142,6 +142,28 @@ describe("RuntimeOrderTab", () => {
     expect(seen.mock.calls).toEqual([["ArrowUp"]]);
   });
 
+  it("renders ranks in DOM order across interleaved machines", async () => {
+    const ids = ["rt-1", "rt-2", "rt-3", "rt-4"];
+    await renderTab(order({ entries: ids.map((id) => entry(id)) }), "owner", ids.map((id, index) => {
+      const host = index === 2 ? "x99" : "e5";
+      return {
+        ...runtime(id),
+        name: `Claude (congvc-${host})`,
+        metadata: { host_id: `fixture-${host}` },
+        paused_at: host === "x99" ? "2026-01-01T00:00:00Z" : null,
+      };
+    }));
+    const ranks = screen.getAllByText(/^[1-4]$/);
+    expect(ranks.map((rank) => rank.textContent)).toEqual(["1", "2", "3", "4"]);
+    const warning = screen.getByText("1 paused");
+    for (const [index, rank] of ranks.entries()) {
+      const row = rank.parentElement!;
+      expect(within(row).getByText(index === 2 ? "Claude · X99" : "Claude · E5")).toBeVisible();
+      expect(row.contains(warning)).toBe(index === 2);
+    }
+    expect(putOrder).not.toHaveBeenCalled();
+  });
+
   it("moves the offline daemon past the adjacent stored entry on another machine", async () => {
     const x99 = { host_id: "fixture-x99" };
     await renderTab(order({ entries: [entry("rt-1"), entry("rt-2"), entry("rt-3", { blocked: "offline" })] }), "owner", [
@@ -149,7 +171,7 @@ describe("RuntimeOrderTab", () => {
       runtime("rt-2"),
       { ...runtime("rt-3", "codex"), name: "Codex (congvc-x99-rc-sysadmin)", metadata: x99, status: "offline" },
     ]);
-    expect(screen.getByRole("heading", { name: "X99" })).toBeVisible();
+    expect(screen.getByText("Claude · X99")).toBeVisible();
     expect(screen.getByRole("button", { name: "Move Claude · X99 · congvc-x99 up" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin down" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Move Codex · X99 · congvc-x99-rc-sysadmin up" }));

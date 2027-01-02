@@ -20,6 +20,7 @@ export const backupCandidates = (runtimes: AgentRuntime[], current: AgentRuntime
  */
 export const backupEntry = (agent: Agent, runtimeId: string) =>
   newRuntimeOrderEntry(runtimeId, {
+    keep_settings: true,
     model: agent.model ?? "",
     thinking_level: agent.thinking_level ?? "",
     service_tier: agent.service_tier ?? "",

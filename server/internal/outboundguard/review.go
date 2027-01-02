@@ -155,5 +155,6 @@ func (r *Reviews) Decide(ctx context.Context, t db.AgentTaskQueue, row db.Channe
 	if err != nil || n != 1 || tx.Commit(ctx) != nil {
 		return Card{}, ErrReview
 	}
+	warnCause(ctx, d.Messages)
 	return Card{}, deliver(CheckedDelivery{d})
 }

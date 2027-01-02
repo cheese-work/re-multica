@@ -106,6 +106,7 @@ func init() {
 	rootCmd.AddCommand(ghCmd)
 	rootCmd.AddCommand(autopilotCmd)
 	rootCmd.AddCommand(workspaceCmd)
+	rootCmd.AddCommand(newRoleCommand())
 	rootCmd.AddCommand(repoCmd)
 	rootCmd.AddCommand(environmentCmd)
 	rootCmd.AddCommand(skillCmd)
@@ -161,6 +162,10 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == agent.AntigravityHookHelperArg {
 		agent.RunAntigravityHookRelay(os.Stdin, os.Stdout, os.Getenv)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == agent.TraecliHookHelperArg {
+		agent.RunTraecliHook(os.Stdin, os.Stdout)
 		return
 	}
 	if len(os.Args) >= 3 && os.Args[1] == agent.GHRelayHelperArg {

@@ -53,21 +53,21 @@ func (b *accountEmailOutbox) last(t *testing.T) service.OutboundEmail {
 	return b.sent[len(b.sent)-1]
 }
 
-// installAccountStates turns on the deleted-account check for the duration
+// installAccountStates turns on the account state check for the duration
 // of a test, backed by the test database.
 func installAccountStates(t *testing.T) {
 	t.Helper()
 	prev := auth.ActiveAccountStates()
-	auth.SetAccountStates(auth.NewAccountStates(nil, func(ctx context.Context, userID string) (bool, error) {
+	auth.SetAccountStates(auth.NewAccountStates(nil, func(ctx context.Context, userID string) (auth.AccountState, error) {
 		id, err := uuid.Parse(userID)
 		if err != nil {
-			return false, nil
+			return auth.AccountLive, nil
 		}
-		deletedAt, err := testHandler.Queries.GetUserDeletedAt(ctx, pgtype.UUID{Bytes: id, Valid: true})
+		row, err := testHandler.Queries.GetUserAccountState(ctx, pgtype.UUID{Bytes: id, Valid: true})
 		if isNotFound(err) {
-			return false, nil
+			return auth.AccountLive, nil
 		}
-		return deletedAt.Valid, err
+		return auth.AccountStateOf(row.DeletedAt.Valid, row.SuspendedAt.Valid), err
 	}))
 	t.Cleanup(func() { auth.SetAccountStates(prev) })
 }
@@ -80,6 +80,7 @@ func newDeletionTestUser(t *testing.T, language string) (userID, email string) {
 	userID = dbfx.User(t, "Deletion Test", email, testutil.Cols{"language": language})
 	dbfx.Cleanup(t, `DELETE FROM account_deletion WHERE user_id = $1`, userID)
 	dbfx.Cleanup(t, `DELETE FROM verification_code WHERE email = $1`, email)
+	dbfx.Cleanup(t, `DELETE FROM verification_code_send WHERE email = $1`, email)
 	dbfx.Cleanup(t, `DELETE FROM verification_code_lockout WHERE email = $1`, email)
 	return userID, email
 }
@@ -144,6 +145,10 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 		"user_id": userID, "endpoint": "https://fcm.googleapis.com/fcm/send/" + uuid.NewString(),
 		"p256dh": "p", "auth": "a", "session_id": uuid.NewString(), "session_valid_until": testutil.Raw("now() + interval '1 hour'"),
 	})
+	dbfx.InsertNoID(t, "user_acquisition", testutil.Cols{
+		"user_id": userID, "channel": "google", "utm_campaign": "spring", "raw_source": `{"utm_source":"google"}`,
+	}, "user_id = $1", userID)
+	sharedLink := createTestShareLink(t, shared, "member", 0, 0)
 	pat := "mul_" + uuid.NewString()
 	dbfx.Insert(t, "personal_access_token", testutil.Cols{
 		"user_id": userID, "name": "deletion test", "token_hash": auth.HashToken(pat), "token_prefix": pat[:12],
@@ -255,6 +260,9 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code WHERE email = $1`, email); n != 0 {
 		t.Fatalf("verification codes left = %d", n)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM verification_code_send WHERE email = $1`, email); n != 0 {
+		t.Fatalf("verification code sends left = %d", n)
+	}
 	deletedEmail := outbox.last(t)
 	if deletedEmail.To != email || deletedEmail.Subject != "你的 Multica 账号已删除" {
 		t.Fatalf("account deleted email = to %q subject %q", deletedEmail.To, deletedEmail.Subject)
@@ -288,8 +296,14 @@ func TestAccountDeletionEndToEnd(t *testing.T) {
 	if n := dbfx.Count(t, `SELECT count(*) FROM pinned_item WHERE user_id = $1`, userID); n != 0 {
 		t.Fatalf("pinned items left = %d", n)
 	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM user_acquisition WHERE user_id = $1`, userID); n != 0 {
+		t.Fatalf("user_acquisition rows left = %d", n)
+	}
 	if n := dbfx.Count(t, `SELECT count(*) FROM member WHERE workspace_id = $1 AND user_id = $2 AND role = 'owner'`, shared, otherOwner); n != 1 {
 		t.Fatal("the shared workspace keeps its other owner")
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM workspace_share_link WHERE id = $1 AND is_active`, sharedLink.ID); n != 1 {
+		t.Fatal("the shared workspace keeps its invite link")
 	}
 
 	// Rerunning finds nothing to do.

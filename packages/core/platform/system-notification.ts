@@ -2,6 +2,7 @@
 
 import { defaultStorage } from "./storage";
 import { paths } from "../paths/paths";
+import type { InboxItemType } from "../types/inbox";
 
 // Native system notification bridge for the WEB app.
 //
@@ -24,6 +25,8 @@ export interface SystemNotificationPayload {
   slug: string;
   /** Stable delivery ID: an inbox row ID or a chat reply's message ID. */
   itemId: string;
+  /** Present for alerts from Inbox events. */
+  inboxType?: InboxItemType;
   /** `?issue=<…>` selector for the inbox page (issue id, else the item id). */
   issueKey?: string;
   /** Chat alerts open Chat directly, without an inbox item. */

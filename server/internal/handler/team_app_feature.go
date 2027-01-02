@@ -74,7 +74,11 @@ func (h *Handler) teamAppHasAccount(ctx context.Context, workspaceID pgtype.UUID
 // connect started before a downgrade, or one that raced another connect,
 // cannot add an account the plan no longer includes. A refusal keeps the
 // existing connection. An observed connect is recorded only after the write.
-func (h *Handler) TeamAppConnectGate(ctx context.Context, workspaceID pgtype.UUID, slug string) (func(context.Context), error) {
+func (h *Handler) TeamAppConnectGate(ctx context.Context, workspaceID, actorID pgtype.UUID, slug string) (func(context.Context), error) {
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{WorkspaceID: workspaceID, UserID: actorID})
+	if err != nil || !h.canManageTeamConnection(ctx, member) {
+		return nil, errAppManagerRequired
+	}
 	feature := h.paidFeature(ctx, workspaceID, entitlement.FeatureTeamAppAccounts)
 	if !feature.active {
 		return func(context.Context) {}, nil

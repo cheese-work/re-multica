@@ -395,7 +395,11 @@ func (s *EmailService) sendSMTP(to, subject, htmlBody, rawFrom string) error {
 	if err = w.Close(); err != nil {
 		return fmt.Errorf("smtp end data: %w", err)
 	}
-	_ = c.Quit()
+	quitErr := c.Quit()
+	if rawFrom == s.fromEmail {
+		return quitErr
+	}
+	// A custom sender was accepted at DATA. A QUIT error must not retry delivery.
 	return nil
 }
 

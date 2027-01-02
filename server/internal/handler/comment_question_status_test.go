@@ -466,3 +466,47 @@ func TestDeletingTheOnlyAnswerKeepsAStatusSetByHand(t *testing.T) {
 	deleteQuestionComment(t, second)
 	wantStatus("answer that moved nothing deleted", "in_progress")
 }
+
+func TestPreviewRejectionSurvivesOtherQuestionClosures(t *testing.T) {
+	defineCheeseDecision(t)
+	for _, action := range []string{"answer", "dismiss", "delete"} {
+		t.Run(action, func(t *testing.T) {
+			f := newSupplementFixture(t, "claude", "running", false)
+			dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+			dbfx.Exec(t, `UPDATE issue SET status = 'in_progress' WHERE id = $1`, f.issueID)
+			preview := exportQuestionBody(f.triggerID)
+			preview["question"].(map[string]any)["decision_kind"] = "gate2_preview"
+			preview["question"].(map[string]any)["concept_decision_url"] = "https://example.test/issues/design#owner"
+			card := postAgentComment(t, f.issueID, f.agentID, f.taskID, preview)
+			concept := exportQuestionBody(f.triggerID)
+			concept["question"].(map[string]any)["decision_kind"] = "gate1_design"
+			older := postAgentComment(t, f.issueID, f.agentID, f.taskID, concept)
+			dbfx.Exec(t, `UPDATE agent_task_queue SET status = 'completed', completed_at = now() WHERE id = $1`, f.taskID)
+			answerQuestion(t, card.ID, []map[string]any{{"question_id": "scope", "option_ids": []string{"wrong_concept"}}}).Want(http.StatusCreated)
+
+			switch action {
+			case "answer":
+				answerExportQuestion(t, older.ID).Want(http.StatusCreated)
+			case "dismiss":
+				dismissQuestion(t, older.ID).Want(http.StatusOK)
+			case "delete":
+				req := newRequest(http.MethodDelete, "/api/comments/"+older.ID, nil)
+				testutil.Call(t, testHandler.DeleteComment, withURLParam(req, "commentId", older.ID)).Want(http.StatusNoContent)
+			}
+			if got := issueStatusOf(t, f.issueID); got != cheeseDecisionStatus {
+				t.Errorf("after %s of an older card, status = %q, want %q", action, got, cheeseDecisionStatus)
+			}
+
+			newer := postAgentComment(t, f.issueID, f.agentID, f.taskID, concept)
+			dismissQuestion(t, newer.ID).Want(http.StatusOK)
+			if got := issueStatusOf(t, f.issueID); got != cheeseDecisionStatus {
+				t.Errorf("after dismissing the new concept card, status = %q, want %q", got, cheeseDecisionStatus)
+			}
+			newer = postAgentComment(t, f.issueID, f.agentID, f.taskID, concept)
+			answerExportQuestion(t, newer.ID).Want(http.StatusCreated)
+			if got := issueStatusOf(t, f.issueID); got != "in_progress" {
+				t.Errorf("after answering the new concept card, status = %q, want in_progress", got)
+			}
+		})
+	}
+}

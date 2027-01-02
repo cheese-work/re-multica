@@ -291,7 +291,7 @@ function BoardViewImpl({
   const { data: workspaceProperties = [] } = useQuery(propertyListOptions(boardWsId));
   const groupingPropertyId = propertyIdFromViewKey(storeGrouping);
   const groupingProperty = groupingPropertyId
-    ? workspaceProperties.find((p) => p.id === groupingPropertyId && p.type === "select") ?? null
+    ? workspaceProperties.find((p) => p.id === groupingPropertyId && (p.type === "select" || (p.type === "multi_select" && p.name === "Milestone"))) ?? null
     : null;
   // A persisted `property:<id>` grouping whose definition is gone (archived,
   // deleted, other workspace) falls back to status columns.
@@ -842,7 +842,7 @@ function BoardViewImpl({
   return (
     <BoardWorkflowContext.Provider value={boardWorkflow}>
     <DndContext
-      sensors={sensors}
+      sensors={groupingProperty?.type === "multi_select" ? [] : sensors}
       collisionDetection={collisionDetection}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}

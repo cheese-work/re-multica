@@ -2,7 +2,7 @@ name: no-hold
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+    types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled]
 
 permissions:
   pull-requests: read
@@ -17,16 +17,30 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Read current PR labels
+      - name: Explain current PR hold
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         shell: bash
         run: |
           set -euo pipefail
-          held=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq 'any(.labels[]; .name == "hold")')
-          if [ "$held" != false ]; then
-            echo '::error::Merge blocked by hold. The owner must clear the hold in plain words before the hold label is removed. Then rerun this check or let the unlabeled event run it.'
-            exit 1
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")
+          if jq -e 'all(.labels[]; .name != "hold")' <<< "$pr" >/dev/null; then
+            echo 'No hold label on the current PR.'
+            exit 0
           fi
-          echo 'No hold label on the current PR.'
+
+          lines=$(jq -r '(.body // "") | split("\n") | map(sub("\r$"; "") | select(startswith("Hold-until:"))) | .[] | @json' <<< "$pr")
+          if [ -n "$lines" ]; then
+            while IFS= read -r line; do
+              printf 'Declared release condition %s\n' "$line"
+            done <<< "$lines"
+          else
+            adder=unknown
+            if events=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/events?per_page=100"); then
+              adder=$(jq -c '[.[][] | select((.event == "labeled" or .event == "unlabeled") and .label.name == "hold")] | last | if .event == "labeled" then .actor.login // "unknown" else "unknown" end' <<< "$events")
+            fi
+            printf 'Hold adder %s. Record one Hold-until line in the PR body.\n' "$adder"
+          fi
+          echo '::error::Merge blocked by hold. Release it under the recorded condition and let the unlabeled event rerun this check.'
+          exit 1

@@ -14,3 +14,8 @@ var ReviewCI = prometheus.NewCounterVec(prometheus.CounterOpts{
 	Name: "multica_review_ci_total",
 	Help: "Pull request review claims delayed or explicitly started with red CI.",
 }, []string{"outcome"})
+
+var QueueWaitReasonMissing = prometheus.NewCounter(prometheus.CounterOpts{
+	Name: "multica_queued_run_missing_wait_reason_observations_total",
+	Help: "Visible queued run observations in task snapshots without a stored task wait reason.",
+})

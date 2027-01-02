@@ -37,7 +37,7 @@ func TestEmailSettingsSenderFallback(t *testing.T) {
 	}))
 	defer relay.Close()
 	svc.client.BaseURL, _ = url.Parse(relay.URL)
-	cfg := SavedEmailSettings{Version: 42, EmailSettings: EmailSettings{Name: "Example", Address: "rejected@example.test"}}
+	var cfg SavedEmailSettings
 	svc.SetEmailSettings(func(context.Context) (SavedEmailSettings, error) { return cfg, nil }, func(_ context.Context, version int64) error {
 		if version != cfg.Version {
 			t.Fatalf("fallback updated version %d", version)
@@ -56,6 +56,11 @@ func TestEmailSettingsSenderFallback(t *testing.T) {
 			t.Fatal("no delivery attempt")
 		}
 	}
+	if err := svc.SendVerificationCode("owner@example.test", "012345"); err != nil {
+		t.Fatal(err)
+	}
+	assertSender("default@example.test")
+	cfg = SavedEmailSettings{Version: 42, EmailSettings: EmailSettings{Name: "Example", Address: "rejected@example.test"}}
 	if err := svc.TestEmail("owner@example.test", cfg.EmailSettings, "verification"); err == nil {
 		t.Fatal("test sender rejection was hidden")
 	}

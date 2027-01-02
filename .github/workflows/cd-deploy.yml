@@ -2,8 +2,8 @@ name: CD deploy to E5
 
 # Deploys a commit of main by the pinned image digests of its cd-qualification.yml build, on a labelled
 # self-hosted deploy runner. Slots start at 06:17, 14:17 and 22:17 ICT. Each takes the newest commit
-# that had green CI by then, once: it stops when E5 runs that commit or no image would change, else
-# builds it once and deploys it. Slots are off until CD_SCHEDULE is `on`, and need
+# with green CI when each attempt starts. Up to three attempts may run in a slot,
+# and only confirmed pre-cutover stops permit another attempt. Slots are off until CD_SCHEDULE is `on`, and need
 # the variables of cd-qualification.yml. All runs are off until repository variables are set:
 # CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (owners), CD_DEPLOY_MERGERS (additional slot mergers only),
 # CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL
@@ -14,7 +14,7 @@ name: CD deploy to E5
 # The e5-production environment should allow only refs/heads/main.
 on:
   # GitHub starts timers hours late here, but a finished CI run starts this at once. Whichever comes
-  # first after a slot begins serves it; the others end in the authorize job. A CI run may belong to
+  # first after a slot begins starts it; later triggers can retry a pre-cutover stop. A CI run may belong to
   # any pull request, so only its timing is used. This file and its scripts always come from main.
   workflow_run:
     workflows: [CI]
@@ -27,10 +27,6 @@ on:
         description: Full commit SHA on main that cd-qualification.yml qualified.
         required: true
         type: string
-      metrics_region:
-        description: Store the PostHog project token only (us or eu). Use dry_run=false.
-        type: string
-        required: false
       dry_run:
         description: Check gates, record and E5 state and print the plan without changing E5.
         type: boolean
@@ -65,13 +61,20 @@ env:
 
 jobs:
   authorize:
-    if: ${{ inputs.metrics_region == '' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
+    if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      deployments: read
+      pull-requests: read
     outputs:
       sha: ${{ steps.gate.outputs.sha }}
       deploy: ${{ steps.gate.outputs.deploy }}
       run: ${{ steps.find.outputs.run }}
+      notice: ${{ steps.gate.outputs.notice }}
+      stopped: ${{ steps.gate.outputs.stopped }}
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -151,7 +154,7 @@ jobs:
     # Name the candidate in the workflow run.
     name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
-    if: ${{ !cancelled() && ((needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result)) || (github.ref == 'refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && inputs.metrics_region != '' && !inputs.dry_run && !inputs.adopt)) }}
+    if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
@@ -163,65 +166,38 @@ jobs:
     timeout-minutes: 30
     outputs:
       state: ${{ steps.cutover.outputs.state }}
+      cutover_step: ${{ steps.cutover.outcome }}
     env:
       CANDIDATE_SHA: ${{ needs.authorize.outputs.sha }}
       QUALIFY_RUN: ${{ needs.authorize.outputs.run || github.run_id }}
     steps:
-      - name: Require an E5 owner and the exact dispatch revision
-        if: ${{ inputs.metrics_region != '' }}
-        env:
-          APPROVED_REVISION: ${{ inputs.workflow_sha }}
-          REGION: ${{ inputs.metrics_region }}
-        run: |
-          set -euo pipefail
-          [[ $APPROVED_REVISION == "$GITHUB_SHA" && $APPROVED_REVISION =~ ^[a-f0-9]{40}$ ]]
-          [[ $REGION == us || $REGION == eu ]]
-          owners=",${DEPLOY_OWNERS//[[:space:]]/},"
-          [[ $owners == *",$GITHUB_ACTOR,"* && $owners == *",$GITHUB_TRIGGERING_ACTOR,"* ]]
       - uses: actions/checkout@v6.1.0
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Send the E5 project token to Podman over stdin
-        if: ${{ inputs.metrics_region != '' }}
-        env:
-          POSTHOG_TOKEN: ${{ secrets.E5_POSTHOG_PROJECT_TOKEN }}
-          REGION: ${{ inputs.metrics_region }}
-        run: |
-          set +x
-          set -euo pipefail
-          token=$POSTHOG_TOKEN
-          unset POSTHOG_TOKEN
-          printf '%s' "$token" | bash deploy/cd/e5/metrics/provision.sh "$REGION"
       - uses: actions/setup-node@v6.5.0
-        if: ${{ inputs.metrics_region == '' }}
         with:
           node-version: 22
       - name: Recheck the trigger on every attempt
-        if: ${{ inputs.metrics_region == '' }}
         env:
           WORKFLOW_SHA: ${{ inputs.workflow_sha }}
           ADOPT: ${{ inputs.adopt }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs authorize
       - name: Check the runner platform
-        if: ${{ inputs.metrics_region == '' }}
         run: MACHINE="$(uname -m)" DOCKER_ARCH="$(podman info --format '{{.Host.Arch}}' || true)" node scripts/cd-qualify.mjs host
       - uses: actions/download-artifact@v4.3.0
-        if: ${{ inputs.metrics_region == '' }}
         with:
           name: cd-qualification-${{ env.CANDIDATE_SHA }}
           run-id: ${{ env.QUALIFY_RUN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/record
       - name: Admit the qualification record
-        if: ${{ inputs.metrics_region == '' }}
         id: admit
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/cd-deploy.mjs admit "$RUNNER_TEMP/record/cd-qualification.json"
       - name: Cut over, read back, observe and roll back on failure
-        if: ${{ inputs.metrics_region == '' }}
         id: cutover
         env:
           HOST_CONFIG: ${{ vars.CD_DEPLOY_HOST_CONFIG }}
@@ -235,14 +211,17 @@ jobs:
         run: |
           set -euo pipefail
           trap 'rm -f "$REGISTRY_AUTH_FILE"' EXIT
-          printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! printf '%s' "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin; then
+            echo 'state=registry-failed' >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
           node scripts/cd-deploy.mjs cutover
 
   # Starts after the deploy job ended, because the runner kills that job's leftover processes at its
   # very end, where no step can see it. Also reads E5 back after a failed or rolled back cutover.
   verify:
     needs: [authorize, deploy]
-    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run }}
+    if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run && (github.event_name == 'workflow_dispatch' || (needs.deploy.outputs.cutover_step != 'skipped' && needs.deploy.outputs.state != 'pull-failed' && needs.deploy.outputs.state != 'registry-failed')) }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     environment:
       name: e5-production
@@ -287,11 +266,77 @@ jobs:
           SERVED_SHA: ${{ steps.verify.outputs.served }}
         run: node scripts/daemon-release.mjs "$HOST_CONFIG" "$SERVED_SHA"
 
+  # Later triggers read this job and its completed steps from Actions history.
+  slot-result:
+    name: slot ${{ needs.authorize.outputs.sha }}
+    needs: [authorize, plan, build, deploy, verify]
+    if: ${{ !cancelled() && github.event_name != 'workflow_dispatch' && needs.authorize.outputs.sha != '' && (needs.authorize.outputs.deploy == 'true' || needs.authorize.outputs.notice != '') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.5.0
+        with:
+          node-version: 22
+      - name: Classify the slot attempt
+        id: result
+        env:
+          PLAN_STATE: ${{ needs.plan.outputs.state }}
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CUTOVER_STEP: ${{ needs.deploy.outputs.cutover_step }}
+          DEPLOY_RESULT: ${{ needs.deploy.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          VERIFIED_CUTOVER: ${{ needs.verify.outputs.cutover }}
+          AUTHORIZE_RESULT: ${{ needs.authorize.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          DEPLOY_STATE: ${{ needs.deploy.outputs.state }}
+          APPROVAL_NOTICE: ${{ needs.authorize.outputs.notice }}
+        run: node scripts/cd-deploy.mjs slot-result
+      - name: Safe to retry
+        if: ${{ steps.result.outputs.state == 'retry' }}
+        run: echo "Cutover did not start."
+      - name: Approval required
+        if: ${{ steps.result.outputs.state == 'approval' }}
+        run: echo "The candidate needs approval before cutover."
+      - name: Baseline blocked
+        if: ${{ steps.result.outputs.state == 'blocked' }}
+        run: echo "The plan stopped before cutover."
+      - name: Write closed candidate mark
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+        run: printf '%s\n' "$SHA" > "$RUNNER_TEMP/cd-closed"
+      - name: Persist the closed candidate
+        if: ${{ steps.result.outputs.state == 'closed' }}
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: cd-closed-${{ needs.authorize.outputs.sha }}
+          path: ${{ runner.temp }}/cd-closed
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+      - name: Slot shipped
+        if: ${{ steps.result.outputs.state == 'shipped' }}
+        run: echo "Cutover verified."
+      - name: Slot satisfied
+        if: ${{ steps.result.outputs.state == 'satisfied' }}
+        run: echo "No cutover needed."
+      - name: Summarize the attempt
+        env:
+          SHA: ${{ needs.authorize.outputs.sha }}
+          RESULT: ${{ steps.result.outputs.state }}
+          REASON: ${{ steps.result.outputs.reason }}
+        run: |
+          printf '### Slot attempt for %s\n\n%s\n' "$SHA" "$REASON" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$RESULT" == satisfied || "$RESULT" == shipped ]]
+
   # Renewal must also run when an unchanged commit makes authorize skip the deploy.
   # Use the runner host config, like plan: an environment here would record a false deployment.
   renew-policy:
     needs: [authorize, deploy, verify]
-    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
+    if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.authorize.outputs.stopped != 'true' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
     runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
     concurrency:
       group: cd-deploy-e5

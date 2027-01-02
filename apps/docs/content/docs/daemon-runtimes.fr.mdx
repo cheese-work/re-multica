@@ -9,6 +9,8 @@ import { RuntimeOfflineDemo } from "@/components/demos/runtime-offline-demo";
 
 Multica enregistre et coordonne le travail ; ce sont les ordinateurs connectés qui l'exécutent. Le **daemon** d'un ordinateur prend en charge les exécutions et invoque les outils de codage IA installés sur cette machine.
 
+La page des runtimes et la page de chaque machine indiquent pourquoi le daemon suspend les nouvelles tâches, le nombre d’exécutions en attente et la condition de reprise. L’heure de début est indiquée si elle est connue. Les anciens daemons peuvent afficher **Motif non signalé**.
+
 ## Daemon et runtime
 
 - Le **daemon** est le processus d'arrière-plan de Multica qui tourne sur un ordinateur. Il se connecte au serveur, détecte les outils locaux, prend en charge les exécutions et renvoie les résultats.
@@ -56,6 +58,8 @@ Par défaut, le daemon s'exécute en arrière-plan. Commandes courantes :
 | `multica daemon restart` | Redémarrer le daemon et détecter à nouveau les outils locaux |
 | `multica daemon stop` | Arrêter le daemon |
 | `multica daemon start --foreground` | Exécuter dans le terminal courant, pour le débogage |
+
+Si un processus local détient le verrou du profil et que le point de contrôle d’état est indisponible, `daemon stop` renvoie une erreur. Consultez `daemon status` avant de forcer l’arrêt.
 
 Si le daemon ne répond plus, `multica daemon stop --force` attend son arrêt normal avant de forcer l’arrêt. Sur macOS et Linux, après un arrêt forcé, la CLI tente d’arrêter les groupes de processus d’agents enregistrés par ce daemon. Elle signale une erreur si elle ne peut pas confirmer leur arrêt. Après un plantage, le daemon vérifie aussi les groupes restants au démarrage avant de reprendre les exécutions.
 
@@ -172,6 +176,8 @@ Antigravity, CodeBuddy, Kimi CLI, OpenCode et Pi chargent eux-mêmes leur config
 
 La fusion a lieu sur la machine du runtime : les commandes, URL, en-têtes et variables d'environnement des serveurs locaux ne sont jamais envoyés. La liste « Hérité du runtime » de l'onglet **MCP** de l'agent n'affiche que le nom, le transport, la source et l'état activé de chaque serveur ; un serveur masqué par un serveur de l'agent du même nom porte la mention « Remplacé par Multica » (pour Antigravity, « Conflit de nom »). Si un fichier de configuration local ne peut pas être analysé, le daemon consigne un avertissement et l'exécution n'utilise que la configuration de l'agent.
 
+Si Claude Code signale au démarrage qu'un serveur demande une authentification ou n'a pas pu démarrer, l'exécution continue sans les outils de ce serveur et sa transcription affiche un avertissement qui nomme le serveur. L'agent lui-même n'en est pas informé.
+
 ### Connexions MCP de Cursor [#cursor-mcp-login]
 
 Cursor enregistre les connexions OAuth MCP par répertoire de projet, et chaque exécution a son propre répertoire. Le daemon conserve donc un fichier de connexion par agent Cursor sur l'ordinateur du runtime, `cursor-mcp-auth/<agent-id>/mcp-auth.json` dans le répertoire de configuration Multica, et en donne une copie à chaque exécution. Le daemon fusionne dans le fichier de l'agent les modifications que Cursor apporte à cette copie toutes les quelques secondes et à la fin de l'exécution : un jeton rafraîchi par une exécution sert aussi aux exécutions suivantes de l'agent. Connectez-vous une fois à un serveur comme Mobbin et les exécutions suivantes de l'agent sur cet ordinateur utilisent cette connexion. Elle est distincte des connexions de vos propres projets Cursor : une exécution ne vous y déconnecte jamais. Toutes les exécutions de l'agent sur cet ordinateur l'utilisent, y compris celles lancées par d'autres membres.
@@ -245,7 +251,7 @@ Lorsque l'utilisation totale sous la racine des espaces de travail dépasse `MUL
 
 Le daemon relève aussi chaque minute l'espace libre du volume qui contient la racine des espaces de travail. En dessous de `MULTICA_GC_DISK_LOW_WATERMARK` (`30GiB` par défaut, plafonné à 15 % du volume, mais jamais sous le seuil critique ; `0` désactive), il lance le nettoyage immédiatement au lieu d'attendre la passe suivante : le cache de compilation Go partagé par les exécutions est réduit en premier, puis les niveaux du quota ci-dessus récupèrent ce qui manque encore. En dessous de `MULTICA_GC_DISK_CRITICAL_WATERMARK` (`20GiB` par défaut, ou 10 % du volume si c'est moins ; une valeur que vous définissez s'applique telle quelle ; `0` désactive), il cesse de prendre de nouvelles tâches jusqu'à ce que de l'espace soit libéré ; les tâches en cours continuent et `multica daemon status` en indique la raison. Après une pause, le daemon reprend les tâches au seuil d’arrêt augmenté de 10 Gio au maximum. La marge est limitée à 10 % du volume et à la moitié de la capacité au-dessus du seuil d’arrêt.
 
-Avant de supprimer un répertoire entier pour respecter le quota ou récupérer l'espace d'une branche fusionnée, le daemon vérifie les dépôts Git détectés, y compris les dépôts imbriqués et les sous-modules initialisés. Il ignore le répertoire s'il ne peut pas confirmer que toutes les modifications ont été validées et poussées. **L'expiration du délai de conservation peut tout de même effacer les modifications locales**. Avant l'échéance, poussez vos commits et copiez les autres fichiers à conserver hors du répertoire d'exécution.
+Avant toute suppression automatique d’un répertoire entier, y compris à son expiration, le daemon vérifie les dépôts Git, y compris les dépôts imbriqués et les sous-modules initialisés. Il conserve le répertoire s’il ne peut pas confirmer que le travail a été validé et poussé. Copiez les autres fichiers à conserver hors du répertoire d’exécution.
 
 Lors d’une exécution sur place, le répertoire de travail est le répertoire local du projet. Le daemon le laisse intact pendant le nettoyage. Le répertoire de suivi conserve les journaux du daemon et `output/`. Après `MULTICA_GC_COMPLETED_TASK_TTL` (14 jours par défaut), il supprime tout le `codex-home` si les historiques de session sont stockés hors du répertoire de suivi. Les homes contenant l'unique historique local sont conservés. La valeur `0` désactive cette expiration. Une exécution ultérieure recrée le home et reconnecte le stockage de conversation ; celui-ci reste soumis à sa propre politique de conservation ci-dessous.
 
@@ -357,6 +363,7 @@ Le tableau liste les variables que les runtimes personnalisés peuvent utiliser 
 | `MULTICA_REPO_CHECKOUT_MODE` | Vaut `isolated` uniquement dans les exécutions Codex sous Linux et Windows, pour que `multica repo checkout` crée un clone autonome avec `.git` dans le répertoire de travail ; absente des autres exécutions | Indicatif |
 | `TMPDIR` | Répertoire temporaire privé de l'exécution ; également fourni sous `TMP` et `TEMP`, sauf sous Windows, où les tâches héritent des chemins temporaires utilisateur pour le `/tmp` partagé de Git Bash ; Claude Code sous Windows utilise par défaut le répertoire temporaire de la tâche pour `CLAUDE_CODE_TMPDIR` | Indicatif |
 | `GOCACHE` | Cache de compilation Go partagé par les exécutions de ce daemon, dont le daemon limite la taille ; l'environnement personnalisé d'un agent peut le remplacer. Non défini si vous avez choisi vous-même un cache de compilation Go ou si `MULTICA_GC_GO_CACHE_MAX_BYTES=0` | Indicatif |
+| `GOFLAGS` | Vaut par défaut `-trimpath` avec le cache de compilation Go partagé du daemon si ni l’environnement ni `go env -w` ne définit `GOFLAGS`. L’environnement personnalisé d’un agent reste prioritaire. | Indicatif |
 
 Le serveur détermine l'auteur des requêtes effectuées avec `MULTICA_TOKEN` ; les écritures telles que les commentaires de tâche sont attribuées à l'agent assigné et à l'exécution en cours. Pour tout savoir sur le rattachement du jeton, ses permissions, l'attribution, sa durée de vie maximale de 24 heures et son nettoyage, consultez [Jetons temporaires pour les exécutions d'agents](/auth-tokens#jetons-temporaires-pour-les-exécutions-dagents).
 

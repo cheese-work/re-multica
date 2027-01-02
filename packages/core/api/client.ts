@@ -1,3 +1,4 @@
+import { getSignupSourcePayload } from "../analytics/signup-source";
 import type { ListWeixinInstallationsResponse, WeixinLogin } from "../types/weixin";
 import type { AccountDeletionPreflight } from "../types/account-deletion";
 import type {
@@ -11,6 +12,7 @@ import type {
   TwoFactorTotpSetup,
   TwoFactorVerification,
 } from "../types/two-factor";
+import type { InstructionChange, RunVerification } from "../types/run-verification";
 import { ListWeixinInstallationsSchema, WeixinLoginSchema, EMPTY_WEIXIN_INSTALLATIONS, INVALID_WEIXIN_LOGIN } from "../weixin/schema";
 import {
   DocSchema,
@@ -78,6 +80,7 @@ import type {
   IssueTableRowsRequest,
   IssueTableRowsResponse,
   Agent,
+  AgentName,
   AgentDetail,
   MikaBootstrapResponse,
   CreateAgentRequest,
@@ -268,7 +271,9 @@ import type {
   ListGitHubInstallationsResponse,
   ListGitHubRepositoriesResponse,
   GitHubConnectResponse,
+  GitHubInstallation,
   ListVCSConnectionsResponse,
+  ListVCSRepositoriesResponse,
   ConnectVCSRequest,
   ConnectVCSResponse,
   ListLarkInstallationsResponse,
@@ -321,6 +326,9 @@ import type {
   ListDiscordInstallationsResponse,
   RegisterDiscordRequest,
   RedeemDiscordBindingTokenResponse,
+  ChannelBindingPlatform,
+  ChannelBindingPreview,
+  ListMyChannelBindingsResponse,
   Squad,
   SquadExportPreview,
   ExportSquadRequest,
@@ -388,6 +396,7 @@ import {
   AgentTaskPageSchema,
   AgentActivityBucketListSchema,
   WorkspaceWorkingAgentListSchema,
+  AgentNameListSchema,
   AttachmentListSchema,
   AttachmentResponseSchema,
   CancelTaskResponseSchema,
@@ -456,6 +465,10 @@ import {
   TwoFactorStatusSchema,
   TwoFactorTotpSetupSchema,
   TWO_FACTOR_TURNED_OFF,
+  isSecondFactorRequiredBody,
+  RUN_VERIFICATION_UNAVAILABLE,
+  InstructionChangeSchema,
+  RunVerificationSchema,
   TWO_FACTOR_UNAVAILABLE,
   EMPTY_LIST_WEBHOOK_DELIVERIES_RESPONSE,
   EMPTY_WEBHOOK_DELIVERY,
@@ -598,6 +611,10 @@ import {
   EMPTY_TELEGRAM_INSTALLATION,
   EMPTY_LIST_TELEGRAM_INSTALLATIONS_RESPONSE,
   EMPTY_REDEEM_TELEGRAM_BINDING_TOKEN_RESPONSE,
+  ChannelBindingPreviewSchema,
+  ListMyChannelBindingsResponseSchema,
+  EMPTY_CHANNEL_BINDING_PREVIEW,
+  EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
   EMPTY_BILLING_BALANCE,
   EMPTY_BILLING_TRANSACTIONS_PAGE,
   EMPTY_BILLING_BATCHES_PAGE,
@@ -696,11 +713,16 @@ import {
   EMPTY_ISSUE_STATUS_ENTRY,
   EMPTY_RESOURCE_LABELS_RESPONSE,
   GitHubConnectResponseSchema,
+  GitHubInstallationSchema,
   ListGitHubInstallationsResponseSchema,
   ListGitHubRepositoriesResponseSchema,
   EMPTY_GITHUB_CONNECT_RESPONSE,
   EMPTY_LIST_GITHUB_INSTALLATIONS_RESPONSE,
   EMPTY_LIST_GITHUB_REPOSITORIES_RESPONSE,
+  ListVCSConnectionsResponseSchema,
+  ListVCSRepositoriesResponseSchema,
+  EMPTY_LIST_VCS_CONNECTIONS_RESPONSE,
+  EMPTY_LIST_VCS_REPOSITORIES_RESPONSE,
   RuntimeModelListRequestSchema,
   RuntimeLocalSkillImportRequestSchema,
   MALFORMED_RUNTIME_MODEL_LIST_REQUEST,
@@ -863,7 +885,7 @@ function parseRuntimeUpdate(raw: unknown, endpoint: string): RuntimeUpdate {
   return parsed;
 }
 
-export { ApiError, errorCode } from "./errors";
+export { ApiError, errorCode, SecondFactorCancelledError } from "./errors";
 
 /** A `Retry-After` value in milliseconds, or undefined when absent or unreadable. */
 export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
@@ -1088,12 +1110,27 @@ type WorkspaceScope = string | { workspaceId: string };
  */
 type ApiRequestInit = RequestInit & { readOnly?: boolean; failUnanswered?: boolean };
 
-const ModelConnectionSchema = z.object({
+const ModelCheckStatus = z.enum([
+  "", "passed", "server_unconfigured", "key_missing", "key_unreadable", "key_rejected",
+  "model_unavailable", "quota_exhausted", "rate_limited", "gateway_unreachable",
+]).catch("");
+const ModelChecksSchema = z.object({
+  sonnet_check: ModelCheckStatus,
+  opus_check: ModelCheckStatus,
+  tested_at: z.string().catch(""),
+});
+const ModelConnectionSchema = ModelChecksSchema.extend({
   can_manage: z.boolean().catch(false),
   available: z.boolean().catch(false),
   configured: z.boolean().catch(false),
   enabled: z.boolean().catch(false),
   runtime_id: z.string().catch(""),
+  revision: z.number().int().catch(0),
+  key_saved_at: z.string().catch(""),
+  key_saved_by: z.string().catch(""),
+  enabled_at: z.string().catch(""),
+  active_runs: z.number().int().nonnegative().catch(0),
+  eligible_runtime_ids: z.array(z.string()).catch([]),
 });
 
 function workspaceHeader(
@@ -1126,6 +1163,23 @@ const CSRF_REJECTED_ERROR = "CSRF validation failed";
 const CSRF_HEADER = "X-CSRF-Token";
 const CSRF_COOKIE = "multica_csrf";
 const SESSION_CSRF_COOKIE = "multica_csrf_session";
+
+// Carries a second step on a request that asks for one. Sent only after the
+// server answered `second_factor_required`, so an older server never sees it.
+const SECOND_FACTOR_HEADER = "X-Second-Factor";
+
+function secondFactorHeader(proof: TwoFactorVerification): Record<string, string> {
+  return { [SECOND_FACTOR_HEADER]: JSON.stringify(proof) };
+}
+
+/**
+ * Asks the person for a second step and hands each answer to `attempt`, which
+ * sends the refused request again with it. `attempt` rejects like the request
+ * would, so a wrong code can be asked for again. Reject when they give up.
+ */
+export type SecondFactorPrompt = <T>(
+  attempt: (proof: TwoFactorVerification) => Promise<T>,
+) => Promise<T>;
 
 // The body that authorizes adding a two-step verification method: the
 // emailed code while it is off, a second step while it is on.
@@ -1195,34 +1249,53 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
-const configApprovalStatus = z.object({ status: z.string() });
+const configApprovalStatus = z.object({
+  status: z.string(),
+  waiting: z.object({
+    owner_name: z.string(),
+    can_remind: z.boolean(),
+    ask_in_issue: z.boolean(),
+    next_at: z.string().optional(),
+  }).optional(),
+});
+const configApprovalReminder = z.object({ sent: z.boolean(), next_at: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
-const configApprovalOwner = configApprovalStatus.extend({
-  operation: z.literal("agent.profile.update.v1"),
+const configApprovalOwnerFields = configApprovalStatus.extend({
   can_decide: z.boolean(),
   target_name: z.string().optional(),
   expires_at: z.string().optional(),
   applied_at: z.string().optional(),
-  changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
 });
+const providerBrakePolicy = z.object({ mode: z.enum(["normal", "saver", "stop"]), until: z.string(), reason: z.string() });
+const configApprovalOwner = z.discriminatedUnion("operation", [
+  configApprovalOwnerFields.extend({
+    operation: z.literal("agent.profile.update.v1"),
+    changes: z.object({ before: configApprovalProfile, after: configApprovalProfile }),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.repo.add.v1"),
+    changes: z.tuple([z.object({
+      url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
+    })]),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("workspace.settings.patch.v1"),
+    changes: z.object({
+      after: z.object({ provider_limits: z.object({
+        enabled: z.boolean(), claude: providerBrakePolicy.optional(), codex: providerBrakePolicy.optional(),
+      }) }),
+    }),
+    provider_brake_impacts: z.array(z.object({
+      agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
+    })).optional(),
+  }),
+]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
 function configApprovalPath(workspaceId: string, proposalId: string) {
   return `/api/workspaces/${encodeURIComponent(workspaceId)}/confirmations/${encodeURIComponent(proposalId)}`;
 }
 type WorkspaceStopIntent = { stopped: boolean; revision: number };
-
-const InstanceEmailSettingsSchema = z.object({
-  name: z.string(), address: z.string(), support: z.string(), logo: z.string(), footer: z.string(),
-});
-const InstanceEmailStateSchema = z.object({
-  saved: InstanceEmailSettingsSchema.extend({ version: z.number(), fallback: z.boolean() }),
-  defaults: InstanceEmailSettingsSchema,
-  can_save: z.boolean(),
-  history: z.array(z.object({ settings: InstanceEmailSettingsSchema, actor: z.string(), at: z.string() })),
-});
-const InstanceEmailPreviewSchema = z.object({ subject: z.string(), html: z.string() });
-export type InstanceEmailState = z.infer<typeof InstanceEmailStateSchema>;
 
 export class ApiClient {
   private parseDoc(raw: unknown, endpoint: string): Doc {
@@ -1452,6 +1525,7 @@ export class ApiClient {
   private token: string | null = null;
   private logger: Logger;
   private options: ApiClientOptions;
+  private secondFactorPrompt: SecondFactorPrompt | null = null;
 
   constructor(baseUrl: string, options?: ApiClientOptions) {
     this.baseUrl = baseUrl;
@@ -1461,6 +1535,17 @@ export class ApiClient {
 
   getBaseUrl(): string {
     return this.baseUrl;
+  }
+
+  /**
+   * Installs the dialog that answers `second_factor_required`. Without one the
+   * refusal reaches the caller like any other. Returns the uninstall.
+   */
+  setSecondFactorPrompt(prompt: SecondFactorPrompt): () => void {
+    this.secondFactorPrompt = prompt;
+    return () => {
+      if (this.secondFactorPrompt === prompt) this.secondFactorPrompt = null;
+    };
   }
 
   setToken(token: string | null) {
@@ -1692,9 +1777,22 @@ export class ApiClient {
       else if (res.status === 403 && isAccessNotAllowedBody(body)) {
         this.handleUnauthorized(credentialUsed, ACCESS_NOT_ALLOWED_CODE);
       }
-      const logLevel = res.status === 404 ? "warn" : "error";
+      const headers = init?.headers as Record<string, string> | undefined;
+      const prompt =
+        res.status === 403 &&
+        !headers?.[SECOND_FACTOR_HEADER] &&
+        isSecondFactorRequiredBody(body) &&
+        isReplayableBody(init?.body)
+          ? this.secondFactorPrompt
+          : null;
+      const logLevel = res.status === 404 || prompt ? "warn" : "error";
       this.logger[logLevel](`← ${res.status} ${path}`, { rid, duration: `${Date.now() - start}ms`, error: message });
       observer?.onEnd({ requestId: rid, status: res.status, error: message });
+      if (prompt) {
+        return prompt((proof) =>
+          this.fetchRaw(path, { ...init, headers: { ...headers, ...secondFactorHeader(proof) } }),
+        );
+      }
       throw new ApiError(message, res.status, res.statusText, body, parseRetryAfter(res.headers.get("Retry-After")));
     }
 
@@ -1733,16 +1831,24 @@ export class ApiClient {
   }
 
   async verifyCode(email: string, code: string): Promise<LoginResponse> {
+    const signupSource = getSignupSourcePayload();
     return this.fetch("/auth/verify-code", {
       method: "POST",
-      body: JSON.stringify({ email, code }),
+      body: JSON.stringify(
+        signupSource ? { email, code, signup_source: signupSource } : { email, code },
+      ),
     });
   }
 
   async googleLogin(code: string, redirectUri: string): Promise<LoginResponse> {
+    const signupSource = getSignupSourcePayload();
     return this.fetch("/auth/google", {
       method: "POST",
-      body: JSON.stringify({ code, redirect_uri: redirectUri }),
+      body: JSON.stringify(
+        signupSource
+          ? { code, redirect_uri: redirectUri, signup_source: signupSource }
+          : { code, redirect_uri: redirectUri },
+      ),
     });
   }
 
@@ -2062,6 +2168,69 @@ export class ApiClient {
     });
   }
 
+  /**
+   * The protected machines in this workspace and the caller's own held runs
+   * (MUL-12583). A server without the feature answers 404.
+   */
+  async getRunVerification(): Promise<RunVerification> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/run-verification");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return RUN_VERIFICATION_UNAVAILABLE;
+      throw err;
+    }
+    return parseWithFallback(raw, RunVerificationSchema, RUN_VERIFICATION_UNAVAILABLE, {
+      endpoint: "GET /api/run-verification",
+    });
+  }
+
+  /** Sets how long one verification lasts on a machine; null turns it off. */
+  async setRunVerification(runtimeId: string, windowSeconds: number | null): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/run-verification`, {
+      method: "PUT",
+      body: JSON.stringify({ window_seconds: windowSeconds }),
+    });
+  }
+
+  async endRunVerification(runtimeId: string): Promise<void> {
+    await this.fetch<unknown>(`/api/runtimes/${runtimeId}/run-verification/grant`, { method: "DELETE" });
+  }
+
+  /** Starts the caller's held runs. `proof` verifies for their machines too. */
+  async releaseHeldRuns(taskIds: string[], proof?: TwoFactorVerification): Promise<void> {
+    await this.fetch<unknown>("/api/run-verification/release", {
+      method: "POST",
+      body: JSON.stringify({ task_ids: taskIds }),
+      ...(proof ? { headers: secondFactorHeader(proof) } : {}),
+    });
+  }
+
+  /** New instructions that wait for the caller; null once they no longer do. */
+  async getInstructionChange(id: string): Promise<InstructionChange | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>(`/api/instruction-changes/${id}`);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) return null;
+      throw err;
+    }
+    const change = parseWithFallback<InstructionChange | null>(raw, InstructionChangeSchema, null, {
+      endpoint: "GET /api/instruction-changes/:id",
+    });
+    if (!change) throw new Error("unreadable instruction change");
+    return change;
+  }
+
+  /** Puts the stored instructions into effect. They are not sent again. */
+  async confirmInstructionChange(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/instruction-changes/${id}/confirm`, { method: "POST" });
+  }
+
+  async rejectInstructionChange(id: string): Promise<void> {
+    await this.fetch<unknown>(`/api/instruction-changes/${id}/reject`, { method: "POST" });
+  }
+
   // Two-step verification settings (MUL-11964). Session-only on the server: a
   // personal access token or an agent task token is refused with 403.
 
@@ -2259,12 +2428,16 @@ export class ApiClient {
     return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
   }
 
+  async remindConfigApproval(workspaceId: string, proposalId: string) {
+    return configApprovalReminder.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/remind`, { method: "POST" }));
+  }
+
   async beginConfigApproval(workspaceId: string, proposalId: string) {
     return this.parsePasskeyCeremony(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/passkey-begin`, { method: "POST" }));
   }
 
   async configApprovalDecision(workspaceId: string, proposalId: string, action: "apply" | "decline",
-    proof?: { ceremony: string; credential: PasskeyCredentialJSON }) {
+    proof?: { ceremony: string; credential: PasskeyCredentialJSON; provider_brake_confirmations?: string[] }) {
     return configApprovalResult.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/${action}`, {
       method: "POST", body: proof && JSON.stringify(proof),
     }));
@@ -3175,6 +3348,24 @@ export class ApiClient {
     });
   }
 
+  /**
+   * Agents `listAgents` leaves out for this caller but that appear in content
+   * they can read. For display only: they cannot be opened, assigned or
+   * mentioned. Null when the server predates the endpoint.
+   */
+  async listAgentNames(): Promise<AgentName[] | null> {
+    let raw: unknown;
+    try {
+      raw = await this.fetch<unknown>("/api/agent-names");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return null;
+      throw err;
+    }
+    return parseWithFallback<AgentName[]>(raw, AgentNameListSchema, [], {
+      endpoint: "GET /api/agent-names",
+    });
+  }
+
   async getAgent(id: string): Promise<AgentDetail> {
     return this.fetch(`/api/agents/${id}`);
   }
@@ -3630,7 +3821,7 @@ export class ApiClient {
     return parseWithFallback<StorageCleanupPreview>(
       raw,
       StorageCleanupPreviewSchema,
-      { previewId: "", options: [] },
+      { previewId: "", options: [], unusedCheckFailed: false },
       { endpoint: "POST /api/workspaces/:id/storage-cleanup/preview" },
     );
   }
@@ -4105,6 +4296,18 @@ export class ApiClient {
     );
   }
 
+  async getRuntimeHostMetrics(machine?: string, range?: string) {
+    const endpoint = "/api/runtimes/host-metrics";
+    const query = machine && range ? "?" + new URLSearchParams({ machine, range }) : "";
+    const raw = await this.fetch<unknown>(endpoint + query);
+    const schema = z.array(z.object({
+      machine: z.string(),
+      at: z.iso.datetime({ offset: true }),
+      gauges: z.record(z.string(), z.number()),
+    }));
+    return parseWithFallback<z.infer<typeof schema>>(raw, schema, [], { endpoint });
+  }
+
   async getRuntimeUsage(
     runtimeId: string,
     params?: { days?: number; tz?: string },
@@ -4529,6 +4732,7 @@ export class ApiClient {
     enabled: boolean;
     runtime_id?: string;
     credential?: string;
+    revision?: number;
   }) {
     return ModelConnectionSchema.parse(await this.fetch(`/api/workspaces/${workspaceId}/model-connection`, {
       method: "PUT",
@@ -4536,9 +4740,9 @@ export class ApiClient {
     }));
   }
 
-  async testModelConnection(workspaceId: string): Promise<boolean> {
+  async testModelConnection(workspaceId: string) {
     const raw = await this.fetch(`/api/workspaces/${workspaceId}/model-connection/test`, { method: "POST" });
-    return z.object({ ok: z.boolean().catch(false) }).parse(raw).ok;
+    return ModelChecksSchema.parse(raw);
   }
 
   async getTaskModelSource(taskId: string): Promise<string> {
@@ -4973,18 +5177,6 @@ export class ApiClient {
       method: "PATCH",
       body: JSON.stringify(data),
     });
-  }
-
-  async instanceEmail(): Promise<InstanceEmailState | null> {
-    return parseWithFallback<InstanceEmailState | null>(await this.fetch<unknown>("/api/instance/email"), InstanceEmailStateSchema.nullable(), null, { endpoint: "GET /api/instance/email" });
-  }
-
-  async previewInstanceEmail(body: string, signal: AbortSignal) {
-    return parseWithFallback<z.infer<typeof InstanceEmailPreviewSchema> | null>(await this.fetch<unknown>("/api/instance/email/preview", { method: "POST", body, signal }), InstanceEmailPreviewSchema, null, { endpoint: "POST /api/instance/email/preview" });
-  }
-
-  async beginInstanceEmailSave(body: string): Promise<PasskeyCeremony> {
-    return this.parsePasskeyCeremony(await this.fetch<unknown>("/api/instance/email/confirm", { method: "POST", body }));
   }
 
   async getWorkspaceStop(id: string, signal?: AbortSignal): Promise<WorkspaceStopStatus | null> {
@@ -6381,11 +6573,13 @@ export class ApiClient {
     return parseWithFallback(raw, ProjectSchema, EMPTY_PROJECT, { endpoint: "POST /api/projects/:id/restore" });
   }
 
-  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal) {
-    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map`, { headers: workspaceHeader(wsId), signal });
+  async getProjectAccessMap(wsId: string, id: string, viewerId: string, signal?: AbortSignal, viewAs: string | null = null) {
+    const query = viewAs ? `?${new URLSearchParams({ view_as: viewAs })}` : "";
+    const raw = await this.fetch<unknown>(`/api/projects/${id}/access-map${query}`, { headers: workspaceHeader(wsId), signal });
     const base = z.object({ id: z.string().min(1), project_id: z.literal(id), workspace_id: z.literal(wsId), label: z.string().nullish() });
     const schema = z.object({
-      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: z.null(), name: z.string(),
+      project_id: z.literal(id), viewer_id: z.literal(viewerId), view_as: viewAs ? z.literal(viewAs) : z.null(), name: z.string(),
+      can_view_as: viewAs ? z.literal(true) : z.boolean().default(false),
       people: z.array(z.object({ id: z.string().min(1), name: z.string(), kind: z.enum(["person", "agent"]).default("person") })),
       sources: z.array(z.discriminatedUnion("resource_type", [
         base.extend({ resource_type: z.literal("github_repo"), resource_ref: z.object({ url: z.string().min(1) }) }),
@@ -7373,6 +7567,23 @@ export class ApiClient {
     );
   }
 
+  /**
+   * Connects the installation an admin confirmed. Returns null when the server
+   * saved it but answered in a shape this client does not know.
+   */
+  async bindGitHubInstallation(
+    workspaceId: string,
+    body: { grant: string; installation_id: number },
+  ): Promise<GitHubInstallation | null> {
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/github/installations`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+    return parseWithFallback<GitHubInstallation | null>(raw, GitHubInstallationSchema, null, {
+      endpoint: "POST /api/workspaces/:id/github/installations",
+    });
+  }
+
   async listGitHubInstallations(workspaceId: string): Promise<ListGitHubInstallationsResponse> {
     const raw = await this.fetch<unknown>(
       `/api/workspaces/${workspaceId}/github/installations`,
@@ -7532,7 +7743,25 @@ export class ApiClient {
 
   // VCS integration (Forgejo / Gitea / GitLab)
   async listVCSConnections(workspaceId: string): Promise<ListVCSConnectionsResponse> {
-    return this.fetch(`/api/workspaces/${workspaceId}/vcs/connections`);
+    const raw = await this.fetch<unknown>(`/api/workspaces/${workspaceId}/vcs/connections`);
+    return parseWithFallback(raw, ListVCSConnectionsResponseSchema, EMPTY_LIST_VCS_CONNECTIONS_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections",
+    });
+  }
+
+  async listVCSConnectionRepositories(
+    workspaceId: string,
+    connectionId: string,
+    page: number,
+    signal?: AbortSignal,
+  ): Promise<ListVCSRepositoriesResponse> {
+    const raw = await this.fetch<unknown>(
+      `/api/workspaces/${workspaceId}/vcs/connections/${connectionId}/repositories?page=${page}`,
+      { signal },
+    );
+    return parseWithFallback(raw, ListVCSRepositoriesResponseSchema, EMPTY_LIST_VCS_REPOSITORIES_RESPONSE, {
+      endpoint: "GET /api/workspaces/:id/vcs/connections/:connectionId/repositories",
+    });
   }
 
   async connectVCS(
@@ -8269,5 +8498,33 @@ export class ApiClient {
       EMPTY_REDEEM_DISCORD_BINDING_TOKEN_RESPONSE,
       { endpoint: "POST /api/discord/binding/redeem" },
     );
+  }
+
+  // The token travels in the body: a query string would put it in access logs.
+  async previewChannelBinding(
+    platform: ChannelBindingPlatform,
+    token: string,
+  ): Promise<ChannelBindingPreview> {
+    const raw = await this.fetch<unknown>(`/api/channel-binding/preview`, {
+      method: "POST",
+      body: JSON.stringify({ channel_type: platform, token }),
+    });
+    return parseWithFallback(raw, ChannelBindingPreviewSchema, EMPTY_CHANNEL_BINDING_PREVIEW, {
+      endpoint: "POST /api/channel-binding/preview",
+    });
+  }
+
+  async listMyChannelBindings(): Promise<ListMyChannelBindingsResponse> {
+    const raw = await this.fetch<unknown>(`/api/me/channel-bindings`);
+    return parseWithFallback(
+      raw,
+      ListMyChannelBindingsResponseSchema,
+      EMPTY_LIST_MY_CHANNEL_BINDINGS_RESPONSE,
+      { endpoint: "GET /api/me/channel-bindings" },
+    );
+  }
+
+  async deleteMyChannelBinding(bindingId: string): Promise<void> {
+    await this.fetch(`/api/me/channel-bindings/${bindingId}`, { method: "DELETE" });
   }
 }

@@ -95,6 +95,8 @@ var corsAllowedHeaders = []string{
 	"X-Client-Version",
 	"X-Client-OS",
 	"X-Client-Capabilities",
+	// The second factor of a request that needs one (MUL-12583).
+	handler.SecondFactorHeader,
 	// Sent by the host page when it relays a plugin surface's Action API call.
 	"X-Multica-Plugin-Installation",
 }
@@ -476,6 +478,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	origins := allowedOrigins()
 
 	signupConfig := handler.Config{
+		DispatchFollowupEnabled:        os.Getenv("MULTICA_DISPATCH_FOLLOWUP_ENABLED") == "true",
 		AllowSignup:                    os.Getenv("ALLOW_SIGNUP") != "false",
 		AllowedEmails:                  splitAndTrim(os.Getenv("ALLOWED_EMAILS")),
 		AllowedEmailDomains:            splitAndTrim(os.Getenv("ALLOWED_EMAIL_DOMAINS")),
@@ -647,7 +650,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// is the single shared inbound handler injected into every Channel.
 	channelRegistry := channel.NewRegistry()
 	channelRouter := engine.NewRouter(h.IssueService, h.TaskService, queries, engine.RouterConfig{
-		Logger: slog.Default(), Lifecycle: h,
+		Logger: slog.Default(), Lifecycle: h, AppURL: appURLFromEnv(),
 	})
 	// Debounce the per-session run trigger so a burst of messages collapses
 	// into one agent run instead of one per message (MUL-2968).
@@ -1755,6 +1758,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	r.Use(chimw.Recoverer)
 	r.Use(h.PluginSurfaceHostBoundary)
 	r.Use(middleware.ContentSecurityPolicy)
+	r.Use(middleware.SecurityHeaders)
 
 	// Share allowed origins with WebSocket origin checker.
 	realtime.SetAllowedOrigins(origins)
@@ -1917,7 +1921,6 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// HMAC-SHA256 signature in the handler) and post-install setup callback.
 	r.Post("/api/webhooks/github", h.HandleGitHubWebhook)
 	r.Get("/api/github/setup", h.GitHubSetupCallback)
-	r.Post("/api/github/setup/bind", h.GitHubBindExistingConfirm)
 	// Slack OAuth callback (no Multica auth in the path — it is hit by Slack's
 	// browser redirect; the workspace/agent/initiator are recovered from the
 	// sealed state). It exchanges the code, upserts the install, then bounces
@@ -2274,6 +2277,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/apply", h.ApplyConfigApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/resend", h.ResendAgentSecretApproval)
 					nonConfigWrite(r).Post("/confirmations/{proposalId}/decline", h.DeclineWorkspaceConfigApproval)
+					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/confirmations/{proposalId}/remind", h.RemindConfigApproval)
 					r.Get("/confirmations", h.ListConfigApprovals)
 					r.Get("/confirmations/{proposalId}", h.GetConfigApproval)
 					r.With(handler.RequireHumanActor).Get("/outbound-reviews/{taskID}/{reviewID}", h.ReviewOutbound)
@@ -2286,6 +2290,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(h.RequireSelf).Get("/setups/{setupID}", h.GetWorkspaceSetupStatus)
 					nonConfigWrite(r).With(h.RequireTrigger).Put("/pin", h.SetWorkspacePinned)
 					r.Get("/members", h.ListMembersWithUser)
+					r.Get("/roles", h.ReadJobRoles)
+					r.Get("/roles/{roleKey}", h.ReadJobRoles)
 					// Paid-feature states for read-only and upgrade UI; the
 					// server enforces on every write regardless.
 					r.Get("/features", h.GetWorkspaceFeatures)
@@ -2341,6 +2347,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.With(handler.RequireHumanActor).Put("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Patch("/", h.UpdateWorkspace)
 					r.With(handler.RequireHumanActor).Post("/stop/confirm", h.ConfirmWorkspaceStop)
+					r.With(handler.RequireHumanActor).Put("/roles/{roleKey}", h.PutJobRole)
+					r.With(handler.RequireLoginSession).Get("/github/read-grants", h.GetWorkspaceGitHubReadGrants)
+					r.With(handler.RequireLoginSession).Put("/github/read-grants", h.UpdateWorkspaceGitHubReadGrants)
 					// Drains merges stranded before or despite the delivery gate (RC-308).
 					r.With(handler.RequireHumanActor).Post("/delivery/reconcile", h.ReconcileDelivery)
 					// Who belongs to the workspace, and with what role, is decided by a
@@ -2414,10 +2423,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					// and webhooks; only a human does that.
 					r.Use(handler.RequireHumanActor)
 					r.With(configWrites.requireConfirmation).Get("/github/connect", h.GitHubConnect)
+					r.With(configWrites.requireConfirmation).Post("/github/installations", h.BindGitHubInstallation)
 					r.Get("/github/installations/{installationId}/repositories", h.ListGitHubInstallationRepositories)
 					r.Delete("/github/installations/{installationId}", h.DeleteGitHubInstallation)
-					// VCS connect / disconnect / webhook regeneration (admin-only).
+					// VCS management and repository discovery (admin-only).
 					r.Post("/vcs/connections", h.ConnectVCS)
+					r.Get("/vcs/connections/{connectionId}/repositories", h.ListVCSConnectionRepositories)
 					r.Put("/qoder", h.SaveQoderConnection)
 					nonConfigWrite(r).Post("/qoder/check", h.CheckQoderConnection)
 					nonConfigWrite(r).With(readVolume.BulkRead).Post("/qoder/environments", h.ListQoderEnvironments)
@@ -2531,6 +2542,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				})
 			})
 		})
+
+		// The caller's own chat-account links. Like two-step verification, the
+		// handlers also refuse personal access tokens.
+		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/channel-binding/preview", h.PreviewChannelBinding)
+		r.With(handler.RequireHumanActor).Get("/api/me/channel-bindings", h.ListMyChannelBindings)
+		r.With(handler.RequireHumanActor).Delete("/api/me/channel-bindings/{bindingId}", h.DeleteMyChannelBinding)
 
 		// Binding redemption ties a chat-platform account to the caller, so only
 		// the person may redeem; an agent run would bind it to its runtime owner.
@@ -2781,6 +2798,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					r.Get("/labels", h.ListLabelsForIssue)
 					nonConfigWrite(r).Post("/labels", h.AttachLabel)
 					nonConfigWrite(r).Delete("/labels/{labelId}", h.DetachLabel)
+					r.Get("/experience-card", h.GetIssueExperienceCard)
+					nonConfigWrite(r).Put("/experience-card", h.PutIssueExperienceCard)
 					r.Get("/metadata", h.ListIssueMetadata)
 					nonConfigWrite(r).Put("/metadata/{key}", h.SetIssueMetadataKey)
 					nonConfigWrite(r).Delete("/metadata/{key}", h.DeleteIssueMetadataKey)
@@ -3074,6 +3093,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 			// Agents
 			r.Get("/api/agent-avatars/suggestion", h.SuggestAgentAvatar)
+			// Names of agents the caller cannot list but meets in content. Not
+			// under /api/agents/{id}, where an older server reads it as an id.
+			r.Get("/api/agent-names", h.ListAgentNames)
 			r.Route("/api/agents", func(r chi.Router) {
 				r.Get("/", h.ListAgents)
 				r.With(handler.RequireWorkspaceAction(capability.AgentCreate)).Post("/", h.CreateAgent)
@@ -3171,13 +3193,22 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			r.Route("/api/dashboard", h.MountDashboardRoutes)
 
 			// Runtimes
+			r.With(handler.RequireHumanActor).Get("/api/run-verification", h.GetRunVerification)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/run-verification/release", h.ReleaseHeldRuns)
+			r.With(handler.RequireHumanActor).Get("/api/instruction-changes/{id}", h.GetInstructionChange)
+			r.With(handler.RequireHumanActor, authVerifyRL).Post("/api/instruction-changes/{id}/confirm", h.ConfirmInstructionChange)
+			r.With(handler.RequireHumanActor).Post("/api/instruction-changes/{id}/reject", h.RejectInstructionChange)
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
 				// Read-only mirror summary for members (RC-231); the manifest stays daemon-only.
 				r.Get("/mirror", daemonmirror.New(os.Getenv("MULTICA_DAEMON_RELEASE_MIRROR_DIR"), os.Getenv("MULTICA_DAEMON_RELEASE_SOURCE")).ServeSummary)
 				r.Get("/rate-limits", h.ListRuntimeRateLimits)
+				r.Get("/host-metrics", h.GetHostMetrics)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
+					// Two-step verification for runs on the machine (MUL-12583).
+					r.With(authVerifyRL).Put("/run-verification", h.SetRunVerification)
+					r.Delete("/run-verification/grant", h.EndRunVerification)
 					r.Get("/usage", h.GetRuntimeUsage)
 					r.Get("/usage/by-agent", h.GetRuntimeUsageByAgent)
 					r.Get("/usage/by-hour", h.GetRuntimeUsageByHour)
@@ -3319,10 +3350,12 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Get("/", h.GetAppsOverview)
 				r.Get("/catalog", h.ListAppCatalog)
 				r.Put("/settings", h.UpdateAppSettings)
-				r.Post("/team/connect", h.ConnectTeamApp)
+				r.Get("/team/access/{memberId}", h.TeamConnectionAccess)
+				r.Put("/team/access/{memberId}", h.TeamConnectionAccess)
+				r.With(handler.RequireLoginSession).Post("/team/connect", h.ConnectTeamApp)
 				r.Get("/team/ga4/access", h.CheckGA4Access)
 				r.Get("/team/impact", h.GetTeamAppImpact)
-				r.Delete("/team/connections/{id}", h.DisconnectTeamApp)
+				r.With(handler.RequireLoginSession).Delete("/team/connections/{id}", h.DisconnectTeamApp)
 				r.Post("/team/requests", h.RequestTeamApp)
 				r.Delete("/team/requests", h.DismissTeamAppRequests)
 				r.With(handler.RequireWorkspaceAction(capability.AppConnectionManage)).Post("/personal/connect", h.ConnectPersonalApp)

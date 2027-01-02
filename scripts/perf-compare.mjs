@@ -29,11 +29,12 @@
  * other PERF_* setting (PERF_CPU_THROTTLE, PERF_INBOX_ROWS, …) passes through.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { connect, createServer } from "node:net";
 import { renderCoreReport } from "./perf-core-report.mjs";
+import { publishUiReport } from "./ui-compare.mjs";
 
 const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"]).toString().trim();
 const args = process.argv.slice(2);
@@ -46,6 +47,7 @@ const headRef = flag("head", "HEAD");
 const outDir = resolve(flag("out", join(repoRoot, "perf-report")));
 const buildCache = join(repoRoot, ".turbo", "perf-build-cache");
 const SCENARIOS = {
+  "upstream-ui": { title: "Upstream UI comparison", ui: true },
   "typing-under-live-runs": {
     title: "Comment typing under live runs (MUL-7227)",
     spec: "typing-under-live-runs.spec.ts",
@@ -256,7 +258,8 @@ async function measure(ref, label) {
     // Each product installs against its own lockfile: a build measured with the
     // other ref's dependency tree is not that ref.
     const installStart = Date.now();
-    run("pnpm", ["install", "--frozen-lockfile"], { cwd: checkout });
+    const installScope = scenario.ui ? ["--filter", "@multica/web...", "--filter", "multica"] : [];
+    run("pnpm", [...installScope, "install", "--frozen-lockfile"], { cwd: checkout });
     const installS = seconds(installStart);
 
     // REMOTE_API_URL is a runtime setting. Passing it to the build breaks
@@ -309,18 +312,24 @@ async function measure(ref, label) {
       // context, and writes one report covering all of them (PERF_REPEATS).
       // --repeat-each on top would multiply the rounds, not set them.
       const repeat = scenario.core ? [] : [`--repeat-each=${process.env.PERF_REPEATS ?? "1"}`];
-      run("pnpm", ["exec", "playwright", "test", "--config=playwright.perf.config.ts",
-        ...repeat, ...(scenario.spec ? [scenario.spec] : [])], {
-        cwd: repoRoot,
-        env: {
-          ...process.env,
-          PLAYWRIGHT_BASE_URL: `http://127.0.0.1:${port}`,
-          PERF_REPORT_PATH: reportPath,
-          PERF_SCENARIO: scenarioName,
-          PERF_REF: sha.slice(0, 10),
-          PERF_LABEL: label,
-        },
-      });
+      if (scenario.ui) {
+        run(process.execPath, ["scripts/capture-upstream-ui.mjs", `http://127.0.0.1:${port}`, reportPath, label], {
+          cwd: repoRoot,
+        });
+      } else {
+        run("pnpm", ["exec", "playwright", "test", "--config=playwright.perf.config.ts",
+          ...repeat, ...(scenario.spec ? [scenario.spec] : [])], {
+          cwd: repoRoot,
+          env: {
+            ...process.env,
+            PLAYWRIGHT_BASE_URL: `http://127.0.0.1:${port}`,
+            PERF_REPORT_PATH: reportPath,
+            PERF_SCENARIO: scenarioName,
+            PERF_REF: sha.slice(0, 10),
+            PERF_LABEL: label,
+          },
+        });
+      }
     } catch (error) {
       scenarioExit = typeof error.status === "number" ? error.status : 1;
     }
@@ -444,11 +453,23 @@ let exitCode = 1;
 let base;
 let head;
 try {
-  base = await measure(baseRef, "base");
+  const cache = scenario.ui && process.env.UI_UPSTREAM_CACHE;
+  if (cache) {
+    const cached = JSON.parse(readFileSync(join(cache, "base.json"), "utf8"));
+    const sha = execFileSync("git", ["rev-parse", baseRef], { cwd: repoRoot }).toString().trim();
+    if (cached.sha !== sha || cached.status !== "ok") throw new Error("Upstream capture cache does not match");
+    cpSync(join(cache, "base"), join(outDir, "base"), { recursive: true });
+    base = { ...cached, capture_cached: true };
+  } else {
+    base = await measure(baseRef, "base");
+  }
+  if (scenario.ui) writeFileSync(join(outDir, "base.json"), JSON.stringify(base, null, 2));
   head = await measure(headRef, "head");
+  if (scenario.ui) writeFileSync(join(outDir, "head.json"), JSON.stringify(head, null, 2));
   const totalS = seconds(totalStart);
 
-  const summary = markdown(base, head);
+  const uiReport = scenario.ui ? publishUiReport(outDir, base, head, repoRoot) : null;
+  const summary = uiReport?.summary ?? markdown(base, head);
   writeFileSync(join(outDir, "comparison.json"), JSON.stringify({ base, head, total_s: totalS }, null, 2));
   writeFileSync(join(outDir, "comparison.md"), `${summary}\n\n- total wall clock: ${totalS}s\n`);
   console.log(`\n${summary}\n\n- total wall clock: ${totalS}s`);
@@ -459,6 +480,7 @@ try {
   exitCode = base.status === "ok" && head.status === "ok" ? 0 : 1;
   // Core reports from two datasets do not describe the same work.
   if (scenario.core && base.dataset?.digest !== head.dataset?.digest) exitCode = 1;
+  if (uiReport?.findings.length && args.includes("--enforce")) exitCode = 1;
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`\ncomparison aborted: ${message}`);

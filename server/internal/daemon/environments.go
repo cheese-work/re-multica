@@ -103,16 +103,20 @@ func newEnvironmentService(cfg Config, client environmentReporter, ignoreCommand
 	}
 	stateDir := filepath.Join(cfg.WorkspacesRoot, ".environments", "v1")
 	publicHost, bridge, bridgeTLS := environmentPublicAccess(cfg, logger)
-	manager := localenv.NewManager(stateDir, logger)
+	manager, detector := localenv.NewManager(stateDir, logger), localenv.NewDetector(ignoreCommands)
 	if hostCommandsRestricted(cfg.Agents) {
 		manager.BlockCommands()
+	}
+	if bridge == nil && publicHost != "" {
+		urlHost := strings.TrimSuffix(net.JoinHostPort(publicHost, ""), ":")
+		manager.PublicHost, detector.PublicHost = urlHost, urlHost
 	}
 	return &environmentService{
 		publicHost:     publicHost,
 		bridge:         bridge,
 		bridgeTLS:      bridgeTLS,
 		manager:        manager,
-		detector:       localenv.NewDetector(ignoreCommands),
+		detector:       detector,
 		client:         client,
 		logger:         logger,
 		workspacesRoot: root,
@@ -351,6 +355,14 @@ func (s *environmentService) nudge() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// LoadLocalEnvironmentsReadOnly loads live persisted environments without disk writes or goroutines.
+func (d *Daemon) LoadLocalEnvironmentsReadOnly() error {
+	if d == nil || d.environments == nil || d.environments.manager == nil {
+		return nil
+	}
+	return d.environments.manager.LoadReadOnly()
 }
 
 func (s *environmentService) run(ctx context.Context) {

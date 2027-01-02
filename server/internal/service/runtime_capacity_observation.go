@@ -41,6 +41,7 @@ func (s *TaskService) ObserveRuntimeCapacity(ctx context.Context, readSlots func
 }
 
 type RuntimeSlotReport struct {
+	Checkouts     *protocol.CheckoutReports
 	Reason        protocol.ClaimPause
 	PausedSeconds int64
 	Active        int64
@@ -123,6 +124,14 @@ func (s *TaskService) observeWorkspaceCapacity(ctx context.Context, workspace db
 			}
 		}
 		for _, row := range rows {
+			if workspace.Spill {
+				allowCheckout(ctx, s.Queries, &row, rt.ID, report, &db.MoveCapacitySpillTaskParams{})
+				if row.Blocker == "session_or_workdir" && report.Reason != "" {
+					if err := s.Queries.NoteUnverifiedCheckout(ctx, db.NoteUnverifiedCheckoutParams{TaskID: row.ID, RuntimeID: rt.ID}); err != nil {
+						return err
+					}
+				}
+			}
 			target, reason, err := capacityWaitDecision(ctx, s.Queries, row, rt, entries[row.AgentID], byID, slots)
 			if err != nil {
 				return err
@@ -214,15 +223,15 @@ func (s *TaskService) spillQueuedRun(ctx context.Context, workspace pgtype.UUID,
 			return nil
 		}
 		report.Active = max(report.Active, load.Active) + load.Reserved
+		params := db.MoveCapacitySpillTaskParams{SpillReason: string(sourceReport.Reason), TaskID: move.task, SourceRuntimeID: move.source, TargetRuntimeID: move.target}
+		allowCheckout(ctx, q, &rows[0], source.ID, sourceReport, &params)
 		target, reason, err := capacityWaitDecision(ctx, q, rows[0], source, ordered, runtimes, func(db.AgentRuntime) RuntimeSlotReport {
 			return report
 		})
 		if err != nil || reason != "eligible" || target != move.target {
 			return err
 		}
-		moved, err = q.MoveCapacitySpillTask(ctx, db.MoveCapacitySpillTaskParams{
-			SpillReason: string(sourceReport.Reason), TaskID: move.task, SourceRuntimeID: move.source, TargetRuntimeID: move.target,
-		})
+		moved, err = q.MoveCapacitySpillTask(ctx, params)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) || IsLockNotAvailable(err) {

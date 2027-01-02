@@ -38,6 +38,13 @@ var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 var workspaceSlugPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var issuePrefixPattern = regexp.MustCompile(`^[A-Z0-9]{1,10}$`)
 
+// Member join sources persisted on member.join_source (MUL-12580).
+const (
+	memberJoinSourceCreator     = "creator"
+	memberJoinSourceEmailInvite = "email_invite"
+	memberJoinSourceShareLink   = "share_link"
+)
+
 // defaultIssuePrefixFromSlug derives a new workspace's default issue prefix
 // from its slug: alphanumerics only, first 4 chars, uppercased.
 // Examples: "acme" → "ACME", "front-end" → "FRON", "team-2" → "TEAM".
@@ -105,12 +112,14 @@ func normalizeIssuePrefix(raw string) (string, bool) {
 const issuePrefixFormatError = "issue prefix must be 1-10 uppercase letters or digits"
 
 type WorkspaceActionAccess struct {
-	CreateAgent bool `json:"create_agent"`
-	CreateSquad bool `json:"create_squad"`
-	BulkExport  bool `json:"bulk_export"`
-	ConnectApp  bool `json:"connect_app"`
-	CreateToken bool `json:"create_token"`
-	Approve     bool `json:"approve_config"`
+	CreateAgent         bool `json:"create_agent"`
+	CreateSquad         bool `json:"create_squad"`
+	BulkExport          bool `json:"bulk_export"`
+	ConnectApp          bool `json:"connect_app"`
+	CreateToken         bool `json:"create_token"`
+	ImportHostedSkill   bool `json:"import_hosted_skill"`
+	Approve             bool `json:"approve_config"`
+	ViewConfigApprovals bool `json:"view_config_approvals"`
 }
 
 type WorkspaceResponse struct {
@@ -142,6 +151,9 @@ func (h *Handler) workspaceToResponse(w db.Workspace) WorkspaceResponse {
 	var settings any
 	if w.Settings != nil {
 		json.Unmarshal(w.Settings, &settings)
+	}
+	if entries, ok := settings.(map[string]any); ok {
+		delete(entries, githubReadGrantsKey)
 	}
 	if settings == nil {
 		settings = map[string]any{}
@@ -186,12 +198,14 @@ func (h *Handler) workspaceResponseFor(w db.Workspace, role string) WorkspaceRes
 	resp := h.workspaceToResponse(w)
 	visible := capability.Resource{Visible: true, Listed: true}
 	resp.ActionAccess = &WorkspaceActionAccess{
-		CreateAgent: capability.Can(role, capability.AgentCreate, visible),
-		CreateSquad: capability.Can(role, capability.SquadCreate, visible),
-		BulkExport:  capability.Can(role, capability.BulkExport, visible),
-		ConnectApp:  capability.Can(role, capability.AppConnectionManage, visible),
-		CreateToken: capability.Can(role, capability.TokenCreate, visible),
-		Approve:     capability.Can(role, capability.WorkspaceConfigApprove, visible),
+		CreateAgent:         capability.Can(role, capability.AgentCreate, visible),
+		CreateSquad:         capability.Can(role, capability.SquadCreate, visible),
+		BulkExport:          capability.Can(role, capability.BulkExport, visible),
+		ConnectApp:          capability.Can(role, capability.AppConnectionManage, visible),
+		CreateToken:         capability.Can(role, capability.TokenCreate, visible),
+		ImportHostedSkill:   capability.Can(role, capability.SkillImportHosted, visible),
+		Approve:             capability.Can(role, capability.WorkspaceConfigApprove, visible),
+		ViewConfigApprovals: capability.Can(role, capability.WorkspaceReadFull, visible),
 	}
 	if capability.Can(role, capability.WorkspaceReadFull, visible) {
 		return resp
@@ -455,6 +469,7 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		WorkspaceID: ws.ID,
 		UserID:      parseUUID(userID),
 		Role:        "owner",
+		JoinSource:  pgtype.Text{String: memberJoinSourceCreator, Valid: true},
 	})
 	if err != nil {
 		slog.Warn("add owner failed", append(logger.RequestAttrs(r), "error", err)...)
@@ -612,6 +627,10 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 			quietBefore = &quiet
 		}
 		if incoming, ok := req.Settings.(map[string]any); ok {
+			if _, present := incoming[githubReadGrantsKey]; present {
+				writeError(w, http.StatusForbidden, "GitHub read grants must be managed by the workspace owner")
+				return
+			}
 			for _, validate := range []func(map[string]any) error{
 				validateAgentGitIdentityModeSetting,
 				func(settings map[string]any) error {
@@ -705,16 +724,20 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	// from this JSONB. Daemons cache settings and have no other way to learn
 	// they moved, so both edits have to wake every member's daemons.
 	if req.Name != nil || req.Settings != nil {
-		if members, err := h.Queries.ListMembers(r.Context(), ws.ID); err == nil {
-			userIDs := make([]string, 0, len(members))
-			for _, member := range members {
-				userIDs = append(userIDs, uuidToString(member.UserID))
-			}
-			h.notifyDaemonWorkspacesChanged(userIDs...)
-		}
+		h.notifyWorkspaceSettingsChanged(r.Context(), ws.ID)
 	}
 
 	writeJSON(w, http.StatusOK, h.workspaceToResponse(ws))
+}
+
+func (h *Handler) notifyWorkspaceSettingsChanged(ctx context.Context, workspaceID pgtype.UUID) {
+	if members, err := h.Queries.ListMembers(ctx, workspaceID); err == nil {
+		userIDs := make([]string, 0, len(members))
+		for _, member := range members {
+			userIDs = append(userIDs, uuidToString(member.UserID))
+		}
+		h.notifyDaemonWorkspacesChanged(userIDs...)
+	}
 }
 
 func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
@@ -1073,6 +1096,7 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(target.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(target.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1122,6 +1146,7 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 		"user_id":      uuidToString(member.UserID),
 	})
 	h.notifyDaemonWorkspacesChanged(uuidToString(member.UserID))
+	w.Header()["X-Empty-Job-Roles"] = result.EmptyJobRoles
 
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1913,7 +1938,12 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 		},
 		{
 			name: "delete pull requests",
-			run:  func() error { return qtx.DeleteWorkspacePullRequests(ctx, wsID) },
+			run: func() error {
+				if err := qtx.LockWorkspaceGitHubPullRequestsForDelete(ctx, wsID); err != nil {
+					return err
+				}
+				return qtx.DeleteWorkspacePullRequests(ctx, wsID)
+			},
 		},
 		{
 			name: "delete integrations",

@@ -19,7 +19,12 @@ vi.mock("../../platform/standalone", () => ({ isIosStandalonePwa: linked.standal
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-query")>()),
   useQuery: ({ select }: { select?: unknown }) => ({
-    data: linked.show && select
+    data: !select
+      ? [{
+          id: "milestone", name: "Milestone", type: "multi_select", icon: "milestone",
+          config: { options: [{ id: "version", name: "SA004 1.3.0", color: "#2563eb" }] },
+        }]
+      : linked.show
       ? [{ id: "pr", number: 42, state: "open", html_url: "https://github.com/org/repo/pull/42" }]
       : [],
   }),
@@ -107,11 +112,11 @@ const issue = {
   updated_at: "2026-09-27T00:00:00Z",
 } as unknown as Issue;
 
-function renderCard({ withPeek = true, peekedId = null as string | null } = {}) {
+function renderCard({ cardIssue = issue, withPeek = true, peekedId = null as string | null } = {}) {
   const card = (
     <DndContext>
       <SortableContext items={[issue.id]}>
-        <DraggableBoardCard issue={issue} />
+        <DraggableBoardCard issue={cardIssue} />
       </SortableContext>
     </DndContext>
   );
@@ -137,6 +142,11 @@ describe("DraggableBoardCard side peek", () => {
     vi.clearAllMocks();
     linked.show = false;
     useIssueOpeningStore.setState({ openMode: "page" });
+  });
+
+  it("shows the release even with no custom properties selected", () => {
+    renderCard({ cardIssue: { ...issue, properties: { milestone: ["version"] } } });
+    expect(screen.getByText("SA004 1.3.0")).toBeTruthy();
   });
 
   it("keeps the PR address available to the native link menu without activating the card", () => {

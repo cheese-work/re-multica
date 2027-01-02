@@ -10,7 +10,6 @@ import {
   FolderGit2,
   HardDrive,
   Keyboard,
-  Mail,
   MessagesSquare,
   Mic,
   Palette,
@@ -36,7 +35,6 @@ import {
   useSecretScanningSettingsLabel,
 } from "../../extensions";
 import { useT } from "../../i18n";
-import { useInstanceEmail } from "./email-tab";
 import { isDesktopShell } from "../../platform/local-directory";
 import { localVoiceAPI } from "../../platform/local-voice";
 
@@ -144,8 +142,6 @@ export function useVisibleSettingsTabs({
   const secretScanningLabel = useSecretScanningSettingsLabel();
   const desktopDeviceTabs = useDesktopDeviceSettingsTabs();
   const desktopShell = isDesktopShell();
-  const email = useInstanceEmail();
-  const canManageEmail = !!email.data && !email.isError;
 
   return useMemo(() => {
     const hostDeviceTabs =
@@ -196,7 +192,6 @@ export function useVisibleSettingsTabs({
               entry("appearance", t(($) => $.page.tabs.appearance), Palette),
               entry("notifications", t(($) => $.page.tabs.notifications), Bell),
               entry("shortcuts", t(($) => $.page.tabs.shortcuts), Keyboard),
-              ...(canManageEmail ? [entry("email", t(($) => $.email.title), Mail, { wide: true })] : []),
               entry("access", t(($) => $.page.tabs.access), Plug),
             ],
           },
@@ -312,7 +307,6 @@ export function useVisibleSettingsTabs({
     return { groups, tabs, tabByValue };
   }, [
     billingEnabled,
-    canManageEmail,
     desktopDeviceTabs,
     desktopShell,
     extraDeviceTabs,

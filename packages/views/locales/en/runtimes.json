@@ -1,4 +1,54 @@
 {
+  "host": {
+    "title": "Host metrics",
+    "history": "Host history",
+    "no_sample": "No host sample",
+    "empty": "No samples in this range",
+    "loading": "Loading samples...",
+    "usage": "{{name}} usage",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "Offline",
+    "stale": "Stale",
+    "live": "Live",
+    "not_measured": "Not measured"
+  },
+  "claim_pause": {
+    "since": "Since {{since}}",
+    "since_unknown": "Start time not reported",
+    "waiting": "Waiting · {{reason}}",
+    "banner": "Runs waiting for {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "Low disk space",
+      "low_memory": "Low memory",
+      "update_hold": "Update in progress",
+      "paused": "Paused by an operator",
+      "offline": "Offline",
+      "busy": "All slots busy",
+      "quota": "Provider quota hold",
+      "unknown": "Reason not reported"
+    },
+    "task_wait": {
+      "review_evidence_timeout": "Reading pull request evidence timed out",
+      "review_evidence_unavailable": "Pull request evidence is unavailable",
+      "claim_input_unavailable": "Could not load the inputs for this run",
+      "review_checks": "Waiting for pull request checks",
+      "claim_failed": "The run could not start",
+      "attempts_one": "{{count}} failed claim",
+      "attempts_other": "{{count}} failed claims",
+      "next_try": "Next try {{at}}"
+    },
+    "resume": {
+      "low_disk": "Resumes when disk space recovers",
+      "low_memory": "Resumes when memory is available",
+      "update_hold": "Resumes when the update settles",
+      "paused": "Resumes when an operator resumes dispatch",
+      "offline": "Resumes when the daemon reconnects",
+      "busy": "Resumes when a slot opens",
+      "quota": "Resumes when the provider allows more work",
+      "unknown": "Check the daemon for its status"
+    }
+  },
   "sandbox": {
     "blocked": "Sandbox required · Runs blocked",
     "daemon_sandbox": "Sandbox",
@@ -224,13 +274,20 @@
       "agent": "Agent",
       "no_issue": "Run without an issue",
       "stays_not_an_issue": "Not on an issue, so it cannot move.",
-      "stays_no_backup": "No backup machine is ready. Set one on the agent's page.",
+      "stays_no_backup": "No backup machine is ready.",
       "stays_cannot_steer": "It cannot be asked to stop early.",
       "stays_follow_up": "Its next run on this issue is already waiting.",
       "stays_no_access": "You cannot start runs for this agent.",
       "stays_project_folder": "It works in a project folder on this machine.",
       "move": "Move it to {{name}}",
-      "move_effect": "No backup machine is ready. {{name}} becomes a backup for this agent, and the run continues there.",
+      "move_effect": "Moving a run makes its destination the agent’s backup and continues that run there.",
+      "backup_settings": "Backup settings",
+      "group_backup_or_settled": "With a backup or settled",
+      "group_other_staying": "Other runs staying here",
+      "run_count_one": "{{count}} run",
+      "run_count_other": "{{count}} runs",
+      "affected_one": "{{count}} run affected",
+      "affected_other": "{{count}} runs affected",
       "move_failed": "Could not move the run. Try again."
     },
     "shutdown": {
@@ -254,6 +311,20 @@
       "toast_cleared": "Machine name cleared",
       "toast_failed": "Failed to rename machine"
     }
+  },
+  "run_verification": {
+    "title": "Two-step verification",
+    "require": "Verify before runs start",
+    "scope": "Everyone verifies for their own runs, in every workspace.",
+    "window": "Ask again after",
+    "custom": "Custom...",
+    "custom_label": "Minutes ({{min}}-{{max}})",
+    "required": "Required before runs start",
+    "verified_until": "You are verified until {{time}}.",
+    "end_now": "End now",
+    "save_failed": "Couldn't save two-step verification",
+    "end_failed": "Couldn't end your verification",
+    "agent_note": "Runs start after two-step verification on this machine."
   },
   "health": {
     "online": {

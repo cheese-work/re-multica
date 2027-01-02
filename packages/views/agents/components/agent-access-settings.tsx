@@ -78,6 +78,19 @@ export function AgentAccessSettings({
               }
             />
           </SettingsRow>
+          <SettingsRow
+            label={t(($) => $.access.read_restricted_tool_details_label)}
+            description={t(($) => $.access.read_restricted_tool_details_desc)}
+          >
+            <Switch
+              checked={agent.may_read_restricted_tool_details === true}
+              disabled={!canEdit || agent.can_grant_restricted_tool_details_read !== true}
+              aria-label={t(($) => $.access.read_restricted_tool_details_label)}
+              onCheckedChange={(checked) =>
+                onUpdate(agent.id, { may_read_restricted_tool_details: checked })
+              }
+            />
+          </SettingsRow>
         </SettingsCard>
       </SettingsSection>
     </div>
