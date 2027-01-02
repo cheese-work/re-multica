@@ -480,6 +480,8 @@ type Result struct {
 	// signalling the daemon to re-deliver per-turn baseline context on the next
 	// resumed turn rather than assuming earlier turns remain verbatim.
 	ContextCompacted bool
+	// CompactionLoop requests a single fresh-thread retry after an interrupted Codex turn.
+	CompactionLoop bool
 	// codexInitializeRetrySafe is provider-internal evidence that an
 	// initialize timeout happened before semantic activity and after the
 	// process tree was reaped. It is intentionally not part of the public

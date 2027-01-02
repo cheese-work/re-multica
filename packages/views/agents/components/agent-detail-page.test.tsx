@@ -144,8 +144,9 @@ vi.mock("./agent-advanced-settings", async (importOriginal) => {
         "composio_mcp",
       ].includes(value),
     AgentAdvancedSettings: (props: Parameters<typeof AgentAdvancedSettings>[0]) => {
-      // The Env regression needs the real dialog and tab from the page.
-      if (props.section === "env") return <AgentAdvancedSettings {...props} />;
+      if (props.section === "env" || props.section === "custom_args") {
+        return <AgentAdvancedSettings {...props} />;
+      }
       if (props.section === null) return null;
       return (
         <div data-testid="advanced-settings">
@@ -714,6 +715,15 @@ describe("AgentDetailPage layout", () => {
 });
 
 describe("AgentDetailPage deep links", () => {
+  it.each([
+    [{ compaction_limit: 200_000 }, /Compacts at 200,000 tokens/],
+    [{ compaction_limit_unsupported: true }, /No compaction limit is applied/],
+  ])("shows compaction settings from the detail alongside a list row", async (fields, text) => {
+    mockGetAgent.mockResolvedValue({ ...baseAgent, ...fields });
+    renderPage("view=custom_args");
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
   it("shows Env history from the detail even with a list row and refreshes it after a reveal", async () => {
     membersRef.current = [{ user_id: "user-1", role: "owner" }];
     const lastReveal = { actor_name: "Previous Viewer", created_at: "2026-12-29T05:12:00Z", keys: ["BUILD_TOKEN"] };

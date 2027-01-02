@@ -49,6 +49,7 @@ type codexTurnHooks struct {
 	sleep                    *codexSleep
 	onSemanticActivity       func(description string)
 	onReconnect              func(reason string, counted bool)
+	onCompacted              func(string)
 	onTurnDone               func(aborted bool)
 	guardianRateLimitCircuit *codexGuardianRateLimitCircuit
 	onGuardianRateLimit      func()
@@ -73,6 +74,7 @@ func (c *codexClient) attachTurnHooks(h codexTurnHooks) {
 	c.sleep = h.sleep
 	c.onSemanticActivity = h.onSemanticActivity
 	c.onReconnect = h.onReconnect
+	c.onCompacted = h.onCompacted
 	c.onTurnDone = h.onTurnDone
 	c.guardianRateLimitCircuit = h.guardianRateLimitCircuit
 	c.onGuardianRateLimit = h.onGuardianRateLimit
@@ -119,6 +121,7 @@ func (c *codexClient) detachTurnHooks() {
 	c.sleep = nil
 	c.onSemanticActivity = nil
 	c.onReconnect = nil
+	c.onCompacted = nil
 	c.onTurnDone = nil
 	c.onGuardianRateLimit = nil
 	c.rateLimits = nil

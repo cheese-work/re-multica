@@ -392,7 +392,7 @@ func TestLocalWorktreeStablePathResumesCodexAfterReadOnlyTurn(t *testing.T) {
 	if !reachable {
 		t.Fatal("gateResumeToReachableSession dropped codex session despite identical worktree path")
 	}
-	gateCodexResumeToRolloutPresence(&task2, &taskCtx2, "codex", env2.CodexHome, logger)
+	gateCodexResumeToRolloutPresence(&task2, &taskCtx2, "codex", env2.CodexHome, 200_000, logger)
 	if task2.PriorSessionID != sessionID || !taskCtx2.PriorSessionResumed || task2.PriorSessionResumeUnavailable {
 		t.Fatalf("codex resume state lost: session=%q resumed=%v unavailable=%v",
 			task2.PriorSessionID, taskCtx2.PriorSessionResumed, task2.PriorSessionResumeUnavailable)
