@@ -123,7 +123,12 @@ func (h *Handler) RemindConfigApproval(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if p.Status != "pending" || !p.ExpiresAt.Time.After(time.Now()) {
+	status, _, err := configApprovalState(ctx, q, p, false, configApprovalGeneration())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, failed)
+		return
+	}
+	if status != "pending" {
 		writeError(w, http.StatusConflict, "the request is no longer pending")
 		return
 	}

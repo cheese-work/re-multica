@@ -171,7 +171,8 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
 
   if (query.isError && !isBrake) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
   if (!data) return null;
-  if (!data.operation) return <WaitingApproval data={data} workspaceId={workspaceId} proposalId={proposalId} />;
+  if (!data.operation) return <WaitingApproval data={data} workspaceId={workspaceId} proposalId={proposalId}
+    onConflict={() => void query.refetch()} />;
   const status = result?.status ?? data.status;
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
   const pending = status === "pending" && !stale;
@@ -235,7 +236,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   </section>;
 }
 
-function WaitingApproval({ data, workspaceId, proposalId }: Props & { data: ApprovalData }) {
+function WaitingApproval({ data, workspaceId, proposalId, onConflict }: Props & { data: ApprovalData; onConflict: () => void }) {
   const { t } = useT("common");
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -246,9 +247,10 @@ function WaitingApproval({ data, workspaceId, proposalId }: Props & { data: Appr
   useEffect(() => {
     if (result) confirmation.current?.focus();
   }, [result]);
-  if (data.status === "applied" || data.status === "declined") return (
+  if (data.status === "applied" || data.status === "declined" || data.status === "stale") return (
     <p className="mt-3 rounded-lg border bg-card p-4" role="status">
-      {data.status === "applied" ? t(($) => $.config_approval.verified) : t(($) => $.config_approval.declined)}
+      {data.status === "stale" ? t(($) => $.config_approval.stale)
+        : data.status === "applied" ? t(($) => $.config_approval.verified) : t(($) => $.config_approval.declined)}
     </p>
   );
   const waiting = data.waiting;
@@ -262,7 +264,8 @@ function WaitingApproval({ data, workspaceId, proposalId }: Props & { data: Appr
     setFailed(false);
     try {
       setResult(await api.remindConfigApproval(workspaceId, proposalId));
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) onConflict();
       setFailed(true);
     } finally {
       busy.current = false;

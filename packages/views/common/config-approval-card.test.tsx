@@ -1,3 +1,4 @@
+import { ApiError } from "@multica/core/api";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -11,7 +12,7 @@ const { get, decide, begin, passkey, receipt, copy, list, remind, canViewApprova
 
 vi.mock("@multica/core/api", () => ({
   api: { configApprovals: list, configApproval: get, remindConfigApproval: remind, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
-  ApiError: class extends Error { constructor(readonly status: number) { super("failure"); } },
+  ApiError: class extends Error { constructor(message: string, readonly status: number) { super(message); } },
   errorCode: (error: { code?: string }) => error.code,
 }));
 vi.mock("@multica/core/auth", () => ({
@@ -73,6 +74,18 @@ it("shows safe waiting details and retries a reminder from a shared issue", asyn
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   expect(await screen.findByText(/^Reminder sent/)).toHaveFocus();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it("replaces Waiting with the stale notice when the reminder is refused", async () => {
+  get.mockResolvedValueOnce({
+    status: "pending",
+    waiting: { owner_name: "Mai Trần", can_remind: true, ask_in_issue: false },
+  }).mockResolvedValue({ status: "stale" });
+  remind.mockRejectedValue(new ApiError("Request is stale", 409, "Conflict"));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Remind" }));
+  expect(await screen.findByText("This request is out of date. Ask for a new request.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /remind|try again/i })).not.toBeInTheDocument();
 });
 
 it("routes a private repository request to a shared issue and shows its outcome", async () => {
