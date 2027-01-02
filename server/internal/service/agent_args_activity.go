@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/dbid"
@@ -30,18 +29,8 @@ func RecordAgentArgsChange(ctx context.Context, q *db.Queries, agent db.Agent, r
 	return err
 }
 
-func (s *TaskService) auditRuntimeOrderArgs(ctx context.Context, q *db.Queries, agent db.Agent, entry db.UpsertRuntimeOrderEntryParams) error {
-	plain, sealed := agent.CustomArgs, agent.CustomArgsSealed
-	if entry.RuntimeID != agent.RuntimeID {
-		stored, err := q.GetRuntimeArguments(ctx, db.GetRuntimeArgumentsParams{
-			AgentID: agent.ID, WorkspaceID: agent.WorkspaceID, RuntimeID: entry.RuntimeID,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		plain, sealed = stored.CustomArgs, stored.CustomArgsSealed
-	}
-	before, err := s.fallbackArgs(agent.WorkspaceID, plain, sealed)
+func (s *TaskService) auditRuntimeOrderArgs(ctx context.Context, q *db.Queries, agent db.Agent, entry db.UpsertRuntimeOrderEntryParams, readArgs func(context.Context, *db.Queries, db.Agent, pgtype.UUID) ([]string, error)) error {
+	before, err := readArgs(ctx, q, agent, entry.RuntimeID)
 	if err != nil {
 		return errors.New("could not read previous arguments")
 	}
