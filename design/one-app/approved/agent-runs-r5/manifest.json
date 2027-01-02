@@ -1,0 +1,188 @@
+{
+  "canvas": "mRAnnjvGod",
+  "page": "K4hdw38UrH",
+  "direction": "A",
+  "approvalComment": "01a2d4d5-2b4a-72c1-8dbf-893b147270d5",
+  "prototypeStart": "jo4OfyNsQF",
+  "phoneStart": "QnCx3bGium",
+  "workspaceButtonRevision": 4,
+  "passkeyWaitingButtonRevision": 1,
+  "scan": {
+    "scanned_at": "2027-01-02T08:28:19Z",
+    "hallmark": "407fa689f4a276f2fd389208d271d0fef08f5058",
+    "exit": 1,
+    "sloplint_json_sha256": "600ba7855668e4a56e04a0a87016b5291d7a031d8e0be994bebe102dd94e9920"
+  },
+  "frames": [
+    {
+      "id": "PeBPfYHokK",
+      "name": "r5 · A · Other states",
+      "updatedAt": "2027-01-02T07:42:37.151Z",
+      "width": 1440,
+      "height": 1216,
+      "sourceSha256": "3152cf52252a8c36c123d848caea3eeaa3d9a2222a9dd454b589fbdb301ed116",
+      "file": "frames/PeBPfYHokK.html",
+      "exportSha256": "63fc1132c193d20c44575bdb5c14c4405a2672ff5d4aa16b0da83222523d44aa"
+    },
+    {
+      "id": "jo4OfyNsQF",
+      "name": "r5 · A · After · Running · Desktop",
+      "updatedAt": "2027-01-01T16:17:33.867Z",
+      "width": 1440,
+      "height": 1162,
+      "sourceSha256": "14bbb22b99d22f5145413cfeb8c29f8be7523350f3efe7f22323f4928bdccfc0",
+      "file": "frames/jo4OfyNsQF.html",
+      "exportSha256": "6cf4354acf61d74898b1bc91c7a7afd9e0ec29fb2e98ac25af7ef594eaff8c09"
+    },
+    {
+      "id": "phCV1-iCPy",
+      "name": "r5 · A · After click, pause chosen · Desktop",
+      "updatedAt": "2027-01-01T16:17:37.555Z",
+      "width": 1440,
+      "height": 1419,
+      "sourceSha256": "15bacba1fb6b92ca99e656ecf3bafb327103d72d535e028f6768ba040671f338",
+      "file": "frames/phCV1-iCPy.html",
+      "exportSha256": "e1e1681d8b1b2d2688a64a056f2df5cb5af082ebec7501f1f151a9b6d0f2b18f"
+    },
+    {
+      "id": "yUNsaIokXH",
+      "name": "r5 · A · After click, stop chosen · Desktop",
+      "updatedAt": "2027-01-01T16:22:25.434Z",
+      "width": 1440,
+      "height": 1349,
+      "sourceSha256": "8bd0a702d37a06eec9bc2071e5840a0fa79e2a35f32336f52666b2cc934937ad",
+      "file": "frames/yUNsaIokXH.html",
+      "exportSha256": "c231326ae1cad3fe9078e8f696da85de7654fb9b7f0ee2b4d1063f8824667abb"
+    },
+    {
+      "id": "yLZNckGgWH",
+      "name": "r5 · A · Automatic runs paused · Desktop",
+      "updatedAt": "2027-01-01T16:17:44.717Z",
+      "width": 1440,
+      "height": 1162,
+      "sourceSha256": "d6a19cac9f6a92991f6ebf321160e3f09c56320608198cc3164a8c92e44313c4",
+      "file": "frames/yLZNckGgWH.html",
+      "exportSha256": "3cd76d0ac2183b9fbefa94b7a3816aa27121a7f6ff36d34740ab7e697c43e9d3"
+    },
+    {
+      "id": "0vzfbFdoId",
+      "name": "r5 · A · Stop while paused · Desktop",
+      "updatedAt": "2027-01-01T16:22:26.903Z",
+      "width": 1440,
+      "height": 1295,
+      "sourceSha256": "9683615a9e0cf8d3794f7ccf0171cdb38c15b61f3fbe0f7c6f6d2944114584b3",
+      "file": "frames/0vzfbFdoId.html",
+      "exportSha256": "e9ff156299e467de0d52b119a7dffd15259c590677cec6a25a9eca02bafd9f91"
+    },
+    {
+      "id": "Vq20TamoHY",
+      "name": "r5 · A · Everything stopped · Desktop",
+      "updatedAt": "2027-01-01T16:17:51.394Z",
+      "width": 1440,
+      "height": 1263,
+      "sourceSha256": "896db0bec34124b24a85c212ef0ae7c041d41008404178881315296e5cb7bcdd",
+      "file": "frames/Vq20TamoHY.html",
+      "exportSha256": "404c1cbf1b903dcb1bc04c8556686de4300dd2af90ff1d914904daca625cb227"
+    },
+    {
+      "id": "dP2ZXhk8kU",
+      "name": "r5 · A · Stopped, pause still set · Desktop",
+      "updatedAt": "2027-01-01T16:17:53.506Z",
+      "width": 1440,
+      "height": 1281,
+      "sourceSha256": "d35cc4032455f2e7a3e4c90715a20db871baa156d36f4c62081caa7cbdf85ad3",
+      "file": "frames/dP2ZXhk8kU.html",
+      "exportSha256": "b100c5b87266305263afb6fd8ce66176c8f66f81895d8b63571e256a959d0413"
+    },
+    {
+      "id": "QnCx3bGium",
+      "name": "r5 · A · After · Running · Phone",
+      "updatedAt": "2027-01-01T16:18:04.437Z",
+      "width": 390,
+      "height": 1461,
+      "sourceSha256": "fa17fa9badcbb7410ddc814ae96d54104d8d8714182d2cc570302acef676f7cc",
+      "file": "frames/QnCx3bGium.html",
+      "exportSha256": "1a131a30dbebdc77d5cdc6cf754afc45864bb8ee0efefbe2274775a0a583c3e2"
+    },
+    {
+      "id": "6-KT5tBiSQ",
+      "name": "r5 · A · After click, pause chosen · Phone",
+      "updatedAt": "2027-01-01T16:22:28.660Z",
+      "width": 390,
+      "height": 1820,
+      "sourceSha256": "0400ece1f99a6ddefd4cc136ff688b6fac52869c4dc3c29d6954e024b187eb10",
+      "file": "frames/6-KT5tBiSQ.html",
+      "exportSha256": "30bcfbd83ceff93d31773a6c686eca43b2611dbc656181fee5b34163fd97f231"
+    },
+    {
+      "id": "W-u2Xz5_tu",
+      "name": "r5 · A · After click, stop chosen · Phone",
+      "updatedAt": "2027-01-01T16:22:30.953Z",
+      "width": 390,
+      "height": 1692,
+      "sourceSha256": "7c1ca5ef82c81ad417a78556fdd2691184f2db5c8b18cc9011d6821bb8b63abc",
+      "file": "frames/W-u2Xz5_tu.html",
+      "exportSha256": "28f75cc47ea19a6270a47f0db5c019efa1983fc00d9a02941c94c25bf6bbed53"
+    },
+    {
+      "id": "TKI1mEDb3y",
+      "name": "r5 · A · Automatic runs paused · Phone",
+      "updatedAt": "2027-01-01T16:18:14.507Z",
+      "width": 390,
+      "height": 1461,
+      "sourceSha256": "e8cae549e5024821808466c54f644ab5a4ec615406498cb2bc8346a1ca94c1e0",
+      "file": "frames/TKI1mEDb3y.html",
+      "exportSha256": "06729addbd69b350578e0982dac6552883ae30af1f4d7f655892187565733998"
+    },
+    {
+      "id": "IlwXWP0F6l",
+      "name": "r5 · A · Stop while paused · Phone",
+      "updatedAt": "2027-01-01T16:22:32.816Z",
+      "width": 390,
+      "height": 1620,
+      "sourceSha256": "3717e35a3036ee1d757750c5148236bc7aeb815eaf0bf83818f59e43a197cea1",
+      "file": "frames/IlwXWP0F6l.html",
+      "exportSha256": "1add9eac9c334e0255ec3ffe6b1fb1206a49120785bd488184461839578f078f"
+    },
+    {
+      "id": "qIJJKz__tL",
+      "name": "r5 · A · Everything stopped · Phone",
+      "updatedAt": "2027-01-01T16:18:19.742Z",
+      "width": 390,
+      "height": 1616,
+      "sourceSha256": "d9c2af94157546237c25cc85c177de2a565f732d3b04b5f337f04762ffcb589c",
+      "file": "frames/qIJJKz__tL.html",
+      "exportSha256": "f5c22dc30661bd5ea49aa7de3decd15e75705e43590fda1755d1c550f3a93589"
+    },
+    {
+      "id": "TPXoVfwYRA",
+      "name": "r5 · A · Stopped, pause still set · Phone",
+      "updatedAt": "2027-01-01T16:18:22.444Z",
+      "width": 390,
+      "height": 1634,
+      "sourceSha256": "6e6c7c95229c4483138f8bb9fcb2910fa5ad9fc3add9afc5f74811dd3a306e09",
+      "file": "frames/TPXoVfwYRA.html",
+      "exportSha256": "e342ffc6b0fc7c0c2048231d53435559940005d2b81abf682f0720169e2ea9b1"
+    },
+    {
+      "id": "BGmkgAiaiV",
+      "name": "r5 · Settings General · doc",
+      "updatedAt": "2027-01-02T05:52:16.854Z",
+      "width": 1440,
+      "height": 1597,
+      "sourceSha256": "e51078434bca49235ce912b373602ed2abba4d1d514e07bf07a5f8c5d5c61e4c",
+      "file": "frames/BGmkgAiaiV.html",
+      "exportSha256": "bed4d89fa6422f027ac342891f673f3b903546f1169dd08e0b113f97eef165b2"
+    },
+    {
+      "id": "TcJDMxNBmp",
+      "name": "RC-1053 r5 · motion",
+      "updatedAt": "2027-01-01T16:21:11.312Z",
+      "width": 1440,
+      "height": 496,
+      "sourceSha256": "3dbdfcf3fab4f3b300b751d3de80276f252838171bf25304fd5bc748e68edc74",
+      "file": "frames/TcJDMxNBmp.html",
+      "exportSha256": "0ef84f9e57cd4a2c272df5360516e8c4f34e4b75262c439fee79d931981e6a1d"
+    }
+  ]
+}
