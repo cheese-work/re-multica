@@ -13,6 +13,7 @@ import (
 func TestGitHubPushEvidenceRequiresContinuousIssueHistory(t *testing.T) {
 	_, reader := contextReceiptFixture(t, "push evidence reader")
 	_, otherIssue := contextReceiptFixture(t, "push evidence other issue")
+	dbfx.Cleanup(t, "DELETE FROM github_push_evidence WHERE task_id = $1", reader)
 	const path = "/api/daemon/tasks/"
 	const repo = "tevo-studio/example"
 	const ref = "refs/heads/feature"
@@ -20,8 +21,9 @@ func TestGitHubPushEvidenceRequiresContinuousIssueHistory(t *testing.T) {
 		strings.Repeat("c", 40), strings.Repeat("d", 40), strings.Repeat("e", 40)
 	insert := func(task, before, head string) {
 		dbfx.Exec(t, `INSERT INTO github_push_evidence
-			(task_id, repo, ref, before_sha, head_sha, author_name, author_lab, bot_login)
-			VALUES ($1, $2, $3, $4, $5, 'Test (DevPool)', 'openai', 'test-app')`, task, repo, ref, before, head)
+			(workspace_id, issue_id, task_id, repo, ref, before_sha, head_sha, author_name, author_lab, bot_login)
+			SELECT $6, issue_id, id, $2, $3, $4, $5, 'Test (DevPool)', 'openai', 'test-app'
+			FROM agent_task_queue WHERE id = $1`, task, repo, ref, before, head, testWorkspaceID)
 	}
 	read := func(task, head, branch string, want bool) {
 		t.Helper()

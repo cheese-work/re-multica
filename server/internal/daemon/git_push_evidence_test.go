@@ -108,11 +108,11 @@ func TestManagedGitPushRecordsAcceptedUpdates(t *testing.T) {
 	runGit(worktree.Path, "push", "origin", "HEAD:refs/heads/work")
 	second := runGit(worktree.Path, "rev-parse", "HEAD")
 
-	runGit(remote, "config", "receive.denyDeletes", "true")
-	cmd := exec.Command("git", "push", "origin", ":refs/heads/work")
+	runGit(remote, "config", "receive.denyNonFastForwards", "true")
+	cmd := exec.Command("git", "push", "origin", "+"+first+":refs/heads/work")
 	cmd.Dir = worktree.Path
 	if err := cmd.Run(); err == nil {
-		t.Fatal("expected GitHub to reject the deletion")
+		t.Fatal("expected GitHub to reject the non-fast-forward update")
 	}
 
 	mu.Lock()

@@ -1,6 +1,8 @@
 -- old-version-safe: adds a receipt table used only by the new push path.
 CREATE TABLE github_push_evidence (
-    task_id uuid NOT NULL REFERENCES agent_task_queue(id) ON DELETE CASCADE,
+    workspace_id uuid NOT NULL,
+    issue_id uuid NOT NULL,
+    task_id uuid NOT NULL,
     repo text NOT NULL,
     ref text NOT NULL,
     before_sha text NOT NULL,
@@ -8,7 +10,5 @@ CREATE TABLE github_push_evidence (
     author_name text NOT NULL,
     author_lab text NOT NULL,
     bot_login text NOT NULL,
-    PRIMARY KEY (task_id, repo, ref, head_sha, before_sha)
+    PRIMARY KEY (workspace_id, issue_id, repo, ref, head_sha, task_id, before_sha)
 );
-
-CREATE INDEX github_push_evidence_ref_idx ON github_push_evidence (repo, ref, head_sha);

@@ -62,10 +62,11 @@ func (h *Handler) RecordGitHubPushes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	payload, _ := json.Marshal(updates)
-	_, err = h.DB.Exec(ctx, `INSERT INTO github_push_evidence (task_id, repo, ref, before_sha, head_sha, author_name, author_lab, bot_login)
-		SELECT $1, repo, ref, before, head, $2, $3, $4
-		FROM jsonb_to_recordset($5::jsonb) AS updates(repo text, ref text, before text, head text)
-		ON CONFLICT DO NOTHING`, task.ID, agent.Name, lab, botLogin, payload)
+	_, err = h.DB.Exec(ctx, `INSERT INTO github_push_evidence (workspace_id, issue_id, task_id, repo, ref, before_sha, head_sha, author_name, author_lab, bot_login)
+		SELECT $1, producer.issue_id, producer.id, repo, ref, before, head, $3, $4, $5
+		FROM (SELECT id, issue_id FROM agent_task_queue WHERE id = $2 AND status = 'running' FOR KEY SHARE) producer
+		CROSS JOIN jsonb_to_recordset($6::jsonb) AS updates(repo text, ref text, before text, head text)
+		ON CONFLICT DO NOTHING`, workspace.ID, task.ID, agent.Name, lab, botLogin, payload)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "could not store Git push evidence")
 		return
@@ -74,7 +75,7 @@ func (h *Handler) RecordGitHubPushes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) ReadGitHubPushEvidence(w http.ResponseWriter, r *http.Request) {
-	task, _, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
+	task, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, chi.URLParam(r, "taskId"))
 	if !ok {
 		return
 	}
@@ -95,7 +96,7 @@ func (h *Handler) ReadGitHubPushEvidence(w http.ResponseWriter, r *http.Request)
 	err := h.DB.QueryRow(r.Context(), `WITH RECURSIVE receipts AS (
 		SELECT e.before_sha, e.head_sha FROM github_push_evidence e
 		JOIN agent_task_queue producer ON producer.id = e.task_id
-		WHERE producer.issue_id = $1 AND e.repo = $2 AND e.ref = $3
+		WHERE e.issue_id = $1 AND e.workspace_id = $10 AND producer.issue_id = e.issue_id AND e.repo = $2 AND e.ref = $3
 		  AND (e.author_name = $4 OR right(e.author_name, length($4::text)+3) = ' (' || $4 || ')')
 		  AND e.author_lab = $5 AND e.bot_login = $6
 	), heads(sha) AS (
@@ -104,7 +105,7 @@ func (h *Handler) ReadGitHubPushEvidence(w http.ResponseWriter, r *http.Request)
 		SELECT e.before_sha FROM receipts e JOIN heads ON e.head_sha = heads.sha
 	)
 	SELECT EXISTS (SELECT 1 FROM heads WHERE sha IN ($8, $9))`,
-		task.IssueID, head.Repo, head.Ref, author, lab, bot, head.Head, protocol.GitZeroOID, base).Scan(&recorded)
+		task.IssueID, head.Repo, head.Ref, author, lab, bot, head.Head, protocol.GitZeroOID, base, parseUUID(workspaceID)).Scan(&recorded)
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, "could not read Git push evidence")
 		return

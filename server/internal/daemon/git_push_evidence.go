@@ -124,7 +124,8 @@ func (d *Daemon) forwardGitPush(w http.ResponseWriter, r *http.Request, transpor
 	if err == nil && prefix.Len() <= maxPushEvidenceBytes {
 		if confirmed := confirmedPushUpdates(prefix.Bytes(), updates); len(confirmed) != 0 {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 8*time.Second)
-			err := d.client.postJSON(ctx, "/api/daemon/tasks/"+task.TaskID+"/github/pushes", confirmed, nil)
+			err := d.client.postJSONWithRetry(ctx, "/api/daemon/tasks/"+task.TaskID+"/github/pushes", confirmed, nil,
+				[]time.Duration{250 * time.Millisecond, time.Second})
 			cancel()
 			if err != nil {
 				d.logger.Warn("could not store managed Git push evidence", "task_id", task.TaskID, "error", err)
@@ -219,6 +220,10 @@ func confirmedPushUpdates(raw []byte, updates []protocol.GitHubPush) []protocol.
 		}
 		if packet == nil {
 			break
+		}
+		// A rewritten update cannot attest the submitted ref and SHA.
+		if strings.HasPrefix(string(packet), "option ") {
+			return nil
 		}
 		if ref, found := strings.CutPrefix(strings.TrimSuffix(string(packet), "\n"), "ok "); found {
 			ok[ref] = true
