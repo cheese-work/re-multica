@@ -455,6 +455,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 
 `project create --workflow <id|name|default>`로 생성 시 워크플로를 선택합니다. ID 접두사나 정확한 이름도 사용할 수 있습니다. 생략하거나 `default`를 지정하면 워크스페이스 기본값을 사용합니다. 잘못되거나 모호한 참조는 프로젝트를 만들기 전에 거부합니다.
 
+프로젝트 폴더는 현재 워크스페이스의 프로젝트를 정리합니다. ID, 고유한 이름 또는 전체 경로로 폴더를 지정할 수 있습니다. 폴더 만들기를 다시 실행하면 기존 폴더를 재사용합니다. 같은 제목과 명시적으로 지정한 폴더로 프로젝트 만들기를 반복하면 충돌과 함께 기존 프로젝트 ID가 반환됩니다. 폴더 이동은 다른 프로젝트 업데이트와 별도로 실행하세요.
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
+
 - `--lead`에는 멤버나 에이전트의 이름을 씁니다. `--default-branch-hint`는 저장소의 기본 브랜치를 에이전트에게 알려 줄 뿐 브랜치를 바꾸지는 않습니다.
 - 워크스페이스의 `--context`는 워크스페이스의 모든 에이전트에게 제공됩니다. `--slug`는 만든 뒤 바꿀 수 없습니다. `--issue-prefix`는 대문자로 바뀌며, 변경하면 기존 태스크 번호가 모두 다시 매겨져 외부에서 참조하던 예전 번호는 더 이상 연결되지 않습니다.
 - `workspace setup`은 같은 서버에 있는 기존 워크스페이스의 에이전트, 스킬, 스쿼드로 새 워크스페이스를 만들고, 에이전트가 확인용 태스크 하나를 끝낼 때까지 기다립니다. 만들기 전에 모든 에이전트의 런타임이 온라인이고 본인 소유여야 합니다. 환경 변수, MCP 설정, 런타임 설정은 복사하지 않으며, `--copy-context`를 쓰면 컨텍스트도 복사합니다. 중단된 설정은 `--resume`으로 다시 실행해 마칩니다.
