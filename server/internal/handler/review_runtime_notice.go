@@ -65,6 +65,8 @@ func (h *Handler) noticeReviewWithoutRuntime(ctx context.Context, issue db.Issue
 		}
 		if authorErr == nil || errors.Is(authorErr, errNoReviewAuthor) {
 			authorErr = mark("returned")
+		} else if errors.Is(authorErr, errRecoveryStopped) {
+			return noticeErr
 		}
 	}
 	return errors.Join(noticeErr, authorErr)

@@ -304,6 +304,47 @@ func TestReviewRuntimeExpiredClaimStillWritesDelay(t *testing.T) {
 	}
 }
 
+func TestReviewRuntimeLockedTaskStillWritesDelay(t *testing.T) {
+	f := newReviewQueueFixture(t, 1, 0, 0)
+	reviews := f.queueReviewCopies(t, 1)
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status='dispatched',dispatched_at=now() WHERE id=$1", f.review)
+	if err := testHandler.routeQueuedReview(t.Context(), parseUUID(reviews[1])); err != nil {
+		t.Fatal(err)
+	}
+	task := f.task(t)
+
+	lock, err := testPool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lock.Exec(t.Context(), "SELECT id FROM agent_task_queue WHERE id=$1 FOR UPDATE", task.ID); err != nil {
+		_ = lock.Rollback(t.Context())
+		t.Fatal(err)
+	}
+	unlocked := make(chan error, 1)
+	go func() {
+		// Hold the row beyond the original one-second recovery window.
+		time.Sleep(1250 * time.Millisecond)
+		unlocked <- lock.Rollback(t.Context())
+	}()
+
+	requeued, retryErr := testHandler.delayClaimRetry(t.Context(), &task, time.Minute, true, "claim source load", nil)
+	if err := <-unlocked; err != nil {
+		t.Fatal(err)
+	}
+	if retryErr != nil || !requeued {
+		t.Errorf("requeue after row contention: requeued=%v err=%v", requeued, retryErr)
+	}
+	if task := f.task(t); task.Status != "queued" || !task.NotBefore.Time.After(time.Now()) {
+		t.Errorf("requeue after row contention: status=%s not_before=%v", task.Status, task.NotBefore.Time)
+	}
+	dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$1 WHERE id=$2", batchClaimTestDaemonID, f.claude)
+	claimed := f.claimReviewBatch(t, 2, []string{})
+	if claimed[f.review] || !claimed[reviews[1]] {
+		t.Errorf("next review polls: delayed task claimed=%v next review claimed=%v", claimed[f.review], claimed[reviews[1]])
+	}
+}
+
 func TestReviewRuntimeSlowReviewDoesNotBlockSweep(t *testing.T) {
 	f := newReviewQueueFixture(t, 1, 0, 0)
 	reviews := f.queueReviewCopies(t, 5)
