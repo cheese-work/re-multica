@@ -29,7 +29,7 @@ import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from ".
 import { IssueSidebarCollapsible, IssueSidebarSectionHeader } from "./issue-sidebar-section";
 import { useT } from "../../i18n";
 import { HeldRunVerifyButton, useHeldRun } from "../../run-verification/held-run";
-import { useQueuedRunExplanation } from "../../runtimes/components/claim-warnings";
+import { QueuedRunReason } from "../../runtimes/components/claim-warnings";
 import { compareActiveIssueTasks } from "./active-task-order";
 import { formatDuration as formatAgentTime } from "../../dashboard/utils";
 import {
@@ -358,17 +358,14 @@ export function ActiveTaskRow({
           <TaskCommentCoverage task={task} />
         </>
       )}
-      {held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held || task.status === "queued"}>
+      {task.status === "queued" ? null : held?.mine ? <HeldRunVerifyButton taskId={task.id} className="shrink-0" /> : <RowStatus title={label} wrap={!!held}>
         {task.status === "running" ? (
           <>
             <span className="text-info tabular-nums">{elapsed}</span>
             <span className="sr-only">{label}</span>
           </>
         ) : (
-          <span className={cn(tone, "min-w-0", task.status === "queued" ? "wrap-anywhere" : "truncate")} title={task.provider_wait_reason}>
-            {task.status === "queued" ? <QueuedTaskLabel task={task} label={label} /> : label}
-            {task.status === "queued" && task.provider_wait_reason && ` · ${task.provider_wait_reason}`}
-          </span>
+          <span className={`${tone} min-w-0 truncate`}>{label}</span>
         )}
       </RowStatus>}
       <RowActions>
@@ -405,6 +402,10 @@ export function ActiveTaskRow({
           <TooltipContent>{t(($) => $.execution_log.cancel_task_tooltip)}</TooltipContent>
         </Tooltip>
       </RowActions>
+      {/* Last, so the hover actions open beside it and never move it away. */}
+      {task.status === "queued" && (
+        <QueuedRunReason task={task} fallback={<RowStatus title={label}><span className={tone}>{label}</span></RowStatus>} />
+      )}
       <TerminateTaskConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -417,11 +418,6 @@ export function ActiveTaskRow({
       />
     </RowShell>
   );
-}
-
-function QueuedTaskLabel({ task, label }: { task: AgentTask; label: string }) {
-  const explanation = useQueuedRunExplanation(task);
-  return explanation ? <span title={explanation}>{explanation}</span> : label;
 }
 
 // ─── Queued group ──────────────────────────────────────────────────────────

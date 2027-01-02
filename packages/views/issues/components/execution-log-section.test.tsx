@@ -2,13 +2,14 @@
 
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentRuntime, AgentTask } from "@multica/core/types";
+import type { Agent, AgentRuntime, AgentTask } from "@multica/core/types";
 import { agentTaskSnapshotOptions } from "@multica/core/agents/queries";
 import { runtimeKeys } from "@multica/core/runtimes/queries";
 import { AgentClaimWarning, MachineClaimWarnings } from "../../runtimes/components/claim-warnings";
 import { claimWorkload } from "../../runtimes/components/claim-status";
 import { buildRuntimeMachines } from "../../runtimes/components/runtime-machines";
 import { renderWithI18n } from "../../test/i18n";
+import userEvent from "@testing-library/user-event";
 
 const mockState = vi.hoisted(() => ({
   taskMessagesOptions: vi.fn(),
@@ -358,7 +359,7 @@ describe("ActiveTaskRow", () => {
     waiting: 2, last_claim: "2026-06-08T07:30:00Z",
   };
 
-  it("shows the same old-daemon facts on the agent, run and machine", () => {
+  it("shows the same old-daemon facts on the agent and machine, and a short reason on the run", () => {
     const task = makeTask({ status: "queued", started_at: null });
     const runtime = { ...legacyRuntime, machine_queue_wait: oldDaemonWait };
     const qc = new QueryClient();
@@ -373,19 +374,74 @@ describe("ActiveTaskRow", () => {
       </QueryClientProvider>,
     );
     const explanations = screen.getAllByText(/Daemon 0\.17\.4 is too old to report why/);
-    expect(explanations).toHaveLength(3);
+    expect(explanations).toHaveLength(2);
     expect(new Set(explanations.map((item) => item.textContent)).size).toBe(1);
     expect(explanations[0]).toHaveTextContent(/Example machine.*Cause unknown.*Last run taken.*2 queued.*Update it/);
+    expect(screen.getByRole("button", { name: "Waiting: cause unknown" })).toBeInTheDocument();
     expect(screen.queryByText(/capacity is available|low disk/i)).not.toBeInTheDocument();
   });
 
+  const reported = { max: 4, active: 0, claim_pause_reported: true };
+  const active = (id: string, status: AgentTask["status"]) => makeTask({ id, status, issue_id: "other-issue" });
+  it.each<{ short: string; detail: RegExp; runtime?: Partial<AgentRuntime>; task?: Partial<AgentTask>; others?: AgentTask[] }>([
+    { short: "Waiting: disk full", detail: /Since Jun 8.*Resumes when disk space recovers/,
+      runtime: { daemon_slots: { ...reported, claims_paused_reason: "low_disk", claims_paused_since: "2026-06-08T08:00:00Z" } } },
+    { short: "Waiting: machine is offline", detail: /Resumes when the daemon reconnects/, runtime: { status: "offline" } },
+    { short: "Waiting: no free slot", detail: /Resumes when a slot opens/, runtime: { daemon_slots: { ...reported, active: 4 } } },
+    { short: "Waiting: provider limit", detail: /weekly limit/, task: { provider_wait_reason: "weekly limit" } },
+    // The old daemon cannot report, but the agent's own limit is known. A run holds its slot from dispatch.
+    { short: "Waiting: agent at limit (3 of 3)", detail: /Resumes when the agent can take more work/,
+      others: [active("a", "running"), active("b", "dispatched"), active("c", "waiting_local_directory")] },
+    { short: "Waiting: agent is busy", detail: /Resumes when the agent can take more work/,
+      others: [makeTask({ id: "same-issue" })] },
+    { short: "Waiting: no machine can review", detail: /^No machine can take this review now/, task: { queue_wait: { reason: "review_no_runtime" } } },
+    { short: "Waiting: no machine can review", detail: /^The lab that wrote a commit is unknown/, task: { queue_wait: { reason: "review_author_unknown" } } },
+    { short: "Waiting: pull request checks", detail: /Next try Jun 8/, task: { queue_wait: { reason: "review_checks", next_try_at: "2026-06-08T09:00:00Z" } } },
+    { short: "Waiting: could not start, will retry", detail: /2 failed claims/, task: { queue_wait: { reason: "a_later_server_reason", attempts: 2 } } },
+    { short: "Waiting: cause unknown", detail: /Example machine.*Last run taken.*2 queued.*Daemon 0\.17\.4 is too old/ },
+  ])("keeps the full notice out of the run row: $short", ({ short, detail, runtime, task: overrides, others = [] }) => {
+    const task = makeTask({ id: "queued", status: "queued", started_at: null, ...overrides });
+    const qc = new QueryClient();
+    qc.setQueryData(runtimeKeys.list(""), [{ ...legacyRuntime, machine_queue_wait: oldDaemonWait, ...runtime }]);
+    qc.setQueryData(agentTaskSnapshotOptions("").queryKey, [task, ...others]);
+    qc.setQueryData(workspaceKeys.agents(""), [{ id: task.agent_id, max_concurrent_tasks: 3 } as Agent]);
+    const { container } = renderWithI18n(
+      <QueryClientProvider client={qc}><ActiveTaskRow task={task} issueId="issue-1" /></QueryClientProvider>,
+    );
+    // The whole row: the trigger and one short reason, nothing of the notice.
+    expect(container).toHaveTextContent(new RegExp(`^Started from comment${short.replace(/[()]/g, "\\$&")}$`));
+    const reason = screen.getByRole("button", { name: short });
+    expect(within(reason).getByText(short)).toHaveClass("truncate");
+
+    fireEvent.click(reason);
+    const popover = screen.getByRole("dialog", { name: short });
+    expect(container).not.toContainElement(popover);
+    expect(popover.textContent!.replace(short, "").replaceAll("\n", " ")).toMatch(detail);
+  });
+
+  it("opens the waiting detail from the keyboard and returns focus on Escape", async () => {
+    vi.useRealTimers();
+    const user = userEvent.setup();
+    const task = makeTask({ status: "queued", started_at: null, queue_wait: { reason: "review_checks" } });
+    renderWithI18n(
+      <QueryClientProvider client={new QueryClient()}><ActiveTaskRow task={task} issueId="issue-1" /></QueryClientProvider>,
+    );
+    const reason = screen.getByRole("button", { name: "Waiting: pull request checks" });
+    while (document.activeElement !== reason) await user.tab();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Waiting for pull request checks");
+    await user.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(reason).toHaveFocus();
+  });
+
   it.each([
-    { label: "All slots busy", runtime: { daemon_slots: { max: 1, active: 1, claim_pause_reported: true } } },
-    { label: "Provider quota hold", runtime: { metadata: { host_id: "shared-host", provider_hold_since: "2026-06-08T08:00:00Z" } } },
-    { label: "Paused by an operator", runtime: { paused_at: "2026-06-08T08:00:00Z" } },
-    { label: "Offline", runtime: { status: "offline" as const } },
-    { label: "Agent busy", runtime: { machine_queue_wait: { ...oldDaemonWait, reason: "agent_busy" as const } } },
-  ])("keeps $label visible on the agent, run and shared machine", ({ label, runtime: overrides }) => {
+    { label: "All slots busy", short: "no free slot", runtime: { daemon_slots: { max: 1, active: 1, claim_pause_reported: true } } },
+    { label: "Provider quota hold", short: "provider limit", runtime: { metadata: { host_id: "shared-host", provider_hold_since: "2026-06-08T08:00:00Z" } } },
+    { label: "Paused by an operator", short: "machine is paused", runtime: { paused_at: "2026-06-08T08:00:00Z" } },
+    { label: "Offline", short: "machine is offline", runtime: { status: "offline" as const } },
+    { label: "Agent busy", short: "agent is busy", runtime: { machine_queue_wait: { ...oldDaemonWait, reason: "agent_busy" as const } } },
+  ])("keeps $label visible on the agent, run and shared machine", ({ label, short, runtime: overrides }) => {
     const task = makeTask({ status: "queued", started_at: null });
     const runtime: AgentRuntime = { ...legacyRuntime, machine_queue_wait: oldDaemonWait, ...overrides };
     const sibling = { ...legacyRuntime, id: "runtime-2", daemon_id: "sample-daemon-2",
@@ -403,7 +459,8 @@ describe("ActiveTaskRow", () => {
         <MachineClaimWarnings machine={machine!} workload={claimWorkload([task])} />
       </QueryClientProvider>,
     );
-    expect(screen.getAllByText(new RegExp(label))).toHaveLength(3);
+    expect(screen.getAllByText(new RegExp(label))).toHaveLength(2);
+    expect(screen.getByRole("button", { name: `Waiting: ${short}` })).toBeInTheDocument();
     expect(screen.queryByText(/Cause unknown/)).not.toBeInTheDocument();
   });
 

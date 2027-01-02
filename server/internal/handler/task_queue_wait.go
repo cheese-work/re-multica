@@ -22,6 +22,8 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		Attempts      int    `json:"claim_source_failures"`
 		ReviewCI      bool   `json:"review_ci_delayed"`
 		ReviewRuntime bool   `json:"review_runtime_deferred"`
+		// Set while no runtime may take the review, removed when one may.
+		UnknownAuthor *bool `json:"review_unknown_author_lab"`
 	}
 	_ = json.Unmarshal(task.Context, &state)
 	// Stored errors can contain internal URLs or upstream response bodies.
@@ -38,6 +40,10 @@ func taskQueueWaitFrom(task db.AgentTaskQueue) *taskQueueWait {
 		wait.Reason = "claim_input_unavailable"
 	case state.ReviewRuntime:
 		wait.Reason = "review_evidence_unavailable"
+	case state.UnknownAuthor != nil && *state.UnknownAuthor:
+		wait.Reason = "review_author_unknown"
+	case state.UnknownAuthor != nil:
+		wait.Reason = "review_no_runtime"
 	case state.ReviewCI:
 		wait.Reason = "review_checks"
 	default:

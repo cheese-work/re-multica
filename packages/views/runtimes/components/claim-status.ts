@@ -63,6 +63,18 @@ export function waitingMachine(runtimes: readonly AgentRuntime[], agents: readon
   return null;
 }
 
+/** The agent's own limit, counted as the server counts it: a run holds its slot from dispatch. */
+export function agentLoad(task: AgentTask, agent: Agent | undefined, tasks: readonly AgentTask[] = []) {
+  const running = tasks.filter((other) => other.agent_id === task.agent_id && isActive(other));
+  const max = agent?.max_concurrent_tasks ?? 0;
+  return {
+    active: running.length,
+    max,
+    full: max > 0 && running.length >= max,
+    sameIssue: Boolean(task.issue_id) && running.some((other) => sameRunTarget(task, other)),
+  };
+}
+
 function isActive(task: AgentTask) {
   return task.status === "running" || task.status === "dispatched" || task.status === "waiting_local_directory";
 }
