@@ -2648,11 +2648,20 @@ func (q *Queries) TouchAgentRuntimesLastSeenBatch(ctx context.Context, ids []pgt
 }
 
 const unbindNonOwnerAgentsFromRuntime = `-- name: UnbindNonOwnerAgentsFromRuntime :many
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = $1
+      AND a.owner_id IS DISTINCT FROM $2
+      AND NOT COALESCE(a.owner_id = ANY($3::uuid[]), false)
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = $1
-  AND owner_id IS DISTINCT FROM $2
-  AND NOT COALESCE(owner_id = ANY($3::uuid[]), false)
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, may_read_restricted_tool_details
 `
 
@@ -2743,9 +2752,18 @@ func (q *Queries) UnbindTasksFromRuntime(ctx context.Context, runtimeID pgtype.U
 }
 
 const unbindUserAgentsFromRuntime = `-- name: UnbindUserAgentsFromRuntime :many
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT a.id, a.runtime_id, a.workspace_id, a.custom_args, a.custom_args_sealed FROM agent a
+    WHERE a.runtime_id = $1 AND a.kind = 'user'
+    FOR UPDATE
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    RETURNING agent_id
+)
 UPDATE agent
-SET runtime_id = NULL, updated_at = now()
-WHERE runtime_id = $1 AND kind = 'user'
+SET runtime_id = NULL, custom_args = '[]', custom_args_sealed = NULL, updated_at = now()
+WHERE id IN (SELECT agent_id FROM saved)
 RETURNING id, workspace_id, name, avatar_url, runtime_mode, runtime_config, visibility, status, max_concurrent_tasks, owner_id, created_at, updated_at, description, runtime_id, instructions, archived_at, archived_by, custom_env, custom_args, mcp_config, model, thinking_level, composio_toolkit_allowlist, permission_mode, kind, system_key, disabled_runtime_skills, service_tier, conversation_starters, custom_env_sealed, custom_args_sealed, mcp_config_sealed, tool_details_visibility, may_read_restricted_tool_details
 `
 
