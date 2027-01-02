@@ -29,9 +29,11 @@ const draftCIStallSource = `
 			AND q.question IS NOT NULL AND q.question_answered_at IS NULL AND q.deleted_at IS NULL)
 		AND (t.status IN ('completed','failed','cancelled') OR (t.id=$6 AND t.status='running'))
 		AND ($6::uuid IS NULL OR t.id=$6) AND t.started_at IS NOT NULL
-		AND NOT COALESCE((SELECT ended.status='cancelled' AND ended.cancelled_by_type IN ('member','agent')
-			FROM agent_task_queue ended WHERE ended.issue_id=i.id AND ended.status IN ('completed','failed','cancelled')
-			ORDER BY ended.completed_at DESC NULLS LAST, ended.id DESC LIMIT 1), false)
+		AND NOT COALESCE((SELECT latest.status='cancelled'
+			AND (latest.cancellation_actor_type='member' OR latest.cancellation_actor_type='agent')
+			FROM (SELECT ended.status, ended.cancelled_by_type AS cancellation_actor_type
+				FROM agent_task_queue ended WHERE ended.issue_id=i.id AND ended.status IN ('completed','failed','cancelled')
+				ORDER BY ended.completed_at DESC NULLS LAST, ended.id DESC LIMIT 1) latest), false)
 		AND NOT issue_has_open_blockers(i.workspace_id, i.id)
 		AND NOT EXISTS (SELECT 1 FROM agent_task_queue active WHERE active.issue_id=i.id AND active.id IS DISTINCT FROM $6::uuid
 			AND active.status IN ('queued','dispatched','running','waiting_local_directory','deferred'))
