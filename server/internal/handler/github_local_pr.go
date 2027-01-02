@@ -751,6 +751,7 @@ func (h *Handler) hydrateExternalGitHubPRForLink(ctx context.Context, workspaceI
 	if err != nil {
 		return linkedPR{}, false
 	}
+	h.clearOldReviewConflicts(ctx, pr.ID)
 	if pr.InstallationID > 0 && isOpenPRState(state) {
 		h.PRRefresh.Enqueue(pr.InstallationID, repoOwner, repoName, payload.Number)
 	}

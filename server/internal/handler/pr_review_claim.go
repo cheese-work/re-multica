@@ -121,7 +121,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	}
 	if explicit {
 		red := h.storedReviewWasRed(ctx, pr)
-		_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb) ||
+		_, err := h.DB.Exec(ctx, `UPDATE agent_task_queue SET context=COALESCE(context,'{}'::jsonb)-'review_ci_conflict_head' ||
 			jsonb_build_object('head_sha',$3::text,'review_ci_admitted',$3::text,'review_ci_started_red',$4::bool)
 			WHERE id=$1 AND dispatched_at=$2 AND status IN ('dispatched','waiting_local_directory')`, task.ID, task.DispatchedAt, pr.HeadSha, red)
 		if err != nil {
@@ -211,10 +211,6 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if err != nil {
 		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
 	}
-	if requeued && conflictHead != "" {
-		// A push may have landed while this claim was being decided.
-		h.clearOldReviewConflicts(ctx, pr.ID)
-	}
 	if requeued && logRed {
 		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),
 			"task_id", uuidToString(task.ID), "pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
@@ -228,12 +224,16 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	return &claimBuildFailure{outcome: "review_ci_wait", settled: true}
 }
 
-// clearOldReviewConflicts stops queued reviews from naming a conflict that was
+// clearOldReviewConflicts stops waiting reviews from naming a conflict that was
 // found on a commit no linked pull request points at any more. It changes only
-// the shown reason, not when the review is claimed.
+// the shown reason, not when the review is claimed. A claimed review counts too:
+// it keeps its stored conflict when it returns to the queue.
 func (h *Handler) clearOldReviewConflicts(ctx context.Context, prID pgtype.UUID) {
+	// The new head is committed, so this must finish after the request is gone.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	rows, err := h.DB.Query(ctx, `UPDATE agent_task_queue t SET context=t.context-'review_ci_conflict_head'
-		WHERE t.status='queued' AND t.context->>'review_ci_conflict_head'<>''
+		WHERE t.status IN ('queued','dispatched','waiting_local_directory','deferred') AND t.context->>'review_ci_conflict_head'<>''
 		  AND t.issue_id IN (SELECT issue_id FROM issue_pull_request WHERE pull_request_id=$1)
 		  AND NOT EXISTS (SELECT 1 FROM issue_pull_request ip JOIN github_pull_request pr ON pr.id=ip.pull_request_id
 			WHERE ip.issue_id=t.issue_id AND pr.head_sha=t.context->>'review_ci_conflict_head')
@@ -247,7 +247,7 @@ func (h *Handler) clearOldReviewConflicts(ctx context.Context, prID pgtype.UUID)
 		return
 	}
 	for _, id := range ids {
-		if task, err := h.Queries.GetAgentTask(ctx, id); err == nil {
+		if task, err := h.Queries.GetAgentTask(ctx, id); err == nil && task.Status == "queued" {
 			h.TaskService.BroadcastTaskQueued(ctx, task)
 		}
 	}
@@ -429,8 +429,9 @@ func (h *Handler) reserveReviewHead(ctx context.Context, pr db.ListPullRequestsB
 	if otherClaimed {
 		return false, false, nil
 	}
+	// A retry copies this context, so the conflict of an earlier wait ends here.
 	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
-		SET context=COALESCE(context,'{}'::jsonb) || jsonb_build_object(
+		SET context=COALESCE(context,'{}'::jsonb)-'review_ci_conflict_head' || jsonb_build_object(
 			'head_sha',$4::text,'review_ci_admitted',$4::text,'review_ci_checked_pr',$5::uuid,
 			'review_ci_pr_version',$7::bigint,'review_ci_valid_until',$8::bigint)
 		WHERE id=$1 AND runtime_id=$2 AND dispatched_at=$3 AND status IN ('dispatched','waiting_local_directory') AND started_at IS NULL

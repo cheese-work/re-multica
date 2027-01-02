@@ -3478,10 +3478,17 @@ func (h *Handler) writeClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 		}
 		fields["claim_source_failures"] = attempt
 	}
-	err = tx.QueryRow(ctx, `UPDATE agent_task_queue
-		SET not_before=GREATEST(not_before, now()+make_interval(secs => $2::double precision)),
-		    context=COALESCE(context, '{}'::jsonb) || $3::jsonb
-		WHERE id=$1 RETURNING not_before, context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
+	// A merge conflict is stored only for a commit that is still a linked pull
+	// request's head. The share lock holds that head until this commit, so a push
+	// either is seen here or finds the stored conflict in clearOldReviewConflicts.
+	err = tx.QueryRow(ctx, `UPDATE agent_task_queue t
+		SET not_before=GREATEST(t.not_before, now()+make_interval(secs => $2::double precision)),
+		    context=(COALESCE(t.context, '{}'::jsonb) || $3::jsonb) - CASE WHEN EXISTS (
+		        SELECT 1 FROM issue_pull_request ip JOIN github_pull_request pr ON pr.id=ip.pull_request_id
+		        WHERE ip.issue_id=t.issue_id
+		          AND pr.head_sha=(COALESCE(t.context, '{}'::jsonb) || $3::jsonb)->>'review_ci_conflict_head'
+		        FOR SHARE OF pr) THEN '' ELSE 'review_ci_conflict_head' END
+		WHERE t.id=$1 RETURNING t.not_before, t.context`, task.ID, delay.Seconds(), fields).Scan(&requeued.NotBefore, &requeued.Context)
 	if err != nil {
 		return false, err
 	}

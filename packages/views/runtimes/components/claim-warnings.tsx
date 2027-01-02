@@ -178,9 +178,10 @@ export function QueuedRunReason({ task, fallback }: { task: AgentTask; fallback:
   const { short, detail } = reason;
   // In a narrow row the reason shrinks to a touch target before the issue key
   // does. The factor is large so the key loses no subpixel, which would add "…".
+  // 49px keeps the target at 48px or more when the row sits on a part pixel.
   return (
     <Popover>
-      <PopoverTrigger className="flex h-6 min-w-12 max-w-[70%] shrink-[9999] items-center gap-1 rounded-xs text-caption text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
+      <PopoverTrigger className="flex h-6 min-w-12.25 max-w-[70%] shrink-[9999] items-center gap-1 rounded-xs text-caption text-warning outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0 truncate">{short}</span>
         <ChevronDown aria-hidden="true" className="size-3 shrink-0 text-faint-foreground" />
       </PopoverTrigger>

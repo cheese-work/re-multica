@@ -81,7 +81,11 @@ test("a queued run keeps its wait reason in reach on a 320px touch screen", asyn
     expect(await key.evaluate((el) => el.scrollWidth - el.clientWidth), "the count gives way before the issue key").toBe(0);
     for (const identifier of [child.identifier, "PLATFORM-12345"]) {
       await row.locator(".font-mono").evaluate((el, text) => { el.textContent = text; }, identifier);
-      expect(Math.round((await reason.boundingBox())!.width), `touch width next to ${identifier}`).toBeGreaterThanOrEqual(48);
+      expect((await reason.boundingBox())!.width, `touch width next to ${identifier}`).toBeGreaterThanOrEqual(48);
+      expect(await reason.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return [box.left + 0.5, box.right - 0.5].every((x) => el.contains(document.elementFromPoint(x, box.top + box.height / 2)));
+      }), `no edge of the reason is clipped next to ${identifier}`).toBe(true);
       expect(await count.evaluate((el) => el.getBoundingClientRect().width), "the count is gone before anything else shrinks").toBeLessThan(1);
       expect((await row.boundingBox())!.height, "row stays on one line").toBeLessThanOrEqual(32);
       expect(await row.evaluate((el) => el.scrollWidth - el.clientWidth), `row overflow next to ${identifier}`).toBe(0);
