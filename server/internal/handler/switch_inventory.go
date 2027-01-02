@@ -30,7 +30,7 @@ func (e *instanceEmail) SwitchInventory(serverStates map[string]featureflags.Sta
 		}
 		user := parseUUID(id)
 		member, err := e.h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user, WorkspaceID: workspace})
-		if err != nil || member.Role != "owner" {
+		if err != nil || !canManageInstanceEmail(member) {
 			writeError(w, http.StatusForbidden, "the switch inventory requires a workspace owner")
 			return
 		}
@@ -45,7 +45,7 @@ func (e *instanceEmail) SwitchInventory(serverStates map[string]featureflags.Sta
 			writeError(w, http.StatusInternalServerError, "could not load machine switch reports")
 			return
 		}
-		operator, allowed := e.owner(r)
+		_, allowed := e.owner(r)
 		evalCtx := featureflag.WithEvalContext(ctx, featureflag.EvalContext{WorkspaceID: uuidToString(workspace), UserID: id})
 		now := time.Now()
 		read := func(item featureflags.Switch) featureflags.State {
@@ -69,7 +69,7 @@ func (e *instanceEmail) SwitchInventory(serverStates map[string]featureflags.Sta
 			}
 			return featureflags.BooleanState(e.h.FeatureFlags.IsEnabled(evalCtx, item.Key, false))
 		}
-		writeJSON(w, http.StatusOK, featureflags.ProjectSwitches(featureflags.SwitchRegistry(), allowed && operator.Role == "owner", read, inventoryMachineReports(runtimes, now), now))
+		writeJSON(w, http.StatusOK, featureflags.ProjectSwitches(featureflags.SwitchRegistry(), allowed, read, inventoryMachineReports(runtimes, now), now))
 	}
 }
 
