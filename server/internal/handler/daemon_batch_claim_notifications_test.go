@@ -257,6 +257,10 @@ func TestClaimTasksByRuntime_ResponsePrecedesRecoveryNotifications(t *testing.T)
 					hub.HandleWebSocket(w, r, identity)
 					return
 				}
+				if r.Method != http.MethodPost || r.URL.Path != "/api/daemon/tasks/claim" {
+					http.NotFound(w, r)
+					return
+				}
 				defer close(completed)
 				// The production logger and metrics both wrap the HTTP writer.
 				wrapped := chimw.NewWrapResponseWriter(chimw.NewWrapResponseWriter(w, r.ProtoMajor), r.ProtoMajor)
