@@ -79,7 +79,8 @@ func TestCIWatchToken(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusCreated)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"token": token, "expires_at": time.Now().Add(59 * time.Minute), "permissions": payload.Permissions,
+			"token": token, "expires_at": time.Now().Add(time.Hour + time.Minute), "permissions": payload.Permissions,
+			"repository_selection": "all",
 		})
 	}))
 	t.Cleanup(upstream.Close)
@@ -126,7 +127,7 @@ func TestCIWatchToken(t *testing.T) {
 		w := request(pat, purpose)
 		var grant daemonGitHubRepoTokenResponse
 		if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != "no-store" ||
-			json.Unmarshal(w.Body.Bytes(), &grant) != nil || grant.Token != token || grant.Owner != owner {
+			json.Unmarshal(w.Body.Bytes(), &grant) != nil || grant.Token != token || grant.Owner != owner || grant.RepositorySelection != "all" {
 			t.Fatalf("expected CI watcher grant with no-store, got HTTP %d", w.Code)
 		}
 	})

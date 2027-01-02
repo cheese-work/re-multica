@@ -307,11 +307,12 @@ def test_credential_cycle():
     from os import environ
     from subprocess import CompletedProcess
     from unittest.mock import patch
-    from watch import publish_cycle
+    from watch import preflight, publish_cycle
 
     calls = []
     reports = []
     token = "synthetic-installation-token"
+    revoke_status = 0
 
     def post(key, payload):
         reports.append(payload)
@@ -324,24 +325,42 @@ def test_credential_cycle():
             assert args[-3:] == ["--field", "purpose=ci-watch", "--yes"]
             assert "GH_TOKEN" not in options["env"]
             assert "MULTICA_TOKEN" not in options["env"]
-            return CompletedProcess(args, 0, json.dumps({"token": token}).encode(), b"")
+            return CompletedProcess(args, 0, json.dumps({"token": token, "repository_selection": "selected"}).encode(), b"")
         assert args[:4] == ["gh-test", "api", "--hostname", "github.com"]
         assert options["env"]["GH_TOKEN"] == token
         assert token not in args and "GH_TOKEN" not in environ
         if args[-1] == "installation/token":
             assert args[-3:-1] == ["--method", "DELETE"]
-            return CompletedProcess(args, 0, b"", b"")
+            return CompletedProcess(args, revoke_status, b"", b"")
         assert args[-1] == "installation/repositories?per_page=100&page=1"
         return CompletedProcess(args, 0, b'{"repositories":[],"total_count":0}', b"")
 
     with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {
         "MULTICA_CLI_PATH": "multica-test", "MULTICA_GH_PATH": "gh-test",
+        "RC1305_REQUIRED_REPOS": "fixture/private", "RC1305_PREFLIGHT_REPO": "fixture/private",
+        "RC1305_PREFLIGHT_RUN_ID": "1", "RC1305_PREFLIGHT_CHECK_ID": "2",
         "MULTICA_TOKEN": "ignore-this-token", "RC1305_WORKSPACE_ID": "00000000-0000-4000-8000-000000000000",
     }, clear=True), patch("watch.subprocess.run", side_effect=fake_run):
         path = Path(directory)
         assert publish_cycle(path / "empty.json", NOW, post) == 1
         assert len(calls) == 3 and calls[-1][-1] == "installation/token"
         assert reports[-1]["errors"] == {"cheese-work": "no repositories visible"}
+
+        revoke_status = 1
+        assert publish_cycle(path / "revoke-failed.json", NOW, post) == 1
+        assert reports[-1]["errors"] == {
+            "cheese-work": "no repositories visible", "github-token": "CI watcher token revocation failed",
+        }
+
+        revoke_status = 0
+        calls.clear()
+        try:
+            preflight()
+        except Failure as error:
+            assert str(error) == "preflight: GitHub grant must select all repositories"
+        else:
+            raise AssertionError("selected repository grant passed preflight")
+        assert len(calls) == 2 and calls[-1][-1] == "installation/token"
 
         with patch("watch.subprocess.run", side_effect=OSError("sensitive details")) as mint:
             assert publish_cycle(path / "mint-failed.json", NOW, post) == 1

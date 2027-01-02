@@ -1,6 +1,5 @@
 """Scheduled GitHub runner checks using the existing RC-1247 webhook."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -57,7 +56,9 @@ class GitHubCycle:
                  "--field", "purpose=ci-watch", "--yes"],
                 env=cli_env, capture_output=True, timeout=35, check=True,
             )
-            token = json.loads(result.stdout)["token"]
+            grant = json.loads(result.stdout)
+            token = grant["token"]
+            self.repository_selection = grant.get("repository_selection")
             if not isinstance(token, str) or not token:
                 raise ValueError("missing token")
         except (KeyError, ValueError, TypeError, OSError, subprocess.SubprocessError):
@@ -294,6 +295,10 @@ def deliver(path, state, post):
 
 
 def publish(path, now, gh, post):
+    return publish_scan(path, now, post, lambda pending: scan(gh, now, pending))
+
+
+def publish_scan(path, now, post, scan_pending):
     state = json.loads(path.read_text()) if path.exists() else {}
     if "outbox" in state:
         return deliver(path, state, post)
@@ -302,7 +307,7 @@ def publish(path, now, gh, post):
     pending = {key: row for key, row in stored.items() if key not in expired}
     # Keep recovered refusal IDs until they age out of discovery.
     resolved = {key: since for key, since in state.get("resolved", {}).items() if now - when(since) <= RECENT}
-    found, cleared, errors = scan(gh, now, pending)
+    found, cleared, errors = scan_pending(pending)
     additions = {key: row for key, row in found.items() if key not in pending and key not in resolved and key not in cleared and now - when(row["since"]) <= RETENTION}
     next_pending = {key: row for key, row in (pending | additions).items() if key not in cleared}
     causes = {row["cause"] for row in additions.values()} | {pending[key]["cause"] for key in cleared}
@@ -330,18 +335,25 @@ def publish(path, now, gh, post):
 
 
 def preflight():
+    required = set(os.environ["RC1305_REQUIRED_REPOS"].split())
+    probe = os.environ["RC1305_PREFLIGHT_REPO"]
+    run_id = int(os.environ["RC1305_PREFLIGHT_RUN_ID"])
+    check_id = int(os.environ["RC1305_PREFLIGHT_CHECK_ID"])
+    if probe not in required or min(run_id, check_id) < 1:
+        raise Failure("preflight: invalid private repository probe configuration")
     cycle = GitHubCycle()
     try:
         with cycle:
+            if cycle.repository_selection != "all":
+                raise Failure("preflight: GitHub grant must select all repositories")
             repos = api(cycle, "installation/repositories?per_page=100")
-            required = {f"{ORG}/{name}" for name in ("kg-vault", "dotfiles-agents", "cooper-studio")}
             if not required <= {repo["full_name"] for repo in repos if repo["private"]}:
                 raise Failure("preflight: private repository inventory incomplete")
-            repo = f"repos/{ORG}/kg-vault"
-            jobs = api(cycle, f"{repo}/actions/runs/52495665378/attempts/1/jobs?per_page=100")
+            repo = f"repos/{probe}"
+            jobs = api(cycle, f"{repo}/actions/runs/{run_id}/attempts/1/jobs?per_page=100")
             if not jobs:
                 raise Failure("preflight: no private jobs")
-            if not api(cycle, f"{repo}/check-runs/162404558036/annotations?per_page=100"):
+            if not api(cycle, f"{repo}/check-runs/{check_id}/annotations?per_page=100"):
                 raise Failure("preflight: no private annotations")
             api(cycle, f"{repo}/commits/{jobs[0]['head_sha']}/pulls?per_page=100")
     finally:
@@ -350,26 +362,21 @@ def preflight():
 
 
 def publish_cycle(path, now, post):
-    # Retry undelivered reports before spending a GitHub grant on a new scan.
-    state = json.loads(path.read_text()) if path.exists() else {}
-    if "outbox" in state:
-        return deliver(path, state, post)
-    cycle = GitHubCycle()
-    try:
-        with ExitStack() as cleanup:
-            try:
-                cleanup.enter_context(cycle)
-            except Failure as error:
-                message = str(error)
+    def scan_pending(pending):
+        cycle = GitHubCycle()
+        found, cleared, errors = {}, {}, {}
+        try:
+            with cycle:
+                found, cleared, errors = scan(lambda route: api(cycle, route), now, pending)
+        except Failure as error:
+            source = "github-token" if cycle.calls else ORG
+            errors[source] = str(error)
+        finally:
+            print(f"RC-1305: GitHub API calls (cycle, including revoke): {cycle.calls}")
+        return found, cleared, errors
 
-                def failed_api(_):
-                    raise Failure(message)
-
-                return publish(path, now, failed_api, post)
-            return publish(path, now, lambda route: api(cycle, route), post)
-    finally:
-        print(f"RC-1305: GitHub API calls (cycle, including revoke): {cycle.calls}")
-
+    # publish_scan delivers any outstanding report before calling scan_pending.
+    return publish_scan(path, now, post, scan_pending)
 
 def run_live(legacy_path, hook_path, state_path):
     os.umask(0o077)

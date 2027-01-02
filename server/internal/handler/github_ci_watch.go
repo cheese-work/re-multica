@@ -68,7 +68,7 @@ func (h *Handler) issueCIWatchToken(w http.ResponseWriter, r *http.Request, work
 		return
 	}
 	now := time.Now()
-	if !maps.Equal(grant.Permissions, permissions) || !grant.ExpiresAt.After(now) || grant.ExpiresAt.After(now.Add(time.Hour)) {
+	if !maps.Equal(grant.Permissions, permissions) || !grant.ExpiresAt.After(now) || grant.ExpiresAt.After(now.Add(time.Hour+2*time.Minute)) {
 		audit.result = "grant_mismatch"
 		if err := revokeGitHubInstallationToken(&http.Client{}, grant.Token); err != nil {
 			audit.result = "revocation_failed"
@@ -78,5 +78,5 @@ func (h *Handler) issueCIWatchToken(w http.ResponseWriter, r *http.Request, work
 		return
 	}
 	audit.result, audit.permissions = "issued", permissions
-	writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: true, ReadGrant: true, Token: grant.Token, Owner: owner})
+	writeJSON(w, http.StatusOK, daemonGitHubRepoTokenResponse{Managed: true, ReadGrant: true, Token: grant.Token, Owner: owner, RepositorySelection: grant.RepositorySelection})
 }

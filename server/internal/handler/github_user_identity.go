@@ -892,14 +892,15 @@ type daemonGitHubRepoTokenRequest struct {
 }
 
 type daemonGitHubRepoTokenResponse struct {
-	Managed            bool   `json:"managed"`
-	ReadGrant          bool   `json:"read_grant,omitempty"`
-	PermissionsMissing bool   `json:"permissions_missing,omitempty"`
-	Token              string `json:"token,omitempty"`
-	BotLogin           string `json:"bot_login,omitempty"`
-	BotEmail           string `json:"bot_email,omitempty"`
-	Owner              string `json:"owner,omitempty"`
-	Repo               string `json:"repo,omitempty"`
+	RepositorySelection string `json:"repository_selection,omitempty"`
+	Managed             bool   `json:"managed"`
+	ReadGrant           bool   `json:"read_grant,omitempty"`
+	PermissionsMissing  bool   `json:"permissions_missing,omitempty"`
+	Token               string `json:"token,omitempty"`
+	BotLogin            string `json:"bot_login,omitempty"`
+	BotEmail            string `json:"bot_email,omitempty"`
+	Owner               string `json:"owner,omitempty"`
+	Repo                string `json:"repo,omitempty"`
 }
 
 // parseGitHubOwnerRepo parses a GitHub HTTPS or SSH remote URL into lowercase
@@ -951,12 +952,13 @@ func createRepositoriesInstallationToken(ctx context.Context, appJWT string, ins
 // repositoriesInstallationToken is what GitHub answered for a multi-repository
 // token request.
 type repositoriesInstallationToken struct {
-	Token       string
-	ExpiresAt   time.Time
-	Permissions map[string]string
-	OwnerID     int64
-	OwnerType   string
-	Repository  string
+	RepositorySelection string
+	Token               string
+	ExpiresAt           time.Time
+	Permissions         map[string]string
+	OwnerID             int64
+	OwnerType           string
+	Repository          string
 }
 
 func requestRepositoriesInstallationToken(ctx context.Context, appJWT string, installationID int64, owner string, repos []string, permissions map[string]string) (repositoriesInstallationToken, error) {
@@ -1000,10 +1002,11 @@ func requestGitHubInstallationToken(ctx context.Context, appJWT string, installa
 		return repositoriesInstallationToken{}, fmt.Errorf("create multi-repo installation token: github status %d", res.StatusCode)
 	}
 	var payload struct {
-		Token        string            `json:"token"`
-		ExpiresAt    time.Time         `json:"expires_at"`
-		Permissions  map[string]string `json:"permissions"`
-		Repositories []struct {
+		RepositorySelection string            `json:"repository_selection"`
+		Token               string            `json:"token"`
+		ExpiresAt           time.Time         `json:"expires_at"`
+		Permissions         map[string]string `json:"permissions"`
+		Repositories        []struct {
 			Name  string `json:"name"`
 			Owner struct {
 				Login string `json:"login"`
@@ -1028,7 +1031,7 @@ func requestGitHubInstallationToken(ctx context.Context, appJWT string, installa
 				return repositoriesInstallationToken{}, errors.New("GitHub installation token owner mismatch")
 			}
 		}
-		return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions}, nil
+		return repositoriesInstallationToken{Token: payload.Token, ExpiresAt: payload.ExpiresAt, Permissions: payload.Permissions, RepositorySelection: payload.RepositorySelection}, nil
 	}
 	allowed := make(map[string]struct{}, len(repos))
 	for _, r := range repos {
