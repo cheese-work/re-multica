@@ -55,6 +55,7 @@ type Inventory struct {
 	ReadStarted time.Time
 	OpenDrafts  []PullRequest
 	Observed    map[uuid.UUID]int32
+	Archived    map[string]bool
 }
 
 type Result struct {
@@ -137,7 +138,9 @@ func (s Store) Reserve(ctx context.Context, scope Scope, ref Ref, read func(cont
 	for _, item := range pending {
 		number := inventory.Observed[item.ID]
 		if number <= 0 {
-			outstanding++
+			if !inventory.Archived[item.Repo] {
+				outstanding++
+			}
 			retryPending = retryPending || item.Ref == ref
 			continue
 		}
@@ -154,6 +157,8 @@ func (s Store) Reserve(ctx context.Context, scope Scope, ref Ref, read func(cont
 	switch {
 	case existing > 0:
 		result.ExistingPR = existing
+	case inventory.Archived[ref.Repo]:
+		refusal = ErrInventory
 	case retryPending:
 		refusal = ErrPending
 	case len(drafts)+outstanding >= limit:

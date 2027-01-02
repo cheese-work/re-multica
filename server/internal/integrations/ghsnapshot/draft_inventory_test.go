@@ -59,8 +59,7 @@ func TestOpenDraftInventory(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || len(rows) != 2 || rows[0].Number != 1 ||
-				rows[1].Number != 101 || rows[1].Head != "o:fix-101" || rows[1].Base != "main" {
+			if err != nil || len(rows) != 2 || rows[0] != 1 || rows[1] != 101 {
 				t.Fatalf("inventory = %+v, err = %v", rows, err)
 			}
 		})
