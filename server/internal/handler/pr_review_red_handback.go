@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
@@ -12,18 +11,9 @@ import (
 
 var errRecoveryStopped = errors.New("automatic recovery blocked by member Stop")
 
-// Use the last started run on the PR branch as the author agent. The review
-// step is assigned to the reviewer and is not the author of the draft.
-func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue) (bool, error) {
-	var author pgtype.UUID
-	err := h.DB.QueryRow(ctx, `SELECT agent_id FROM agent_task_queue
-		WHERE issue_id=$1 AND branch_name=$2 AND agent_id<>$3 AND started_at IS NOT NULL
-		ORDER BY started_at DESC,id DESC LIMIT 1`, issue.ID, pr.Branch, review.AgentID).Scan(&author)
-	if errors.Is(err, pgx.ErrNoRows) {
+func (h *Handler) returnRedReviewToAuthor(ctx context.Context, issue db.Issue, pr db.ListPullRequestsByIssueRow, review db.AgentTaskQueue, author pgtype.UUID) (bool, error) {
+	if !author.Valid || author == review.AgentID {
 		return false, nil
-	}
-	if err != nil {
-		return false, err
 	}
 	tx, err := h.beginWakeupWrite(ctx)
 	if err != nil {

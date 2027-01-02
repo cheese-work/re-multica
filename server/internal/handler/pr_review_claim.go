@@ -145,16 +145,20 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		result = fetchReviewClaimResult(lookupCtx, h.PRRefresh, pr)
 		cancel()
 	} else {
-		result, pending = h.lookupClaimReviewCI(pr)
+		result, pending = h.lookupClaimReviewCI(issue.ID, pr)
 	}
 	ready, err := result.ready, result.err
 	unavailable := err != nil && !errors.Is(err, ghsnapshot.ErrHeadChanged)
-	if !pending && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
-		earlyHandback := result.requiredCIFailed && result.earlyHandbackAllowed && os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+	recoveryEnabled := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
+	// An expired StartTask grant can discover red CI before attribution has
+	// run. Retry in the batch without falling back to a different recipient.
+	recheckAuthor := starting && recoveryEnabled && result.requiredCIFailed && result.earlyHandbackAllowed && !input.Notified
+	if !pending && !recheckAuthor && !errors.Is(err, ghsnapshot.ErrHeadChanged) && !ready && !input.Notified {
+		earlyHandback := result.author.Valid && recoveryEnabled
 		stopped := false
 		if earlyHandback {
 			var handbackErr error
-			input.Notified, handbackErr = h.returnRedReviewToAuthor(ctx, issue, pr, *task)
+			input.Notified, handbackErr = h.returnRedReviewToAuthor(ctx, issue, pr, *task, result.author)
 			stopped = errors.Is(handbackErr, errRecoveryStopped)
 			if handbackErr != nil && !stopped {
 				return h.rejectClaimSourceLoad(ctx, task, handbackErr, "red CI hand-back", uuidToString(issue.ID))
@@ -179,7 +183,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 		// or releases its reservation.
 	}
 	delay := time.Minute
-	if pending {
+	if pending || recheckAuthor {
 		delay = reviewClaimLookupRetry
 	} else if input.Notified {
 		delay = 10 * time.Minute
@@ -214,7 +218,7 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 			"task_id", uuidToString(task.ID), "pr_id", uuidToString(pr.ID), "head_sha", pr.HeadSha)
 	}
 	if requeued && pending {
-		h.wakeWhenReviewCIKnown(reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}, task.ID)
+		h.wakeWhenReviewCIKnown(reviewClaimLookupKey{issueID: issue.ID, prID: pr.ID, head: pr.HeadSha}, task.ID)
 	}
 	if requeued && !input.Delayed {
 		obsmetrics.ReviewCI.WithLabelValues("delayed").Inc()
@@ -223,8 +227,9 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 }
 
 type reviewClaimLookupKey struct {
-	prID pgtype.UUID
-	head string
+	issueID pgtype.UUID
+	prID    pgtype.UUID
+	head    string
 }
 
 type reviewClaimResult struct {
@@ -233,6 +238,7 @@ type reviewClaimResult struct {
 	ready                bool
 	requiredCIFailed     bool
 	earlyHandbackAllowed bool
+	author               pgtype.UUID
 	err                  error
 }
 
@@ -245,7 +251,7 @@ type reviewClaimLookups struct {
 
 // A changed PR snapshot invalidates the last live result for this head so an
 // observed CI change cannot reuse a previous green result.
-func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewClaimResult, bool) {
+func (h *Handler) lookupClaimReviewCI(issueID pgtype.UUID, pr db.ListPullRequestsByIssueRow) (reviewClaimResult, bool) {
 	lookups := h.reviewClaimLookups
 	if lookups == nil {
 		return reviewClaimResult{err: errors.New("review CI lookup is not configured")}, false
@@ -259,7 +265,7 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 			delete(lookups.results, key)
 		}
 	}
-	key := reviewClaimLookupKey{prID: pr.ID, head: pr.HeadSha}
+	key := reviewClaimLookupKey{issueID: issueID, prID: pr.ID, head: pr.HeadSha}
 	if result, ok := lookups.results[key]; ok {
 		if result.expiresAt.IsZero() {
 			return reviewClaimResult{}, true
@@ -277,10 +283,26 @@ func (h *Handler) lookupClaimReviewCI(pr db.ListPullRequestsByIssueRow) (reviewC
 	lookups.results[key] = reviewClaimResult{}
 	lookups.active++
 	refresh := h.PRRefresh
+	recoverEnabled := os.Getenv("MULTICA_FLOW_RECOVERY") == "enabled"
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), reviewClaimLookupTimeout)
 		defer cancel()
 		result := fetchReviewClaimResult(ctx, refresh, pr)
+		if recoverEnabled && result.err == nil && result.requiredCIFailed && result.earlyHandbackAllowed {
+			author, err := h.draftCIHeadAuthor(ctx, issueID, db.GithubPullRequest{
+				WorkspaceID: pr.WorkspaceID, InstallationID: pr.InstallationID,
+				RepoOwner: pr.RepoOwner, RepoName: pr.RepoName,
+				HeadSha: pr.HeadSha, AuthorLogin: pr.AuthorLogin,
+			})
+			if err != nil {
+				// CI is still known to be red. Keep the ordinary timeout path.
+				slog.Warn("red CI hand-back author lookup failed", "pr_id", uuidToString(pr.ID), "error", err)
+			} else {
+				result.author = author
+			}
+			// A slow attribution lookup must not consume the result's lifetime.
+			result.expiresAt = time.Now().Add(reviewClaimResultTTL)
+		}
 		lookups.mu.Lock()
 		lookups.active--
 		lookups.results[key] = result
