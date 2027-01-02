@@ -103,7 +103,7 @@ const readyFields = `number isDraft state headRefOid baseRefOid headRefName base
  head:commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}`
 
 const readyQuery = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
- nameWithOwner pullRequest(number:$n){` + readyFields + `}}}`
+ nameWithOwner defaultBranchRef{name} pullRequest(number:$n){` + readyFields + `}}}`
 
 var errReadyCI = errors.New("Multica requires green CI on the current head")
 
@@ -170,17 +170,15 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return fmt.Errorf("Multica could not identify the pull request to check. Use %s", readyCommand)
 	}
 	owner, name, _ := strings.Cut(repo, "/")
-	if strings.EqualFold(owner, "tevo-studio") && !strings.EqualFold(name, "fc001-ai-video") {
-		return errors.New("a human must mark this tevo-studio pull request ready in GitHub")
-	}
 	raw, err := read([]string{"api", "graphql", "--hostname", "github.com", "-f", "query=" + readyQuery,
 		"-f", "owner=" + owner, "-f", "name=" + name, "-F", "n=" + strconv.Itoa(number)})
 	var response struct {
 		Errors []json.RawMessage
 		Data   struct {
 			Repository struct {
-				NameWithOwner string
-				PullRequest   readyPR
+				NameWithOwner    string
+				DefaultBranchRef struct{ Name string }
+				PullRequest      readyPR
 			}
 		}
 	}
@@ -190,6 +188,17 @@ func checkGHReadyWithPolicy(args []string, getenv func(string) string, read func
 		return errors.New("Multica could not read readiness evidence from GitHub")
 	}
 	pr := result.PullRequest
+	if pr.HeadRefName == "" || pr.BaseRefName == "" {
+		return errors.New("Multica could not read pull request branches from GitHub")
+	}
+	if strings.HasPrefix(pr.HeadRefName, "release/") {
+		if result.DefaultBranchRef.Name == "" {
+			return errors.New("Multica could not read the default branch from GitHub")
+		}
+		if pr.BaseRefName == result.DefaultBranchRef.Name {
+			return errors.New("a human must mark a release pull request ready in GitHub")
+		}
+	}
 	err = pr.readiness()
 	if err == errReadyCI && len(pr.Head.Nodes) == 1 &&
 		pr.Head.Nodes[0].Commit.OID == pr.HeadRefOid && pr.Head.Nodes[0].Commit.StatusCheckRollup.State == "FAILURE" &&
