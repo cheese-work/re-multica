@@ -599,26 +599,55 @@ func TestRuntimeQueueWaitKnownReasonsOnSharedMachine(t *testing.T) {
 	}
 }
 
-func TestRuntimeWatchdogRecoversOnlyTheAgentWhoseRunsCleared(t *testing.T) {
+func TestRuntimeWatchdogGroupsDeliveryUntilLastAgentClears(t *testing.T) {
 	f := newFallbackFixture(t, false)
+	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-machine"}'
+		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
 	f.setOnline(0, false)
+	f.setOnline(1, false)
 	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
-	second := f.fx.Agent(t, "second agent", f.runtimes[0])
-	f.fx.Task(t, second, testutil.Cols{"runtime_id": f.runtimes[0], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
-	f.watchdog(2)
+	f.watchdog(1)
+	var notice string
+	if err := f.pool.QueryRow(t.Context(), `SELECT id FROM inbox_item WHERE workspace_id=$1
+		AND details->>'runtime_stall'='queue/stalled' AND NOT read`, f.fx.WorkspaceID).Scan(&notice); err != nil {
+		t.Fatal(err)
+	}
+	f.exec("UPDATE inbox_item SET read=true WHERE id=$1", notice)
+
+	secondAgent := f.fx.Agent(t, "second agent", f.runtimes[1])
+	second := f.fx.Task(t, secondAgent, testutil.Cols{
+		"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute),
+	})
+	f.watchdog(1)
+	if unread := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND NOT read`, f.fx.WorkspaceID); unread != 0 {
+		t.Fatalf("joining an existing notice marked %d notices unread", unread)
+	}
+	if incidents := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1`, f.fx.WorkspaceID); incidents != 2 {
+		t.Fatalf("agent incidents = %d, want 2", incidents)
+	}
+
 	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id=$2
+		AND title='Machine queue is stalled' AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("recovering the first agent must leave the machine notice stalled")
+	}
+	if n := f.fx.Count(t, `SELECT count(*) FROM agent_queue_stall WHERE workspace_id=$1 AND agent_id=$2`, f.fx.WorkspaceID, secondAgent); n != 1 {
+		t.Fatal("recovering the first agent must leave the second incident open")
+	}
+
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", second, f.now)
+	f.watchdog(1)
+	f.watchdog(1)
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id=$2 AND read
+		AND title='Machine queue stall cleared' AND details->>'runtime_stall'='queue/recovered'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("recovering the last agent must clear the original machine notice")
+	}
+
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
 	f.watchdog(2)
-	for _, tc := range []struct {
-		title, phase string
-		snapshot     bool
-	}{
-		{"fallback-agent's queue stall cleared", "queue/recovered", false},
-		{"second agent's queue is stalled", "queue/stalled", true},
-	} {
-		if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND title=$2
-			AND details->>'runtime_stall'=$3 AND (details ? 'machine_queue_wait')=$4`,
-			f.fx.WorkspaceID, tc.title, tc.phase, tc.snapshot); n != 1 {
-			t.Fatalf("notices matching %q = %d, want 1", tc.title, n)
-		}
+	if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND id<>$2 AND NOT read
+		AND details->>'runtime_stall'='queue/stalled'`, f.fx.WorkspaceID, notice); n != 1 {
+		t.Fatal("a new machine incident must create a new unread notice")
 	}
 }

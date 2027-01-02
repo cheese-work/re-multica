@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -115,14 +116,19 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 		if err != nil {
 			return err
 		}
+		// Register everybody waiting on the machine before resolving any member.
 		for _, change := range changes {
 			if change.CTransition == "action" {
-				err = s.deliverQueueAction(ctx, q, &pending, change, actionStats[change.AgentID])
-			} else {
-				err = recoverQueueNotice(ctx, q, &pending, change)
+				if err := s.deliverQueueAction(ctx, q, &pending, change, actionStats[change.AgentID]); err != nil {
+					return err
+				}
 			}
-			if err != nil {
-				return err
+		}
+		for _, change := range changes {
+			if change.CTransition != "action" {
+				if err := recoverQueueNotice(ctx, q, &pending, change); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -141,7 +147,7 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 		"runtime_stall": "queue/stalled", "agent_id": util.UUIDToString(change.AgentID),
 		"incident_id": util.UUIDToString(change.IncidentID), "runtime_id": util.UUIDToString(change.RuntimeID),
 	}
-	wait, err := s.queueActionMachineFacts(ctx, q, change)
+	wait, machineKey, err := s.queueActionMachineFacts(ctx, q, change)
 	if err != nil {
 		return err
 	}
@@ -190,6 +196,41 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 			return err
 		}
 	}
+	if machineKey != "" && change.IncidentID.Valid {
+		const stalled = "queue/stalled"
+		memberKey := "queue_member_" + util.UUIDToString(change.IncidentID)
+		display, err := json.Marshal(map[string]string{
+			"runtime_id": detail["runtime_id"], "machine_queue_wait": detail["machine_queue_wait"],
+		})
+		if err != nil {
+			return err
+		}
+		if wait != nil && wait.Oldest != nil && wait.Waiting > queue.QueuedCount {
+			body.String = fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
+				action, wait.Waiting, wait.Oldest.UTC().Format(time.RFC3339))
+		}
+		rows, err := q.UpdateMachineQueueNotice(ctx, db.UpdateMachineQueueNoticeParams{
+			WorkspaceID: change.WorkspaceID, RecipientID: change.RuntimeOwnerID,
+			MachineKey: machineKey, MemberKey: memberKey, Phase: stalled,
+			DisplayDetails: display, StalledBody: body.String,
+		})
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			if rows[0].Reopened {
+				publishQueueNoticeChange(pending, protocol.EventInboxUnread, change.WorkspaceID, rows[0].ID, change.RuntimeOwnerID)
+			}
+			return nil
+		}
+		title = "Machine queue is stalled"
+		detail["machine_queue_key"] = machineKey
+		detail[memberKey] = stalled
+		details, err = json.Marshal(detail)
+		if err != nil {
+			return err
+		}
+	}
 	_, _, err = inbox.Deliver(ctx, q, pending, inbox.Notification{Params: db.CreateInboxItemParams{
 		ID: dbid.NewV7(), WorkspaceID: change.WorkspaceID, RecipientType: string(publicapiv1.ActorMember),
 		RecipientID: change.RuntimeOwnerID, Type: inbox.TypeRuntimeQueueNotice, Severity: "attention",
@@ -198,10 +239,10 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 	return err
 }
 
-func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, error) {
+func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, string, error) {
 	runtimes, err := q.ListAgentRuntimes(ctx, change.WorkspaceID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var key string
 	for _, rt := range runtimes {
@@ -210,13 +251,18 @@ func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries
 			break
 		}
 	}
+	if key == "" {
+		return nil, "", nil
+	}
+	// Keep the host identifier out of the inbox payload.
+	machineKey := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 	var machine []db.AgentRuntime
 	for _, rt := range runtimes {
 		if runtimeQueueMachineKey(rt) != key {
 			continue
 		}
 		if !RuntimeAllowsUser(rt, change.RuntimeOwnerID) {
-			return nil, nil
+			return nil, machineKey, nil
 		}
 		machine = append(machine, rt)
 	}
@@ -226,10 +272,24 @@ func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries
 		}
 		return s.ReadRuntimeQueueReport(ctx, rt)
 	})
-	return waits[change.RuntimeID], err
+	return waits[change.RuntimeID], machineKey, err
 }
 
 func recoverQueueNotice(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow) error {
+	if change.IncidentID.Valid {
+		rows, err := q.UpdateMachineQueueNotice(ctx, db.UpdateMachineQueueNoticeParams{
+			WorkspaceID: change.WorkspaceID, MemberKey: "queue_member_" + util.UUIDToString(change.IncidentID),
+			Phase: "queue/" + change.CTransition, DisplayDetails: []byte("{}"),
+		})
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if row.Settled {
+				publishQueueNoticeChange(pending, protocol.EventInboxRead, change.WorkspaceID, row.ID, row.RecipientID)
+			}
+		}
+	}
 	title, body := change.AgentName+"'s queue stall cleared", "No eligible run has been waiting for 10 minutes."
 	if change.CTransition == "action_done" {
 		title, body = change.AgentName+"'s runtime is ready", "Queued runs are still waiting to start."
