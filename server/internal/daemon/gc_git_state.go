@@ -679,14 +679,24 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 		if !snapshot.fetch(ctx, len(head)) {
 			return pass.record(dir, checkoutStateUnknown, snapshot.fetchFailure)
 		}
+		// The snapshot holds the full history of every advertised tip. Without a
+		// URL, reading it cannot download anything else. Local refs are no proof
+		// here: a required commit that is missing counts as unpublished.
 		fetched := func(input string, args ...string) (string, error) {
-			return snapshot.run(ctx, filepath.Join(repo.CommonDir, "objects"), input, args...)
+			return gcOriginProbe{dir: snapshot.dir}.git(ctx, input, args...)
 		}
 		tips, _, err := splitOriginCommitTips(fetched, snapshot.advertised)
 		if err != nil {
 			return pass.record(dir, checkoutStateUnknown, "fetched refs unreadable")
 		}
-		state = prove(fetched, tips)
+		_, absent, err := splitOriginCommitTips(fetched, required)
+		if err != nil {
+			return pass.record(dir, checkoutStateUnknown, "fetched history unreadable")
+		}
+		state = checkoutStateUnpushed
+		if len(absent) == 0 {
+			state = checkoutHistoryReachability(fetched, required, tips)
+		}
 	}
 	switch state {
 	case checkoutStateUnknown:
