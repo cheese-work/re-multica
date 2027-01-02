@@ -200,10 +200,13 @@ it("links unique issue references in prose and inline code, skipping fenced code
   const content = [
     "See 11111111, `499f152f`, 22222222, deadbeef, abcdef99, and f2222222.",
     "",
-    "[11111111](/existing) https://example.com/11111111",
+    "See 11111111-1111-4111-8111-111111111111, `11111111-1111-4111-8111-111111111111`.",
+    "Also 11111111-1111-4111, `11111111-1111-4111`, 11111111-ffff, and 22222222-000.",
+    "",
+    "[11111111-1111-4111](/existing) https://example.com/11111111-1111-4111",
     "",
     "```text",
-    "11111111",
+    "11111111-1111-4111",
     "```",
   ].join("\n");
   const resolveReference = createIssueReferenceResolver([
@@ -211,7 +214,7 @@ it("links unique issue references in prose and inline code, skipping fenced code
     { id: "f1111111-0000", sha256: "499f152fabc", kind: "file", label: "release-plan.md", href: "/api/attachments/f1111111-0000/download" },
     { id: "f2222222-0000", sha256: "499f152fabc", kind: "file", label: "old-plan.md", href: "/api/attachments/f2222222-0000/download" },
     { id: "22222222-0000", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-0000" },
-    { id: "22222222-1111", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-1111" },
+    { id: "22222222-0001", kind: "comment", href: "/acme/issues/MUL-7#comment-22222222-0001" },
     { id: "abcdef99-0000", kind: "run", href: "/acme/issues/MUL-7#comment-abcdef99-0000" },
   ]);
   const { container } = renderWithI18n(
@@ -219,13 +222,20 @@ it("links unique issue references in prose and inline code, skipping fenced code
       <RichContent content={content} resolveReference={resolveReference} />
     </NavigationProvider>,
   );
-  expect(Array.from(container.querySelectorAll("a[data-issue-reference]"), (link) => link.textContent))
-    .toEqual(["Ada · Earlier comment", "release-plan.md", "abcdef99", "old-plan.md"]);
+  const chips = Array.from(container.querySelectorAll("a[data-issue-reference]"));
+  expect(chips.map((link) => link.textContent)).toEqual([
+    "Ada · Earlier comment", "release-plan.md", "abcdef99", "old-plan.md",
+    ...Array<string>(4).fill("Ada · Earlier comment"),
+  ]);
+  expect(chips.slice(4).map((link) => link.getAttribute("href"))).toEqual(
+    Array<string>(4).fill("/acme/issues/MUL-7#comment-11111111-1111-4111-8111-111111111111"),
+  );
+  expect(container).toHaveTextContent("11111111-ffff, and 22222222-000.");
   expect(screen.getByRole("link", { name: "release-plan.md" })).toHaveAttribute("href", "/api/attachments/f1111111-0000/download");
   expect(screen.getByRole("link", { name: "old-plan.md" })).toHaveAttribute("href", "/api/attachments/f2222222-0000/download");
-  expect(container.querySelector("pre")).toHaveTextContent("11111111");
-  expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111");
-  expect(container.querySelector('a[href="https://example.com/11111111"]')).toBeInTheDocument();
+  expect(container.querySelector("pre")).toHaveTextContent("11111111-1111-4111");
+  expect(container.querySelector('a[href="/existing"]')).toHaveTextContent("11111111-1111-4111");
+  expect(container.querySelector('a[href="https://example.com/11111111-1111-4111"]')).toBeInTheDocument();
 });
 
 it("keeps legacy uploads addressable by ID and rejects digest collisions with comments", () => {
@@ -241,6 +251,7 @@ it("keeps legacy uploads addressable by ID and rejects digest collisions with co
   ]);
   expect(resolveWithComment("499f152f")).toBeUndefined();
   expect(resolveWithComment("499f152f0")?.href).toBe("/legacy");
+  expect(resolveWithComment("499f152f-0")).toBeUndefined();
 });
 
 it("preserves a highlighted code selection when issue references refresh", () => {

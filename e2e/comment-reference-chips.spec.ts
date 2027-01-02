@@ -48,8 +48,7 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
       "INSERT INTO task_message (task_id, seq, type, content) VALUES ($1, 1, 'text', $2)",
       [finishedRunId, runMessage],
     );
-    const runPrefix = finishedRunId.replaceAll("-", "").slice(0, 20);
-    const commentPrefix = target.id.replaceAll("-", "").slice(0, 20);
+    const runPrefix = finishedRunId.slice(0, 18);
     const notes = "# Release plan\n\nProof from a newly uploaded file.";
     const sha256 = createHash("sha256").update(notes).digest("hex");
     const filePrefix = sha256.slice(0, 8);
@@ -70,7 +69,7 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
     const olderId = await uploadAttachment("older-plan.md");
     const newestId = await uploadAttachment("release-plan.md");
     expect(newestId).not.toBe(olderId);
-    await api.createComment(issue.id, `Comment: ${commentPrefix}. File: \`${filePrefix}\`. Run: ${runPrefix}.\n\nNo match: deadbeef.`);
+    await api.createComment(issue.id, `Comment: ${target.id}. File: \`${filePrefix}\`. Run: ${runPrefix}.\n\nNo match: deadbeef.`);
     const issueURL = `/${slug}/issues/${issue.identifier}`;
     await page.goto(issueURL);
     const commentChip = page.getByRole("link", { name: "E2E User · Open this earlier comment.", exact: true });
