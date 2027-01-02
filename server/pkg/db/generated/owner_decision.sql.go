@@ -46,6 +46,51 @@ func (q *Queries) CreateOwnerDecision(ctx context.Context, arg CreateOwnerDecisi
 	return err
 }
 
+const findOwnerQuestionReplay = `-- name: FindOwnerQuestionReplay :one
+WITH latest AS (
+    SELECT card.id, card.question_answer_comment_id, card.deleted_at
+    FROM comment card
+    WHERE card.workspace_id = $1 AND card.issue_id = $2
+      AND card.question_answered_at IS NOT NULL
+      AND (card.question - 'prior_status' - 'released_status' - 'review_candidate') =
+          ($3::jsonb - 'prior_status' - 'released_status' - 'review_candidate')
+    ORDER BY card.question_answered_at DESC, card.id DESC
+    LIMIT 1
+)
+SELECT answer.id, answer.author_id
+FROM latest
+JOIN comment answer ON answer.id = latest.question_answer_comment_id AND answer.parent_id = latest.id
+    AND answer.workspace_id = $1 AND answer.issue_id = $2
+LEFT JOIN owner_decision decision ON decision.workspace_id = answer.workspace_id AND decision.answer_id = answer.id
+LEFT JOIN confirmed_answer confirmed ON confirmed.workspace_id = answer.workspace_id AND confirmed.source_comment_id = answer.id
+WHERE latest.deleted_at IS NULL AND answer.deleted_at IS NULL
+  AND answer.author_type = 'member' AND answer.actor_source = 'session'
+  AND answer.question_answer->'answers'->0 IS NOT NULL
+  AND lower(btrim(answer.question_answer->>'note')) IN ('shiftleft: đừng hỏi lại', 'đừng hỏi lại', 'do not ask again')
+  AND decision.revoked_at IS NULL AND (decision.expires_at IS NULL OR decision.expires_at > now())
+  AND confirmed.revoked_at IS NULL
+`
+
+type FindOwnerQuestionReplayParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	QuestionPayload []byte      `json:"question_payload"`
+}
+
+type FindOwnerQuestionReplayRow struct {
+	ID       pgtype.UUID `json:"id"`
+	AuthorID pgtype.UUID `json:"author_id"`
+}
+
+// Exact replay on the original issue, including the scope stated in the card
+// text. Select the latest answered card before checking whether it can block.
+func (q *Queries) FindOwnerQuestionReplay(ctx context.Context, arg FindOwnerQuestionReplayParams) (FindOwnerQuestionReplayRow, error) {
+	row := q.db.QueryRow(ctx, findOwnerQuestionReplay, arg.WorkspaceID, arg.IssueID, arg.QuestionPayload)
+	var i FindOwnerQuestionReplayRow
+	err := row.Scan(&i.ID, &i.AuthorID)
+	return i, err
+}
+
 const listOwnerDecisionCandidates = `-- name: ListOwnerDecisionCandidates :many
 WITH newest AS (
     SELECT DISTINCT ON (d.question_identity) d.workspace_id, d.answer_id, d.issue_id, d.owner_id, d.gate, d.scope, d.question_identity, d.created_at, d.expires_at, d.revoked_at, d.project_id

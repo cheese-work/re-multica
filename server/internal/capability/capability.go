@@ -9,6 +9,7 @@ type Capability string
 
 const (
 	WorkspaceConfigApprove Capability = "workspace.config.approve"
+	OwnerQuestionReplay    Capability = "question.replay.refuse"
 
 	WorkspaceReadFull    Capability = "workspace.read.full"
 	ProjectReadWorkspace Capability = "project.read.workspace"
@@ -126,6 +127,7 @@ var definitions = map[Capability]definition{
 	RuntimeHostMetricsRead: {"OA", false},
 
 	WorkspaceConfigApprove: {"O", false},
+	OwnerQuestionReplay:    {"O", false},
 
 	WorkspaceReadFull:    {"OAM", true},
 	ProjectReadWorkspace: {"OAM", true},

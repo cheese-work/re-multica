@@ -5,13 +5,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/agentquestion"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/transitiongate"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -102,6 +105,36 @@ func (h *Handler) ownerDecisionCandidates(r *http.Request, issue db.Issue, rawQu
 		return nil
 	}
 	return rows
+}
+
+// Refuse only a replay of the complete card. The pilot's candidate list can
+// include other unscoped decisions, so candidates alone cannot block a card.
+func (h *Handler) refuseOwnerQuestionReplay(w http.ResponseWriter, r *http.Request, issue db.Issue, question *agentquestion.Payload, raw []byte) bool {
+	if question == nil || !ownerDecisionGate(*question) || question.UIComparison != nil {
+		return false
+	}
+	answer, err := h.Queries.FindOwnerQuestionReplay(r.Context(), db.FindOwnerQuestionReplayParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, QuestionPayload: raw,
+	})
+	var author db.Member
+	if err == nil {
+		author, err = h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+			WorkspaceID: issue.WorkspaceID, UserID: answer.AuthorID,
+		})
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		slog.Warn("owner question replay lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+		writeError(w, http.StatusServiceUnavailable, "Unable to check for a prior owner decision. Retry the question.")
+		return true
+	}
+	if !capability.Can(author.Role, capability.OwnerQuestionReplay, capability.Resource{Visible: true}) {
+		return false
+	}
+	writeError(w, http.StatusUnprocessableEntity, "The workspace owner asked you to stop repeating this card. See the recorded answer on this issue at #comment-"+uuidToString(answer.ID))
+	return true
 }
 
 func logOwnerDecisionCandidates(questionID pgtype.UUID, rows []db.ListOwnerDecisionCandidatesRow) {

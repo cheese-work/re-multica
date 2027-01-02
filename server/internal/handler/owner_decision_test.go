@@ -161,3 +161,49 @@ func TestOwnerDecisionCandidateLog(t *testing.T) {
 		t.Fatal("disabled pilot emitted a decision log")
 	}
 }
+
+func TestOwnerDecisionRefusesExactReplay(t *testing.T) {
+	f := newSupplementFixture(t, "claude", "running", false)
+	dbfx.Cleanup(t, testutil.DeleteTasksWhere("issue_id = $1"), f.issueID)
+	const head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	body := func(revision string) map[string]any {
+		return map[string]any{
+			"parent_id": f.triggerID,
+			"content": "Remove hold from PR #42 in example/project at " + revision +
+				" against cccccccccccccccccccccccccccccccccccccccc after independent review and green CI.",
+			"question": map[string]any{
+				"gate": "product", "decision_kind": "risk", "holds_step": "in_review",
+				"questions": []map[string]any{{
+					"id": "approve_hold", "title": "May we remove the hold on PR #42?",
+					"options": []map[string]any{
+						{"id": "approve", "label": "Remove the hold after review and CI pass", "description": "Merge the named revision.", "weak_point": "The new behavior has limited usage data.", "recommended": true},
+						{"id": "hold", "label": "Keep the hold", "description": "Keep the PR on hold.", "weak_point": "Delays the fixes."},
+					},
+				}},
+			},
+		}
+	}
+	card := postAgentComment(t, f.issueID, f.agentID, f.taskID, body(head))
+	req := newRequest(http.MethodPost, "/api/comments/"+card.ID+"/question-answer", map[string]any{
+		"answers": []map[string]any{{"question_id": "approve_hold", "option_ids": []string{"approve"}}},
+		"note":    "shiftleft: đừng hỏi lại",
+	})
+	req = req.WithContext(middleware.WithLoginSession(req.Context()))
+	testutil.Call(t, testHandler.AnswerCommentQuestion, withURLParam(req, "commentId", card.ID)).Want(http.StatusCreated)
+	var answerID string
+	dbfx.QueryRow(t, `SELECT question_answer_comment_id FROM comment WHERE id = $1`, card.ID).Scan(&answerID)
+
+	statusBefore := issueStatusOf(t, f.issueID)
+	replay := agentRequest(http.MethodPost, "/api/issues/"+f.issueID+"/comments", body(head), f.agentID, f.taskID)
+	var refusal struct{ Error string }
+	testutil.Call(t, testHandler.CreateComment, withURLParam(replay, "id", f.issueID)).Want(http.StatusUnprocessableEntity).JSON(&refusal)
+	if !strings.Contains(refusal.Error, "#comment-"+answerID) {
+		t.Fatalf("refusal lacks source answer %s: %s", answerID, refusal.Error)
+	}
+	var cards int
+	dbfx.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND question IS NOT NULL`, f.issueID).Scan(&cards)
+	if cards != 1 || issueStatusOf(t, f.issueID) != statusBefore {
+		t.Fatal("refusal created a card or moved the issue")
+	}
+	postAgentComment(t, f.issueID, f.agentID, f.taskID, body(strings.Repeat("a", 40)))
+}
