@@ -13,8 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // Match the existing CI incident writer's project, owner, and issue title.
@@ -62,21 +64,27 @@ func (h *Handler) mainCIInstallation(ctx context.Context, installationID int64, 
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
-		return inst, project, err
+		if err != nil || project.ArchivedAt.Valid {
+			return db.GithubInstallation{}, db.Project{}, err
+		}
+		member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return db.GithubInstallation{}, db.Project{}, nil
+		}
+		if err != nil {
+			return db.GithubInstallation{}, db.Project{}, err
+		}
+		if !capability.Can(member.Role, capability.RepositoryManage, capability.Resource{Visible: true}) {
+			return db.GithubInstallation{}, db.Project{}, nil
+		}
+		return inst, project, nil
 	}
 	return db.GithubInstallation{}, db.Project{}, nil
 }
 
 func (h *Handler) reconcileMainCIIncident(ctx context.Context, event mainCIWebhook) error {
 	inst, project, err := h.mainCIInstallation(ctx, event.Installation.ID, parseUUID(mainCIProject))
-	if err != nil || !project.ID.Valid || project.ArchivedAt.Valid {
-		return err
-	}
-	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && member.Role != "owner" && member.Role != "admin") {
-		return nil
-	}
-	if err != nil {
+	if err != nil || !project.ID.Valid {
 		return err
 	}
 	github := newMainCIGitHub(h.PRRefresh.Client(), inst.InstallationID)
@@ -190,7 +198,7 @@ func (h *Handler) openMainCIIncident(ctx context.Context, github mainCIGitHub, p
 		result, err := h.IssueService.Create(ctx, service.IssueCreateParams{
 			WorkspaceID: project.WorkspaceID, ProjectID: project.ID, Title: mainCIIssueTitle(failure.fingerprint),
 			Description: pgtype.Text{String: description.String(), Valid: true},
-			Status:      "todo", Priority: "urgent", CreatorType: "member", CreatorID: creator,
+			Status:      "todo", Priority: "urgent", CreatorType: string(publicapiv1.ActorMember), CreatorID: creator,
 			AssigneeType: pgtype.Text{String: "agent", Valid: assignee.Valid}, AssigneeID: assignee,
 		}, service.IssueCreateOpts{
 			SuppressRun: true,

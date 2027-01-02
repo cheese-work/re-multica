@@ -62,6 +62,14 @@ func TestMainCIIncidentReplay(t *testing.T) {
 			"connected_by_id": testUserID,
 		})
 	}
+	memberID := fixture.Member(t, ws, testUserID, "member")
+	_, denied, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
+	if err != nil || denied.ID.Valid {
+		t.Fatalf("installation connected by a regular member was allowed: %v", err)
+	}
+	if _, err := testHandler.Queries.UpdateMemberRole(t.Context(), db.UpdateMemberRoleParams{ID: parseUUID(memberID), Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
 	installation, target, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
 	if err != nil || installation.WorkspaceID != project.WorkspaceID || target.ID != project.ID {
 		t.Fatalf("shared installation did not select the repair project: %v", err)
