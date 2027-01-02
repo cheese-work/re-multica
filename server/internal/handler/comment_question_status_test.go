@@ -477,6 +477,7 @@ func TestPreviewRejectionSurvivesOtherQuestionClosures(t *testing.T) {
 			preview := exportQuestionBody(f.triggerID)
 			preview["question"].(map[string]any)["decision_kind"] = "gate2_preview"
 			preview["question"].(map[string]any)["concept_decision_url"] = "https://example.test/issues/design#owner"
+			addNewPageComparison(t, preview, f.issueID, f.agentID)
 			card := postAgentComment(t, f.issueID, f.agentID, f.taskID, preview)
 			concept := exportQuestionBody(f.triggerID)
 			concept["question"].(map[string]any)["decision_kind"] = "gate1_design"
