@@ -14,6 +14,18 @@ import (
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
+func TestPATMissingIdentityRefusesCancellation(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "PAT missing identity", []byte("[]"))
+	run := createAutopilotRunOnlyTask(t, agentID)
+	req := cancelWithPAT(cancelTaskByUserRequest(t, testUserID, run), "")
+	var response struct{ Code string }
+	testutil.Call(t, testHandler.CancelTaskByUser, req).Want(http.StatusForbidden).JSON(&response)
+	if response.Code != "pat_cancel_identity_required" {
+		t.Fatalf("refusal code=%q, want pat_cancel_identity_required", response.Code)
+	}
+	wantRunStatus(t, "missing token identity", run, "queued")
+}
+
 func TestPATIssueCancellationRefusesWholeWrite(t *testing.T) {
 	seedTestCatalog(t)
 	for _, mode := range []string{"reassign", "leave review", "batch reassign", "delete", "batch delete"} {
@@ -247,8 +259,12 @@ func TestPATDocCancellationRefusesWholeWrite(t *testing.T) {
 				endpoint = testHandler.MoveDocFolder
 				req = withURLParam(newRequest(http.MethodPost, "/api/doc-folders/"+folder.ID+"/move", private), "id", folder.ID)
 			}
+			want := http.StatusTooManyRequests
+			if mode == "delete doc" {
+				want = http.StatusForbidden
+			}
 			token := newCancelTestPAT(t)
-			testutil.Call(t, endpoint, cancelWithPAT(req, token)).Want(http.StatusTooManyRequests)
+			testutil.Call(t, endpoint, cancelWithPAT(req, token)).Want(want)
 			if dbfx.Count(t, `SELECT count(*) FROM doc WHERE id=$1 AND visibility='workspace'`, doc.ID) != 1 {
 				t.Fatal("refusal deleted the doc or narrowed its visibility")
 			}

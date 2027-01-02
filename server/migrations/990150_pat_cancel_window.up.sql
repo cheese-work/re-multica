@@ -5,12 +5,15 @@ ALTER TABLE personal_access_token ADD COLUMN cancelled_run_times timestamptz[];
 
 CREATE FUNCTION guard_pat_run_cancellation() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    token_id uuid := NULLIF(current_setting('multica.cancel_pat_id', true), '')::uuid;
+    token_setting text := NULLIF(current_setting('multica.cancel_pat_id', true), '');
     named_chat_id uuid := NULLIF(current_setting('multica.cancel_chat_id', true), '')::uuid;
     cancelled_at timestamptz := statement_timestamp();
 BEGIN
-    IF token_id IS NULL THEN
+    IF token_setting IS NULL THEN
         RETURN NEW;
+    END IF;
+    IF token_setting = 'missing' THEN
+        RAISE EXCEPTION USING ERRCODE = 'MC003', MESSAGE = 'personal access token identity is required to cancel runs';
     END IF;
     IF (OLD.chat_session_id IS NOT NULL AND OLD.chat_session_id IS DISTINCT FROM named_chat_id)
         OR (NEW.chat_session_id IS NOT NULL AND NEW.chat_session_id IS DISTINCT FROM named_chat_id) THEN
@@ -21,7 +24,7 @@ BEGIN
         SELECT stamp FROM unnest(cancelled_run_times) AS stamp
         WHERE stamp > cancelled_at - interval '10 minutes'
     ) || cancelled_at
-    WHERE id = token_id AND NOT revoked
+    WHERE id = token_setting::uuid AND NOT revoked
       AND cardinality(ARRAY(
           SELECT stamp FROM unnest(cancelled_run_times) AS stamp
           WHERE stamp > cancelled_at - interval '10 minutes'

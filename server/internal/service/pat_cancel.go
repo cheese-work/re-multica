@@ -32,10 +32,7 @@ func SetPATCancellationCaller(ctx context.Context, qtx *db.Queries, chatID pgtyp
 		return nil
 	}
 	pat, _ := middleware.PersonalAccessTokenFromContext(ctx)
-	tokenID, err := util.ParseUUID(pat.TokenID)
-	if err != nil {
-		return ErrPATCancelIdentity
-	}
+	tokenID, _ := util.ParseUUID(pat.TokenID)
 	return qtx.SetPATRunCancellationCaller(ctx, db.SetPATRunCancellationCallerParams{
 		TokenID: tokenID, ChatID: chatID,
 	})
@@ -49,10 +46,9 @@ func PATCancellationRefusal(err error) error {
 			return ErrPATCancelChat
 		case "MC002":
 			return ErrPATCancelLimit
+		case "MC003":
+			return ErrPATCancelIdentity
 		}
-	}
-	if errors.Is(err, ErrPATCancelIdentity) {
-		return ErrPATCancelIdentity
 	}
 	return nil
 }

@@ -225,7 +225,7 @@ func (q *Queries) RevokePersonalAccessToken(ctx context.Context, arg RevokePerso
 }
 
 const setPATRunCancellationCaller = `-- name: SetPATRunCancellationCaller :exec
-SELECT set_config('multica.cancel_pat_id', $1::uuid::text, true),
+SELECT set_config('multica.cancel_pat_id', COALESCE($1::uuid::text, 'missing'), true),
        set_config('multica.cancel_chat_id', COALESCE($2::uuid::text, ''), true)
 `
 

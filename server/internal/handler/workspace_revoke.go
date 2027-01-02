@@ -482,7 +482,9 @@ func (h *Handler) revokeMember(ctx context.Context, workspaceID, userID, memberI
 	if h.ConnectedApps != nil {
 		h.ConnectedApps.RequestsCancelled(ctx, cancelledAppRequests...)
 	}
-	h.TaskService.PublishCancelledDocTasks(ctx, cancelledDocTasks)
+	if len(cancelledDocTasks) > 0 {
+		h.TaskService.PublishCancelledDocTasks(ctx, cancelledDocTasks)
+	}
 
 	return result, nil
 }

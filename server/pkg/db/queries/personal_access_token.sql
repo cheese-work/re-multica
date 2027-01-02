@@ -61,5 +61,5 @@ WHERE personal_access_token.user_id = sqlc.arg(owner_id)
 RETURNING token_hash;
 
 -- name: SetPATRunCancellationCaller :exec
-SELECT set_config('multica.cancel_pat_id', sqlc.arg(token_id)::uuid::text, true),
+SELECT set_config('multica.cancel_pat_id', COALESCE(sqlc.narg(token_id)::uuid::text, 'missing'), true),
        set_config('multica.cancel_chat_id', COALESCE(sqlc.narg(chat_id)::uuid::text, ''), true);
