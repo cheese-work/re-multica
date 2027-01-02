@@ -2,7 +2,9 @@ package handler
 
 import (
 	"crypto/ecdh"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -22,20 +24,46 @@ type browserPushConfig struct {
 	client                   webpush.HTTPClient
 }
 
+// A configured path counts as an attempt to enable push even if the file
+// cannot be read. The caller validates the pair and logs a single warning.
+func browserPushSetting(name string) (value string, configured bool) {
+	if value := os.Getenv(name); value != "" {
+		return value, true
+	}
+	path := os.Getenv(name + "_FILE")
+	if path == "" {
+		return "", false
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", true
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", true
+	}
+	value = strings.TrimSuffix(string(data), "\n")
+	return strings.TrimSuffix(value, "\r"), true
+}
+
 func loadBrowserPush() *browserPushConfig {
-	private, contact := os.Getenv("WEB_PUSH_PRIVATE_KEY"), os.Getenv("WEB_PUSH_CONTACT")
-	if private == "" && contact == "" {
+	private, privateConfigured := browserPushSetting("WEB_PUSH_PRIVATE_KEY")
+	contact, contactConfigured := browserPushSetting("WEB_PUSH_CONTACT")
+	if !privateConfigured && !contactConfigured {
 		return nil
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(private)
 	key, keyErr := ecdh.P256().NewPrivateKey(raw)
 	address, mailErr := mail.ParseAddress(contact)
 	if err != nil || keyErr != nil || mailErr != nil || address.Address != contact {
-		slog.Warn("browser push disabled: check WEB_PUSH_PRIVATE_KEY and WEB_PUSH_CONTACT")
+		slog.Warn("browser push disabled: check WEB_PUSH_PRIVATE_KEY and WEB_PUSH_CONTACT or their _FILE settings")
 		return nil
 	}
+	public := key.PublicKey().Bytes()
+	fingerprint := sha256.Sum256(public)
+	slog.Info("browser push enabled", "public_key_fingerprint", hex.EncodeToString(fingerprint[:8]))
 	return &browserPushConfig{
-		public:  base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()),
+		public:  base64.RawURLEncoding.EncodeToString(public),
 		private: private,
 		contact: contact,
 		client:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},

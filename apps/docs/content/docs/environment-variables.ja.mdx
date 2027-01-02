@@ -87,6 +87,8 @@ KMS ラップ済みデータ鍵の追加、ローテーション、ロールア�
 | `WEB_PUSH_PRIVATE_KEY` | 空（無効） | ページを閉じた後も Web Push でブラウザ通知を届けるための任意の raw base64url エンコード P-256 EC 秘密鍵（API 専用）。サーバーが公開鍵を導出します。同一デプロイの全 API レプリカで同じ鍵を使い、独立したデプロイごとに別の鍵を生成してください。詳細は[ブラウザ通知](https://github.com/multica-ai/multica/blob/main/SELF_HOSTING_ADVANCED.md#browser-notifications)を参照してください |
 | `WEB_PUSH_CONTACT` | 空（無効） | `WEB_PUSH_PRIVATE_KEY` と対になる監視対象の管理者メールアドレス（`mailto:` なしのアドレスのみ）。両方が有効でない場合、ブラウザプッシュは無効のままオンライン通知のみ動作します |
 
+各設定は `WEB_PUSH_PRIVATE_KEY_FILE` または `WEB_PUSH_CONTACT_FILE` でファイルパスも指定できます。直接指定した値が空でない場合は、その値が優先されます。
+
 <Callout type="warning">
 `MULTICA_DAEMON_SERVER_URL` は認証なしの `/api/config` エンドポイントから返され、クライアントが読み取れます。公開設定として扱い、認証情報・トークンなどのシークレットを含めないでください。
 </Callout>
