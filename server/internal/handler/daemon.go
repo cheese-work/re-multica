@@ -3211,6 +3211,9 @@ func (h *Handler) finalizeClaimDelivery(
 		if err := requireRunProjectAccess(ctx, qtx, task, agent, response); err != nil {
 			return err
 		}
+		if err := h.requireExternalRunIsolation(ctx, qtx, task.ID, agent.WorkspaceID); err != nil {
+			return err
+		}
 		if task.PilotRuntimeID.Valid {
 			return nil
 		}
@@ -3274,6 +3277,9 @@ func (h *Handler) finalizeClaimDelivery(
 	// Authorization rejected at the delivery boundary: settle through the
 	// existing failure path so the task never reaches the daemon.
 	switch authzErr.Reason {
+	case "error_external_run_isolation_required":
+		return nil, h.failClaimedTaskBeforeLaunch(ctx, task, authzErr.Detail,
+			taskfailure.ReasonRuntimeAccessDenied, authzErr.Reason, http.StatusForbidden, authzErr.Detail), nil
 	case "capacity_spill_unavailable":
 		return nil, h.releaseUnavailableCapacitySpill(ctx, task), nil
 	case "error_task_starter_not_member":
