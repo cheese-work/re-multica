@@ -214,7 +214,7 @@ func (h *Handler) openMainCIIncident(ctx context.Context, github mainCIGitHub, p
 			if err != nil {
 				return err
 			}
-			identifier := service.IssueIdentifier(workspace.IssuePrefix, issue.Number)
+			identifier := service.IssueIdentifier(issuePrefixForWorkspace(workspace), issue.Number)
 			link := channel.IssueWebLink(cmp.Or(h.cfg.AppURL, "/"), workspace.Slug, identifier)
 			fmt.Fprintf(&description, "Continues the cancelled repair issue [%s](%s).\n", identifier, link)
 			issue = db.Issue{}

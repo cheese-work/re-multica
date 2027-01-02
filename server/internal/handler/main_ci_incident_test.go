@@ -229,12 +229,11 @@ func TestMainCIIncidentReplay(t *testing.T) {
 	deliver(afterDone)
 	assertStatus("cancelled")
 	assertIssues(2)
-	var successorID, successorDescription, prefix string
+	var successorID, successorDescription string
 	var number int
-	fixture.QueryRow(t, `SELECT issue_prefix FROM workspace WHERE id = $1`, ws).Scan(&prefix)
 	fixture.QueryRow(t, `SELECT number FROM issue WHERE id = $1`, issueID).Scan(&number)
 	fixture.QueryRow(t, `SELECT id, description FROM issue WHERE workspace_id = $1 AND status = 'todo' AND priority = 'urgent'`, ws).Scan(&successorID, &successorDescription)
-	wantLink := fmt.Sprintf("/main-ci-incident-replay/issues/%s-%d", prefix, number)
+	wantLink := fmt.Sprintf("/main-ci-incident-replay/issues/CIR-%d", number)
 	if successorID == "" || !strings.Contains(successorDescription, wantLink) {
 		t.Fatalf("missing open successor with link %q: %s", wantLink, successorDescription)
 	}
