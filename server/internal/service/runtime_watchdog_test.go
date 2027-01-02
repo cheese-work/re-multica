@@ -599,25 +599,26 @@ func TestRuntimeQueueWaitKnownReasonsOnSharedMachine(t *testing.T) {
 	}
 }
 
-func TestRuntimeWatchdogActionKeepsMachineSubjectOnRecovery(t *testing.T) {
+func TestRuntimeWatchdogRecoversOnlyTheAgentWhoseRunsCleared(t *testing.T) {
 	f := newFallbackFixture(t, false)
-	f.exec(`UPDATE agent_runtime SET runtime_mode='local', metadata='{"host_id":"shared-host"}'
-		WHERE id IN ($1,$2)`, f.runtimes[0], f.runtimes[1])
 	f.setOnline(0, false)
 	first := f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
-	second := f.fx.Agent(t, "second agent", f.runtimes[1])
-	f.fx.Task(t, second, testutil.Cols{"runtime_id": f.runtimes[1], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
-	f.watchdog(1)
-	check := func(title, phase string, hasSnapshot bool) {
-		t.Helper()
+	second := f.fx.Agent(t, "second agent", f.runtimes[0])
+	f.fx.Task(t, second, testutil.Cols{"runtime_id": f.runtimes[0], "status": "queued", "created_at": f.now.Add(-11 * time.Minute)})
+	f.watchdog(2)
+	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
+	f.watchdog(2)
+	for _, tc := range []struct {
+		title, phase string
+		snapshot     bool
+	}{
+		{"fallback-agent's queue stall cleared", "queue/recovered", false},
+		{"second agent's queue is stalled", "queue/stalled", true},
+	} {
 		if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND title=$2
-			AND details->>'runtime_stall'=$3 AND details->>'affected_agents'='fallback-agent, second agent'
-			AND (details ? 'machine_queue_wait')=$4`, f.fx.WorkspaceID, title, phase, hasSnapshot); n != 1 {
-			t.Fatalf("notices matching %q = %d, want 1", title, n)
+			AND details->>'runtime_stall'=$3 AND (details ? 'machine_queue_wait')=$4`,
+			f.fx.WorkspaceID, tc.title, tc.phase, tc.snapshot); n != 1 {
+			t.Fatalf("notices matching %q = %d, want 1", tc.title, n)
 		}
 	}
-	check("Queue stalled for fallback-agent, second agent", "queue/stalled", true)
-	f.exec("UPDATE agent_task_queue SET status='completed', completed_at=$2 WHERE id=$1", first, f.now)
-	f.watchdog(1)
-	check("Queue stall cleared for fallback-agent, second agent", "queue/recovered", false)
 }

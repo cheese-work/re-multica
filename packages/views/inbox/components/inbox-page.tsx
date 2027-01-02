@@ -196,18 +196,9 @@ function parseMachineQueueWait(raw?: string) {
   }
 }
 
-function MachineQueueNotice({ wait, agents }: {
-  wait: NonNullable<ReturnType<typeof parseMachineQueueWait>>;
-  agents?: string;
-}) {
+function MachineQueueNotice({ wait }: { wait: NonNullable<ReturnType<typeof parseMachineQueueWait>> }) {
   const format = useMachineQueueWaitText();
-  const { t } = useT("runtimes");
-  return (
-    <div className="mt-4 space-y-2 text-body leading-relaxed text-foreground">
-      <p>{format(wait)}</p>
-      {agents && <p>{t(($) => $.claim_pause.affected_agents, { agents })}</p>}
-    </div>
-  );
+  return <p className="mt-2 text-body leading-relaxed text-foreground">{format(wait)}</p>;
 }
 
 export function InboxPage() {
@@ -1916,13 +1907,12 @@ export function InboxPage() {
         <div className="mt-4 text-body leading-relaxed text-foreground">
           {t(($) => $.detail.project_owner_joined_body, { name: detailItem.details.joined_by })}
         </div>
-      ) : machineWait ? (
-        <MachineQueueNotice wait={machineWait} agents={detailItem.details?.affected_agents} />
       ) : detailItem.body ? (
         <div className="mt-4 whitespace-pre-wrap text-body leading-relaxed text-foreground">
           {detailItem.body}
         </div>
       ) : null}
+      {machineWait && <MachineQueueNotice wait={machineWait} />}
       {detailItem.type === "runtime_queue_notice" && (detailItem.details?.runtime_id || detailItem.details?.agent_id) && (
         <div className="mt-4 flex flex-wrap gap-4 text-body">
           {detailItem.details?.runtime_id && (

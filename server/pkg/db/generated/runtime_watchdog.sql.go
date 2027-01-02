@@ -65,39 +65,6 @@ func (q *Queries) AgentQueueStalled(ctx context.Context, arg AgentQueueStalledPa
 	return exists, err
 }
 
-const listQueuedAgentNamesOnRuntimes = `-- name: ListQueuedAgentNamesOnRuntimes :many
-SELECT DISTINCT a.name FROM agent_task_queue t
-JOIN agent a ON a.id = t.agent_id
-WHERE a.workspace_id = $1 AND t.runtime_id = ANY($2::uuid[])
-  AND t.status IN ('queued','dispatched') AND t.started_at IS NULL AND t.completed_at IS NULL
-ORDER BY a.name
-`
-
-type ListQueuedAgentNamesOnRuntimesParams struct {
-	WorkspaceID pgtype.UUID   `json:"workspace_id"`
-	RuntimeIds  []pgtype.UUID `json:"runtime_ids"`
-}
-
-func (q *Queries) ListQueuedAgentNamesOnRuntimes(ctx context.Context, arg ListQueuedAgentNamesOnRuntimesParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, listQueuedAgentNamesOnRuntimes, arg.WorkspaceID, arg.RuntimeIds)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []string{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		items = append(items, name)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listRuntimeQueueFacts = `-- name: ListRuntimeQueueFacts :many
 SELECT r.id AS runtime_id, waiting.total, waiting.unexplained_over_five, waiting.oldest, waiting.known_reason, waiting.mixed,
        greatest(started.at, dispatched.at)::timestamptz AS last_claim
@@ -403,25 +370,21 @@ WITH legacy_latest AS (
     ORDER BY recipient_id, created_at DESC, id DESC
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
-    title = CASE WHEN details ? 'affected_agents' THEN
-         CASE WHEN $1::text = 'queue/recovered' THEN 'Queue stall cleared for '
-              ELSE 'Runtime ready for ' END || (details->>'affected_agents')
-         ELSE $2 END,
-    body = $3,
-    details = jsonb_set(details - 'runtime_id' - 'machine_queue_wait', '{runtime_stall}', to_jsonb($1::text))
+    title = $1, body = $2,
+    details = jsonb_set(details - 'runtime_id' - 'machine_queue_wait', '{runtime_stall}', to_jsonb($3::text))
 WHERE notice.workspace_id = $4 AND notice.type = 'runtime_queue_notice'
   AND details->>'agent_id' = $5::text
   AND (details->>'runtime_stall' = 'queue/stalled'
-       OR ($1::text = 'queue/recovered' AND details->>'runtime_stall' = 'queue/action_done'))
+       OR ($3::text = 'queue/recovered' AND details->>'runtime_stall' = 'queue/action_done'))
   AND (details->>'incident_id' = $6::uuid::text
        OR notice.id IN (SELECT legacy_latest.id FROM legacy_latest))
 RETURNING notice.id, notice.recipient_id
 `
 
 type RecoverRuntimeQueueNoticeParams struct {
-	Phase       string      `json:"phase"`
 	Title       string      `json:"title"`
 	Body        pgtype.Text `json:"body"`
+	Phase       string      `json:"phase"`
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	AgentID     string      `json:"agent_id"`
 	IncidentID  pgtype.UUID `json:"incident_id"`
@@ -436,9 +399,9 @@ type RecoverRuntimeQueueNoticeRow struct {
 // identifies the old incident if recovery has not already been sent.
 func (q *Queries) RecoverRuntimeQueueNotice(ctx context.Context, arg RecoverRuntimeQueueNoticeParams) ([]RecoverRuntimeQueueNoticeRow, error) {
 	rows, err := q.db.Query(ctx, recoverRuntimeQueueNotice,
-		arg.Phase,
 		arg.Title,
 		arg.Body,
+		arg.Phase,
 		arg.WorkspaceID,
 		arg.AgentID,
 		arg.IncidentID,

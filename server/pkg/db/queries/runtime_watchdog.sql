@@ -228,11 +228,7 @@ WITH legacy_latest AS (
     ORDER BY recipient_id, created_at DESC, id DESC
 )
 UPDATE inbox_item AS notice SET read = true, severity = 'info',
-    title = CASE WHEN details ? 'affected_agents' THEN
-         CASE WHEN sqlc.arg('phase')::text = 'queue/recovered' THEN 'Queue stall cleared for '
-              ELSE 'Runtime ready for ' END || (details->>'affected_agents')
-         ELSE sqlc.arg('title') END,
-    body = sqlc.arg('body'),
+    title = sqlc.arg('title'), body = sqlc.arg('body'),
     details = jsonb_set(details - 'runtime_id' - 'machine_queue_wait', '{runtime_stall}', to_jsonb(sqlc.arg('phase')::text))
 WHERE notice.workspace_id = sqlc.arg('workspace_id') AND notice.type = 'runtime_queue_notice'
   AND details->>'agent_id' = sqlc.arg('agent_id')::text
@@ -309,10 +305,3 @@ CROSS JOIN LATERAL (
     WHERE t.runtime_id = r.id AND t.status = 'dispatched'
 ) dispatched
 WHERE r.id = ANY(sqlc.arg('runtime_ids')::uuid[]);
-
--- name: ListQueuedAgentNamesOnRuntimes :many
-SELECT DISTINCT a.name FROM agent_task_queue t
-JOIN agent a ON a.id = t.agent_id
-WHERE a.workspace_id = sqlc.arg('workspace_id') AND t.runtime_id = ANY(sqlc.arg('runtime_ids')::uuid[])
-  AND t.status IN ('queued','dispatched') AND t.started_at IS NULL AND t.completed_at IS NULL
-ORDER BY a.name;

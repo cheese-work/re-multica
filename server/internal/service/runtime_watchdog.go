@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -142,11 +141,10 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 		"runtime_stall": "queue/stalled", "agent_id": util.UUIDToString(change.AgentID),
 		"incident_id": util.UUIDToString(change.IncidentID), "runtime_id": util.UUIDToString(change.RuntimeID),
 	}
-	wait, subject, err := s.queueActionMachineFacts(ctx, q, change)
+	wait, err := s.queueActionMachineFacts(ctx, q, change)
 	if err != nil {
 		return err
 	}
-	detail["affected_agents"] = subject
 	if wait != nil {
 		snapshot, err := json.Marshal(wait)
 		if err != nil {
@@ -162,7 +160,7 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 	if change.RuntimeOffline {
 		action = fmt.Sprintf("Reconnect the machine running %q, then check its runtime page.", change.RuntimeName)
 	}
-	title := "Queue stalled for " + subject
+	title := change.AgentName + "'s queue is stalled"
 	body := pgtype.Text{String: fmt.Sprintf("%s Waiting runs: %d. Oldest queued since %s.",
 		action, queue.QueuedCount, queue.OldestQueuedAt.Time.UTC().Format(time.RFC3339)), Valid: true}
 	if queue.UnknownAuthorReviewCount > 0 {
@@ -200,10 +198,10 @@ func (s *TaskService) deliverQueueAction(ctx context.Context, q *db.Queries, pen
 	return err
 }
 
-func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, string, error) {
+func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries, change db.SyncRuntimeQueueIncidentsRow) (*RuntimeQueueWait, error) {
 	runtimes, err := q.ListAgentRuntimes(ctx, change.WorkspaceID)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	var key string
 	for _, rt := range runtimes {
@@ -213,27 +211,14 @@ func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries
 		}
 	}
 	var machine []db.AgentRuntime
-	var ids []pgtype.UUID
 	for _, rt := range runtimes {
-		if runtimeQueueMachineKey(rt) == key {
-			machine = append(machine, rt)
-			ids = append(ids, rt.ID)
+		if runtimeQueueMachineKey(rt) != key {
+			continue
 		}
-	}
-	names, err := q.ListQueuedAgentNamesOnRuntimes(ctx, db.ListQueuedAgentNamesOnRuntimesParams{
-		WorkspaceID: change.WorkspaceID, RuntimeIds: ids,
-	})
-	if err != nil {
-		return nil, "", err
-	}
-	subject := change.AgentName
-	if len(names) > 0 {
-		subject = strings.Join(names, ", ")
-	}
-	for _, rt := range machine {
 		if !RuntimeAllowsUser(rt, change.RuntimeOwnerID) {
-			return nil, subject, nil
+			return nil, nil
 		}
+		machine = append(machine, rt)
 	}
 	waits, err := RuntimeQueueWaits(ctx, q, machine, func(rt db.AgentRuntime) RuntimeQueueReport {
 		if s.ReadRuntimeQueueReport == nil {
@@ -241,7 +226,7 @@ func (s *TaskService) queueActionMachineFacts(ctx context.Context, q *db.Queries
 		}
 		return s.ReadRuntimeQueueReport(ctx, rt)
 	})
-	return waits[change.RuntimeID], subject, err
+	return waits[change.RuntimeID], err
 }
 
 func recoverQueueNotice(ctx context.Context, q *db.Queries, pending *inbox.Deferred, change db.SyncRuntimeQueueIncidentsRow) error {
