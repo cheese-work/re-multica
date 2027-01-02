@@ -16,7 +16,9 @@ func isDraftCreate(args []string) bool {
 	call, _ := prtitle.ParseGH(args)
 	draft, _ := call.Flag("draft")
 	on, _ := strconv.ParseBool(draft)
-	return call.Command == "create" && !call.Help && on
+	dry, _ := call.Flag("dry-run")
+	dryRun, _ := strconv.ParseBool(dry)
+	return call.Command == "create" && !call.Help && on && !dryRun
 }
 
 func prepareManagedDraft(args []string, repoURL, port, token string, read func([]string) ([]byte, error)) ([]string, string, func(bool), error) {
@@ -24,6 +26,11 @@ func prepareManagedDraft(args []string, repoURL, port, token string, read func([
 	call, err := prtitle.ParseGH(args)
 	if err != nil {
 		return nil, "", noop, err
+	}
+	for _, flag := range []string{"web", "editor", "recover"} {
+		if value, supplied := call.Flag(flag); supplied && value != "false" {
+			return nil, "", noop, fmt.Errorf("managed draft creation cannot pin the destination and body with --%s", flag)
+		}
 	}
 	repo, ok := strings.CutPrefix(repoURL, "https://github.com/")
 	owner, _, names := strings.Cut(repo, "/")
