@@ -196,9 +196,18 @@ func (h *Handler) checkGitHubReviewClaim(ctx context.Context, issue db.Issue, pr
 	if logRed {
 		fields["review_ci_logged_red_head"] = pr.HeadSha
 	}
-	requeued, err := h.delayClaimRetry(ctx, task, delay, unavailable, "review CI wait", fields)
+	// Healthy CI waits release the claim without incrementing diagnostic counters.
+	mode := claimRetryClearFailure
+	requeueReason := ""
+	if unavailable {
+		mode = claimRetryBackoff
+		requeueReason = "review CI lookup unavailable"
+	} else if pending {
+		mode = claimRetryKeepFailure
+	}
+	requeued, err := h.delayClaimRetry(ctx, task, delay, mode, requeueReason, fields)
 	if err != nil {
-		return h.rejectClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID))
+		return h.deferClaimSourceLoad(ctx, task, err, "review delay", uuidToString(issue.ID), false)
 	}
 	if requeued && logRed {
 		slog.Info("review CI hand-back candidate", "issue_id", uuidToString(issue.ID),
@@ -422,11 +431,38 @@ func (h *Handler) returnReviewToAuthor(ctx context.Context, issue db.Issue, note
 			return err
 		}
 	}
-	_, err := h.TaskService.EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID, AttributionOnly: true})
+	tx, err := h.beginWakeupWrite(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	if _, err := q.LockAgentForTaskEnqueue(ctx, issue.AssigneeID); err != nil {
+		return err
+	}
+	if err := q.LockRunAdmission(ctx, db.LockRunAdmissionParams{IssueID: issue.ID, AgentID: issue.AssigneeID}); err != nil {
+		return err
+	}
+	allowed, err := service.RecoveryAllowed(ctx, tx, issue.ID, issue.AssigneeID)
+	if err != nil {
+		return err
+	}
+	if !allowed {
+		return errRecoveryStopped
+	}
+	issue.AssigneeType = pgtype.Text{String: "agent", Valid: true}
+	task, err := h.TaskService.ForIssueHandoffTransaction(tx).EnqueueTaskForIssueWithHandoff(ctx, issue, note, service.RunActor{UserID: review.OriginatorUserID, AttributionOnly: true})
 	if errors.Is(err, service.ErrAgentArchived) {
 		return errNoReviewAuthor
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	h.TaskService.PublishCommittedIssueHandoff(ctx, task)
+	return nil
 }
 
 func reviewCITimeoutNote(number int32, head string) string {

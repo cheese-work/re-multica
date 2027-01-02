@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { readdirSync, existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
+import { readdirSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -255,6 +255,24 @@ test("a pull failure can retry within the slot; health failure and rollback clos
   const exhausted = [run, { ...run, id: 51 }, { ...run, id: 52 }];
   const safe = Object.fromEntries(exhausted.map(({ id }) => [id, [slotReport(SHA, "Safe to retry")]]));
   assert.equal((await take(safe, exhausted)).tried, true);
+});
+
+test("closed-gate runs leave the slot retry budget intact", async () => {
+  const ci = [{ id: 1, run_attempt: 1, run_number: 1, head_sha: SHA, updated_at: "2026-12-24T07:10:00Z" }];
+  const created_at = "2026-12-24T07:20:00Z";
+  const failed = [50, 51].map((id) => ({ id, event: "schedule", conclusion: "failure", created_at }));
+  const gated = [
+    { id: 52, event: "workflow_run", conclusion: "success", created_at },
+    { id: 53, event: "schedule", conclusion: "cancelled", created_at },
+  ];
+  const jobs = {
+    50: [slotReport(SHA, "Safe to retry")],
+    51: [slotReport(SHA, "Safe to retry")],
+    52: [{ name: "explain-gate", conclusion: "success" }],
+    53: [{ name: "explain-gate", conclusion: "cancelled" }],
+  };
+  const env = { ...ghEnv, GITHUB_RUN_ID: "77", GITHUB_RUN_ATTEMPT: "1" };
+  assert.deepEqual(await candidate(env, slotApi("2026-12-24T07:40:00Z", ci, [...gated, ...failed], jobs)), { sha: SHA, tried: false });
 });
 
 test("25 stop ticks after three pull failures leave the next slot free to retry", async () => {
@@ -1101,7 +1119,7 @@ const workflow = () => readFileSync(workflowPath, "utf8");
 test("the workflow is off until configured and deploys only on the listed E5 runner", { skip: workflowSkip }, () => {
   const wf = workflow();
   assert.match(wf, /vars\.CD_DEPLOY_REPOSITORY != '' && vars\.CD_DEPLOY_REPOSITORY == github\.repository/);
-  assert.match(wf, /runs-on: \[self-hosted, linux, x64, "\$\{\{ vars\.CD_DEPLOY_RUNNER_LABEL \}\}"\]/);
+  assert.equal((wf.match(/runs-on: \[self-hosted, linux, x64, cheese-e5\]/g) ?? []).length, 5);
   assert.match(wf, /environment:\n +name: e5-production/);
   assert.match(wf, /cancel-in-progress: false/);
   assert.doesNotMatch(wf, /compose|buildx|docker|podman (build|pull|run)/, "the workflow never builds or runs Compose itself");
@@ -1123,7 +1141,7 @@ test("a second job verifies E5 after the deploy job ended, even when that job fa
   assert.match(verify, /node scripts\/cd-deploy\.mjs authorize[\s\S]*cd-qualify\.mjs host[\s\S]*node scripts\/cd-deploy\.mjs verify/);
 });
 
-const job = (name) => workflow().split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[a-z]+:\n)/)[0] ?? "";
+const job = (name) => workflow().split(`\n  ${name}:\n`)[1]?.split(/\n {2}(?=[\w-]+:\n)/)[0] ?? "";
 
 test("the workflow passes the workflow commit and adopt to each authorization step", { skip: workflowSkip }, () => {
   assert.match(workflow(), /^ {6}workflow_sha:\n {8}description: .+\n {8}required: false\n {8}type: string$/m);
@@ -1148,7 +1166,45 @@ test("slots are off without the schedule variable, and planned before one build"
 });
 
 // Evaluates a job's `if`; GitHub's operators match JavaScript's here.
-const admits = (name, ctx) => new Function("needs", "github", "contains", "cancelled", `return ${job(name).match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)(ctx.needs, { event_name: ctx.event }, (s, x) => s.includes(x), () => false);
+const admits = (name, ctx) => new Function("needs", "github", "vars", "contains", "cancelled", `return ${job(name).match(/^ {4}if: \$\{\{ (.*) \}\}$/m)[1]}`)(ctx.needs, { event_name: ctx.event, ...ctx.github }, ctx.vars, (s, x) => s.includes(x), () => false);
+
+test("automatic deploys explain a closed gate on main only", { skip: workflowSkip }, () => {
+  assert.ok(job("explain-gate"), "a closed automatic gate needs an explanation job");
+  const repository = "acme/fork";
+  const run = (event, schedule, trusted, ref = "refs/heads/main") => {
+    const ctx = { event, github: { repository, ref }, vars: { CD_SCHEDULE: schedule, CD_DEPLOY_REPOSITORY: trusted } };
+    return [admits("authorize", ctx), admits("explain-gate", ctx)];
+  };
+  for (const event of ["schedule", "workflow_run"]) {
+    assert.deepEqual(run(event, "off", repository), [false, true]);
+    assert.deepEqual(run(event, "", repository), [false, true]);
+    assert.deepEqual(run(event, "on", ""), [false, true]);
+    assert.deepEqual(run(event, "on", "acme/other"), [false, true]);
+    assert.deepEqual(run(event, "on", repository), [true, false]);
+    assert.deepEqual(run(event, "off", repository, "refs/heads/dev"), [false, false]);
+  }
+  assert.deepEqual(run("workflow_dispatch", "off", repository), [true, false]);
+  assert.deepEqual(run("workflow_dispatch", "off", ""), [false, false]);
+});
+
+test("the closed-gate job reports both settings and succeeds without credentials", { skip: workflowSkip }, (t) => {
+  const explanation = job("explain-gate");
+  assert.match(explanation, /^ {4}runs-on: ubuntu-24\.04$/m);
+  assert.match(explanation, /^ {4}permissions: \{\}$/m);
+  assert.doesNotMatch(explanation, /uses:|secrets\.|^ {4}needs:/m);
+  assert.match(explanation, /REPOSITORY_MATCHES: \$\{\{ vars\.CD_DEPLOY_REPOSITORY == github\.repository \}\}/);
+  const script = explanation.split("        run: |\n")[1].trimEnd().replace(/^ {10}/gm, "");
+  const dir = mkdtempSync(join(tmpdir(), "cd-explain-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const summary = join(dir, "summary");
+  for (const [SCHEDULE, REPOSITORY_MATCHES, display] of [["off", "true", "off"], ["", "false", "''"], ["on", "false", "on"]]) {
+    writeFileSync(summary, "");
+    const env = { SCHEDULE, REPOSITORY_MATCHES, GITHUB_STEP_SUMMARY: summary };
+    const expected = `Automatic deploy skipped (CD_SCHEDULE=${display}, CD_DEPLOY_REPOSITORY matches: ${REPOSITORY_MATCHES})\n`;
+    assert.equal(execFileSync("bash", ["-e", "-c", script], { env, encoding: "utf8" }), `::warning::${expected}`);
+    assert.equal(readFileSync(summary, "utf8"), expected);
+  }
+});
 
 test("the deploy job needs a finished plan and a build that did not fail", { skip: workflowSkip }, () => {
   const run = (event, deploy, state, build) => Boolean(admits("deploy", { event, needs: { authorize: { outputs: { deploy } }, plan: { outputs: { state } }, build: { result: build } } }));

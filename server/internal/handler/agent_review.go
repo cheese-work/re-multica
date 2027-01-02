@@ -38,7 +38,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if r.Header.Get("X-Actor-Source") != "task_token" {
-		writeError(w, http.StatusForbidden, "only an agent run can record a review PASS")
+		writeError(w, http.StatusForbidden, "only an agent run can record a review verdict")
 		return
 	}
 	ctx := r.Context()
@@ -46,7 +46,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	task, err := h.Queries.GetAgentTask(ctx, taskID)
 	if err != nil || uuidToString(task.AgentID) != r.Header.Get("X-Agent-ID") || task.IssueID != issue.ID ||
 		(task.Status != "running" && task.Status != "dispatched") {
-		writeError(w, http.StatusForbidden, "only an active run on this issue can record a review PASS")
+		writeError(w, http.StatusForbidden, "only an active run on this issue can record a review verdict")
 		return
 	}
 	prID, _ := util.ParseUUID(chi.URLParam(r, "prId"))
@@ -57,6 +57,7 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
+		Verdict            string   `json:"verdict"`
 		HeadSHA            string   `json:"head_sha"`
 		BaseSHA            string   `json:"base_sha"`
 		Labels             []string `json:"labels"`
@@ -67,6 +68,14 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	if err := dec.Decode(&req); err != nil || dec.More() || req.Labels == nil ||
 		!agentReviewSHA.MatchString(req.HeadSHA) || !agentReviewSHA.MatchString(req.BaseSHA) {
 		writeError(w, http.StatusBadRequest, "body requires head_sha, base_sha and labels; optional same_lab_clean_session_reason")
+		return
+	}
+	if req.Verdict == "" {
+		req.Verdict = "PASS"
+	}
+	board := boardReviewRepo(pr.RepoOwner)
+	if req.Verdict != "PASS" && (req.Verdict != "CHANGES" || !board) {
+		writeError(w, http.StatusBadRequest, "invalid review verdict")
 		return
 	}
 	if req.CleanSessionReason != "" && (!agentReviewSessionIsFresh(ctx, h.Queries, task, uuidToString(issue.WorkspaceID)) || !task.StartedAt.Valid || strings.TrimSpace(req.CleanSessionReason) == "" || len(req.CleanSessionReason) > 500) {
@@ -95,18 +104,25 @@ func (h *Handler) RecordAgentReviewPass(w http.ResponseWriter, r *http.Request) 
 	// Without that evidence this record can only match the exact revisions.
 	var meta agentReviewPRMeta
 	var baseRef string
+	var current bool
 	if err := h.PRRefresh.Client().GetFreshJSON(ctx, pr.InstallationID, agentReviewPRPath(pr), &meta); err == nil &&
 		meta.Head.SHA == req.HeadSHA && meta.Base.SHA == req.BaseSHA {
 		baseRef = meta.Base.Ref
+		current = meta.Labels != nil && slices.Equal(sortedReviewLabels(meta), sortedLabels(req.Labels))
 	}
-	pass, err := h.Queries.UpsertAgentReviewPass(ctx, db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
-		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA, BaseSha: req.BaseSHA, BaseRef: baseRef, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason})
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "failed to record review PASS")
+	if board && !current {
+		writeError(w, http.StatusConflict, "review must cover the current head, base and labels")
+		return
+	}
+	record := db.UpsertAgentReviewPassParams{WorkspaceID: issue.WorkspaceID, PullRequestID: pr.ID,
+		IssueID: issue.ID, TaskID: task.ID, ReviewerAgentID: task.AgentID, ReviewerLab: lab, HeadSha: req.HeadSHA,
+		BaseSha: req.BaseSHA, BaseRef: baseRef, Labels: req.Labels, CleanSessionReason: req.CleanSessionReason}
+	if err := h.storeReviewVerdict(ctx, record, req.Verdict, runtime.Provider, recordedReviewModel(ctx, h.Queries, task, pr.WorkspaceID), board); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to record review verdict")
 		return
 	}
 	d, posted := h.evaluateAgentReview(ctx, pr, pr.HeadSha)
-	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": pass.ReviewerLab, "state": d.State, "description": d.Description, "posted": posted})
+	writeJSON(w, http.StatusOK, map[string]any{"reviewer_lab": lab, "state": d.State, "description": d.Description, "posted": posted})
 }
 
 // The daemon receipt describes the actual provider launch, including a cold retry
@@ -126,11 +142,18 @@ func agentReviewSessionIsFresh(ctx context.Context, q *db.Queries, task db.Agent
 
 // cleanReviewModel is the model of a proven fresh session, or "" without proof.
 func cleanReviewModel(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID pgtype.UUID) string {
+	if !agentReviewSessionIsFresh(ctx, q, task, uuidToString(workspaceID)) {
+		return ""
+	}
+	return recordedReviewModel(ctx, q, task, workspaceID)
+}
+
+func recordedReviewModel(ctx context.Context, q *db.Queries, task db.AgentTaskQueue, workspaceID pgtype.UUID) string {
 	row, err := q.GetTaskContextReceipt(ctx, task.ID)
 	var receipt struct {
 		Model string `json:"model"`
 	}
-	if err != nil || json.Unmarshal(row.Receipt, &receipt) != nil || !agentReviewSessionIsFresh(ctx, q, task, uuidToString(workspaceID)) {
+	if err != nil || row.WorkspaceID != workspaceID || json.Unmarshal(row.Receipt, &receipt) != nil {
 		return ""
 	}
 	return strings.TrimSpace(receipt.Model)
@@ -158,7 +181,8 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	defer tx.Rollback(ctx)
 	_, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('agent-review:' || $1::text, 0))", pr.ID)
 	q := h.Queries.WithTx(tx)
-	pass, perr := q.GetAgentReviewPass(ctx, db.GetAgentReviewPassParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
+	record, perr := q.GetRecordedAgentReview(ctx, db.GetRecordedAgentReviewParams{WorkspaceID: pr.WorkspaceID, PullRequestID: pr.ID})
+	pass := record.AgentReviewPass
 	linked, lerr := q.ListIssueIDsForPullRequest(ctx, pr.ID)
 	bound, berr := q.ListGitHubInstallationsByInstallationID(ctx, pr.InstallationID)
 	if errors.Join(err, perr, lerr, berr) != nil || !client.Enabled() {
@@ -177,34 +201,17 @@ func (h *Handler) postAgentReview(ctx context.Context, pr db.GithubPullRequest, 
 	case len(bound) != 1 || bound[0].WorkspaceID != pr.WorkspaceID:
 		d.Description = "GitHub App bound to several workspaces or another workspace; no decision"
 	default:
-		state, err := h.readAgentReviewPRForPass(ctx, client, pr, pass)
-		if err != nil {
-			readFailed = true
-			slog.Warn("agent-review: read pull request failed", "pr_id", uuidToString(pr.ID), "err", err)
-			break
-		}
-		reviewer, rerr := q.GetAgent(ctx, pass.ReviewerAgentID)
-		if rerr != nil {
-			break
-		}
-		var model string
-		var routed bool
-		if pass.CleanSessionReason != "" {
-			task, err := q.GetAgentTask(ctx, pass.TaskID)
-			if err != nil {
-				break
-			}
-			routed, model = readReviewRuntimeState(task).Clean, cleanReviewModel(ctx, q, task, pr.WorkspaceID)
-		}
-		d, head = agentreview.Decide(state, &agentreview.Pass{HeadSHA: pass.HeadSha, BaseSHA: pass.BaseSha, BaseRef: pass.BaseRef, Labels: append([]string{}, pass.Labels...), // nil means empty
-			ReviewerLab: pass.ReviewerLab, ReviewerName: reviewer.Name + " (Multica)", SameLabCleanSession: pass.CleanSessionReason != "",
-			ReviewerModel: model, RoutedCleanSession: routed}), state.HeadSHA
+		d, head, readFailed = h.decideRecordedReview(ctx, q, pr, record, head)
+	}
+
+	if boardReviewRepo(pr.RepoOwner) && d.State != agentreview.StateSuccess {
+		slog.Info("agent-review: review not passed", "repo", pr.RepoOwner+"/"+pr.RepoName, "pr_number", pr.PrNumber, "state", d.State, "reason", d.Description)
 	}
 	if !agentReviewSHA.MatchString(head) {
 		return d, false
 	}
 	desc := fmt.Sprintf("v%s %.132s", agentreview.Version, d.Description) // GitHub allows 140 characters
-	if strings.EqualFold(pr.RepoOwner, "tevo-studio") {
+	if boardReviewRepo(pr.RepoOwner) {
 		// Keep provenance and decision details on the board side of the integration.
 		desc = "Review pending"
 		switch d.State {
@@ -342,7 +349,7 @@ func readAgentReviewSourceWithPass(ctx context.Context, client *ghsnapshot.Clien
 		return proofErr
 	}
 	var carried map[string]struct{}
-	if pass.BaseRef != "" && pass.BaseRef == meta.Base.Ref &&
+	if !boardReviewRepo(pr.RepoOwner) && pass.BaseRef != "" && pass.BaseRef == meta.Base.Ref &&
 		(pass.HeadSha != meta.Head.SHA || pass.BaseSha != meta.Base.SHA) {
 		carried = agentReviewCarryPass(ctx, read, commits, pass.HeadSha, pass.BaseSha, meta.Head.SHA, meta.Base.SHA)
 		if proofErr != nil {

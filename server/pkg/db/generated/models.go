@@ -187,6 +187,15 @@ type AgentReviewPass struct {
 	BaseRef            string             `json:"base_ref"`
 }
 
+type AgentReviewVerdict struct {
+	WorkspaceID      pgtype.UUID        `json:"workspace_id"`
+	PullRequestID    pgtype.UUID        `json:"pull_request_id"`
+	ReviewedAt       pgtype.Timestamptz `json:"reviewed_at"`
+	ChangesHeadSha   string             `json:"changes_head_sha"`
+	ReviewerProvider string             `json:"reviewer_provider"`
+	ReviewerModel    string             `json:"reviewer_model"`
+}
+
 type AgentRuntime struct {
 	ID                 pgtype.UUID        `json:"id"`
 	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
@@ -2240,6 +2249,15 @@ type ModelConnection struct {
 	SonnetCheck            pgtype.Text        `json:"sonnet_check"`
 	OpusCheck              pgtype.Text        `json:"opus_check"`
 	TestedCredentialDigest []byte             `json:"tested_credential_digest"`
+}
+
+type ModelRunAttempt struct {
+	TaskID         pgtype.UUID        `json:"task_id"`
+	ClaimAt        pgtype.Timestamptz `json:"claim_at"`
+	Model          string             `json:"model"`
+	Requests       int32              `json:"requests"`
+	Pending        int32              `json:"pending"`
+	ChargeMicrousd pgtype.Int8        `json:"charge_microusd"`
 }
 
 type ModelRunBudget struct {

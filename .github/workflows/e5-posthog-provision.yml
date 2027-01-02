@@ -9,7 +9,7 @@ permissions:
 jobs:
   provision:
     if: ${{ github.ref == 'refs/heads/main' && github.ref_protected && vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     environment:
       name: e5-production
       deployment: false

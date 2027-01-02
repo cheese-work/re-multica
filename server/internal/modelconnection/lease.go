@@ -104,12 +104,14 @@ type lease struct {
 	workspace  string
 	credential []byte
 	budget     pgtype.UUID
+	task       pgtype.UUID
+	claim      time.Time
 }
 
 func (s *Service) active(ctx context.Context, digest []byte) (lease, error) {
 	var l lease
-	err := s.db.QueryRow(ctx, `SELECT l.workspace_id::text, c.credential, l.budget_id`+activeLease,
-		digest).Scan(&l.workspace, &l.credential, &l.budget)
+	err := s.db.QueryRow(ctx, `SELECT l.workspace_id::text, c.credential, l.budget_id, l.task_id, l.claim_at`+activeLease,
+		digest).Scan(&l.workspace, &l.credential, &l.budget, &l.task, &l.claim)
 	return l, err
 }
 
@@ -132,12 +134,30 @@ func (s *Service) Close(ctx context.Context, task, runtime pgtype.UUID, claim ti
 	return err
 }
 
-func (s *Service) Source(ctx context.Context, task pgtype.UUID) (string, error) {
+func (s *Service) RecordAttempt(ctx context.Context, task pgtype.UUID, claim time.Time, model string) error {
+	_, err := s.db.Exec(ctx, `INSERT INTO model_run_attempt (task_id, claim_at, model)
+		VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, task, claim, model)
+	return err
+}
+
+type RunModelSource struct {
+	Source   string  `json:"source"`
+	Model    *string `json:"model"`
+	Requests *int    `json:"requests"`
+	Charge   *int64  `json:"charge_microusd"`
+}
+
+func (s *Service) Source(ctx context.Context, task pgtype.UUID) (RunModelSource, error) {
+	var source RunModelSource
 	if s == nil {
-		return "", nil
+		return source, nil
 	}
-	var source string
-	err := s.db.QueryRow(ctx, `SELECT 'multica' FROM model_run_lease WHERE task_id=$1`, task).Scan(&source)
+	err := s.db.QueryRow(ctx, `SELECT 'multica', a.model,
+		CASE WHEN a.pending=0 THEN a.requests END, CASE WHEN a.pending=0 THEN a.charge_microusd END
+		FROM agent_task_queue t LEFT JOIN model_run_attempt a ON a.task_id=t.id AND a.claim_at=t.dispatched_at
+		WHERE t.id=$1 AND (a.task_id IS NOT NULL OR EXISTS (
+			SELECT 1 FROM model_run_lease l WHERE l.task_id=t.id AND l.claim_at=t.dispatched_at))`, task).
+		Scan(&source.Source, &source.Model, &source.Requests, &source.Charge)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}

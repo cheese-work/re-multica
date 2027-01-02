@@ -455,6 +455,18 @@ multica autopilot trigger-add <autopilot-id> --cron "0 9 * * 1" --timezone Asia/
 
 `project create --workflow <id|name|default>` で作成時のワークフローを選べます。ID の接頭辞または完全一致の名前も指定できます。省略するか `default` を指定すると、ワークスペースの既定値を使います。無効または曖昧な参照ではプロジェクトを作成しません。
 
+プロジェクトフォルダーは現在のワークスペース内のプロジェクトを整理します。ID、一意の名前、または完全なパスで指定できます。フォルダー作成を再実行すると既存のフォルダーを再利用します。同じタイトルと明示的なフォルダーでプロジェクト作成を再実行すると、競合と既存のプロジェクト ID が返ります。フォルダーの移動は他の更新と分けて実行してください。
+
+```bash
+multica project folder create Engineering
+multica project folder create Apps --parent /Engineering
+multica project folder list --output json
+multica project create --title "Sample app" --folder /Engineering/Apps
+multica project update <project-id> --folder /Engineering/Apps
+multica project get <project-id> --with-folder --output json
+```
+
+
 - `--lead` にはメンバーまたはエージェントの名前を指定します。`--default-branch-hint` はリポジトリの既定ブランチをエージェントに伝えるだけで、ブランチは切り替えません。
 - ワークスペースの `--context` は、ワークスペース内のすべてのエージェントに渡されます。`--slug` は作成後に変更できません。`--issue-prefix` は大文字に変換され、変更すると既存のすべてのタスクが振り直され、外部から参照している古い番号は使えなくなります。
 - `workspace setup` は、同じサーバー上の既存ワークスペースのエージェント、スキル、スクワッドを使って新しいワークスペースを作成し、エージェントが確認用タスクを 1 件完了するまで待ちます。作成前に、すべてのエージェントのランタイムがオンラインで、自分の所有である必要があります。環境変数、MCP 設定、ランタイム設定はコピーされません。`--copy-context` を付けるとコンテキストもコピーします。中断した場合は `--resume` を付けて再実行してください。

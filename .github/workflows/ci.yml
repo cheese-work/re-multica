@@ -64,6 +64,9 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Reject X99 runner labels in workflows
+        run: bash scripts/check-workflow-runner-labels.sh
+
       - name: Setup Node.js
         uses: actions/setup-node@v6.5.0
         with:

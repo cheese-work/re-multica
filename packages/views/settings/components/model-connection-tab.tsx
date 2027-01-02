@@ -259,7 +259,7 @@ function ModelConnectionForm({ workspace }: { workspace: { id: string; slug: str
                   <p className="text-caption text-muted-foreground">{t(($) => $.model_connections.test_cost)}</p>
                   {savedMachineIneligible && (
                     <p id="model-connection-test-blocked" className="text-caption text-muted-foreground">
-                      {t(($) => $.model_connections.machine_unavailable)}
+                      {t(($) => $.model_connections.test_saved_machine)}
                     </p>
                   )}
                   <Button type="button" variant="outline" disabled={!canTest}

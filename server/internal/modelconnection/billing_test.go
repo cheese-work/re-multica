@@ -39,7 +39,7 @@ func TestRelayModelResponseSettlesOnlyCompleteUsage(t *testing.T) {
 			actual := relayModelResponse(strings.NewReader(tc.body), tc.stream, models[Sonnet], func(data []byte) error {
 				_, err := relayed.Write(data)
 				return err
-			})
+			}, new(int))
 			if actual != tc.want || relayed.String() != tc.body {
 				t.Fatalf("settled %d, want %d, forwarded intact: %v", actual, tc.want, relayed.String() == tc.body)
 			}
@@ -47,7 +47,7 @@ func TestRelayModelResponseSettlesOnlyCompleteUsage(t *testing.T) {
 	}
 	if got := relayModelResponse(strings.NewReader(start+delta+stop), true, models[Sonnet], func([]byte) error {
 		return io.ErrClosedPipe
-	}); got != 1120000 {
+	}, new(int)); got != 1120000 {
 		t.Fatalf("interrupted relay settled %d, want original reservation", got)
 	}
 }

@@ -72,7 +72,7 @@ func ghGuard(args []string, getenv func(string) string, stdin io.Reader, stdout,
 		if err := checkGHAppScope(args, getenv); err != nil {
 			return 0, err
 		}
-		if err := checkGHReady(args, getenv, ghReadyReader(gh, nil, nil)); err != nil {
+		if err := checkGHRemoteRules(args, getenv, ghReadyReader(gh, nil, nil)); err != nil {
 			return 0, err
 		}
 	}
@@ -192,7 +192,7 @@ func runGHRelayHelper(args []string, stderr io.Writer) int {
 		}
 	}
 	if len(args) > 1 {
-		if err := checkManagedGHReady(args[1:], "__multica-gh-relay", args[0]); err != nil {
+		if err := checkManagedGHRemoteRules(args[1:], "__multica-gh-relay", args[0]); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -270,6 +270,10 @@ func defaultGHRepo() string {
 }
 
 func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
+	return strings.HasPrefix(ghPRRepoSpec(c, getenv), tevoRepoPrefix)
+}
+
+func ghPRRepoSpec(c prtitle.Call, getenv func(string) string) string {
 	repo, explicit := c.Flag("repo")
 	if !explicit {
 		repo = getenv("GH_REPO")
@@ -279,7 +283,7 @@ func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
 	}
 	host := ghDefaultHost(getenv)
 	if host != "" && !strings.EqualFold(host, "github.com") && strings.Count(repo, "/") == 1 && !strings.Contains(repo, ":") {
-		return false
+		return ""
 	}
 	spec := normalizeGHRepoSpec(repo)
 	if spec == "" {
@@ -287,7 +291,7 @@ func tevoPRDestination(c prtitle.Call, getenv func(string) string) bool {
 			spec = normalizeGHRepoSpec(name)
 		}
 	}
-	return strings.HasPrefix(spec, "https://github.com/tevo-studio/")
+	return spec
 }
 
 var tevoTrackingKey = regexp.MustCompile(`(?i)\b(?:RC|MUL|CHE)-[0-9]+\b`)
@@ -319,6 +323,10 @@ func checkTevoBranchIntent(c prtitle.Call, getenv func(string) string) error {
 	}
 	head, explicit := c.Flag("head")
 	if explicit {
+		base, _ := c.Flag("base")
+		if tevoSyncHeadCandidate(head, base) || tevoReleaseBranch.MatchString(head) {
+			return nil
+		}
 		head = head[strings.LastIndex(head, ":")+1:]
 	} else {
 		head, _ = gitOutput("", "symbolic-ref", "--quiet", "--short", "HEAD")

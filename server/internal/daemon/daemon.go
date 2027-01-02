@@ -984,7 +984,12 @@ type Daemon struct {
 	deletingEnvRoots    map[string]bool // env roots reserved by GC; new tasks wait until the mutation finishes
 	pendingEnvRootMarks atomic.Int64    // tasks dispatched via poller that have not yet registered their env root in activeEnvRoots
 	gcMu                sync.Mutex      // serializes background GC cycles and manual `daemon gc` runs
-	goCacheDir          string          // daemon-owned Go build cache handed to tasks as GOCACHE; empty leaves GOCACHE alone
+	periodicGCMu        sync.Mutex      // protects the handoff to disk pressure GC
+	periodicGCCancel    context.CancelFunc
+	periodicGCDone      chan struct{}
+	goCacheMu           sync.Mutex // serializes cap, pressure and manual cache trims
+	diskGCReclaimed     atomic.Int64
+	goCacheDir          string // daemon-owned Go build cache handed to tasks as GOCACHE; empty leaves GOCACHE alone
 	// diskSpaceProbe reports free and total bytes of the volume holding a path;
 	// nil uses the real filesystem. diskClaimPause holds why claiming is paused
 	// for lack of disk space, nil while it is not.
@@ -2574,6 +2579,7 @@ func (d *Daemon) run(ctx context.Context, healthLn net.Listener) error {
 	go d.rateLimitProbeLoop(ctx)
 	go d.trash.Start(ctx)
 	go d.gcLoop(ctx)
+	go d.goCacheLoop(ctx)
 	go d.diskPressureLoop(ctx)
 	go d.autoUpdateLoop(ctx)
 	go d.tokenRenewalLoop(ctx)

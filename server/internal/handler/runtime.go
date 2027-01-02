@@ -119,13 +119,15 @@ func runtimeQueueReport(slots *DaemonSlots) service.RuntimeQueueReport {
 
 // ObserveRuntimeCapacity uses the same boot-scoped reports as the runtime list.
 func (h *Handler) ObserveRuntimeCapacity(ctx context.Context) error {
-	return h.TaskService.ObserveRuntimeCapacity(ctx, func(ctx context.Context, rt db.AgentRuntime) service.RuntimeSlotReport {
-		slots := h.daemonSlots(ctx, restartKey(rt))
-		if slots == nil || slots.PendingMax != 0 {
-			return service.RuntimeSlotReport{}
-		}
-		return service.RuntimeSlotReport{Checkouts: slots.checkouts, Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
-	})
+	return h.TaskService.ObserveRuntimeCapacity(ctx, h.runtimeSlotReport)
+}
+
+func (h *Handler) runtimeSlotReport(ctx context.Context, rt db.AgentRuntime) service.RuntimeSlotReport {
+	slots := h.daemonSlots(ctx, restartKey(rt))
+	if slots == nil || slots.PendingMax != 0 {
+		return service.RuntimeSlotReport{}
+	}
+	return service.RuntimeSlotReport{Checkouts: slots.checkouts, Active: slots.Active, Max: slots.Max, Reason: slots.Reason, PausedSeconds: slots.PausedSeconds}
 }
 
 func runtimeToResponse(rt db.AgentRuntime) AgentRuntimeResponse {

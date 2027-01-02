@@ -545,38 +545,102 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 	runGit := func(args ...string) (string, error) {
 		return runGitGCReadOnlyCommandContext(ctx, dir, append([]string{"--no-replace-objects"}, args...)...)
 	}
+	pass, _ := ctx.Value(gcOriginPassKey{}).(*gcOriginPass)
+	if pass == nil {
+		pass = newGCOriginPass(nil)
+		defer pass.close()
+	}
 	required, err := checkoutRemovalHistory(runGit, repo, head, isolated)
 	if err != nil {
-		return checkoutStateUnknown
+		return pass.record(dir, checkoutStateUnknown, "HEAD, reflog or ORIG_HEAD unreadable")
 	}
-	var refs []string
+	url, err := repo.NetworkRemoteURL("origin")
+	if err != nil {
+		return pass.record(dir, checkoutStateUnknown, "origin unavailable or unsafe")
+	}
+	if origins != nil {
+		if _, allowed := origins[url]; !allowed {
+			return checkoutStateUnknown
+		}
+	}
+	snapshot := pass.snapshot(ctx, url, len(head))
+	if snapshot.failure != "" {
+		return pass.record(dir, checkoutStateUnknown, snapshot.failure)
+	}
+
+	args := []string{"for-each-ref", "--format=%(refname) %(objectname) %(symref)"}
+	if !isolated {
+		args = append(args, "refs/heads", "refs/tags", "refs/stash")
+	}
+	out, err := runGit(args...)
+	if err != nil {
+		return pass.record(dir, checkoutStateUnknown, "checkout refs unreadable")
+	}
+	inherited := map[string]string(nil)
 	if isolated {
-		out, err := runGit("for-each-ref", "--format=%(refname)")
-		if err != nil {
-			return checkoutStateUnknown
+		if mode, _ := runGit("config", "--local", "--get", "multica.checkout-mode"); mode == "isolated" {
+			inherited = pass.cacheRefs(ctx, dir, url)
 		}
-		// Every ref is lost with the repository. Tracking refs from any
-		// remote may hold history that no live origin ref contains.
-		refs = strings.Fields(out)
-	} else {
-		out, err := runGit("for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/stash")
-		if err != nil {
-			return checkoutStateUnknown
+	}
+	var refs, trackingRefs []string
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
 		}
-		refs = strings.Fields(out)
+		if len(fields) < 2 {
+			return pass.record(dir, checkoutStateUnknown, "checkout refs unreadable")
+		}
+		ref, oid := fields[0], fields[1]
+		if ref == "refs/remotes/origin/HEAD" && len(fields) == 3 && strings.HasPrefix(fields[2], "refs/remotes/origin/") {
+			continue // Its target is checked as its own ref.
+		}
+		if (strings.HasPrefix(ref, "refs/tags/") || strings.HasPrefix(ref, "refs/remotes/origin/")) && inherited[ref] == oid {
+			continue // The same named ref and object still exist in the daemon cache.
+		}
+		if isolated && strings.HasPrefix(ref, "refs/tags/") && snapshot.refs[ref] != oid {
+			return pass.record(dir, checkoutStateUnpushed, "unpublished tag")
+		}
+		if isolated && strings.HasPrefix(ref, "refs/remotes/origin/") {
+			if snapshot.refs["refs/heads/"+strings.TrimPrefix(ref, "refs/remotes/origin/")] != oid {
+				trackingRefs = append(trackingRefs, ref)
+			}
+		}
+		refs = append(refs, ref)
+	}
+	if len(trackingRefs) != 0 {
+		// Manual updates to remote-tracking refs can point at already published
+		// commits. Preserve the ref itself when its reflog records a local update.
+		// Fetch, pull and push can advance these refs. Their reflog messages
+		// are not proof of publication; the commits still need ancestry proof.
+		for _, ref := range trackingRefs {
+			action, err := runGit("reflog", "show", "-1", "--format=%H %gs", ref)
+			if err != nil {
+				return pass.record(dir, checkoutStateUnknown, "tracking reflog unreadable")
+			}
+			if action == "" {
+				continue
+			}
+			_, action, _ = strings.Cut(action, " ")
+			if !strings.HasPrefix(action, "fetch ") && !strings.HasPrefix(action, "fetch:") &&
+				!strings.HasPrefix(action, "pull ") && !strings.HasPrefix(action, "pull:") &&
+				action != "update by push" && !strings.HasPrefix(action, "clone:") {
+				return pass.record(dir, checkoutStateUnpushed, "unpublished tracking ref")
+			}
+		}
 	}
 	local := func(input string, args ...string) (string, error) {
 		return runGitGCReadOnlyInput(ctx, dir, input, args...)
 	}
 	commits, err := peelCheckoutRefs(local, refs)
 	if err != nil {
-		return checkoutStateUnknown
+		return pass.record(dir, checkoutStateUnknown, "checkout refs unreadable")
 	}
 	var shared, sharedHead []string
 	for i, commit := range commits {
 		if isolated {
 			if commit == "" {
-				return checkoutStateUnknown
+				return pass.record(dir, checkoutStateUnknown, "ref does not point to a commit")
 			}
 			required = append(required, commit)
 		} else if commit != "" {
@@ -585,26 +649,6 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 				sharedHead = append(sharedHead, commit)
 			}
 		}
-	}
-
-	url, err := repo.NetworkRemoteURL("origin")
-	if err != nil {
-		return checkoutStateUnknown
-	}
-	if origins != nil {
-		if _, allowed := origins[url]; !allowed {
-			return checkoutStateUnknown
-		}
-	}
-	scratch, err := os.MkdirTemp("", "multica-gc-origin-")
-	if err != nil {
-		return checkoutStateUnknown
-	}
-	defer os.RemoveAll(scratch)
-	probe := gcOriginProbe{dir: scratch, url: url}
-	live, err := probe.liveCommitTips(ctx, len(head))
-	if err != nil {
-		return checkoutStateUnknown
 	}
 
 	prove := func(run func(string, ...string) (string, error), tips []string) checkoutGitState {
@@ -622,28 +666,46 @@ func verifyCheckoutHistory(ctx context.Context, repo gitguard.Repo, head, branch
 		return checkoutHistoryReachability(run, required, append(tips, shared...))
 	}
 
-	known, missing, err := splitOriginCommitTips(local, live)
+	known, missing, err := splitOriginCommitTips(local, snapshot.advertised)
 	if err != nil {
-		return checkoutStateUnknown
+		return pass.record(dir, checkoutStateUnknown, "origin refs unreadable in checkout")
 	}
 	state := prove(local, known)
-	if state == checkoutStatePushedUnmerged || len(missing) == 0 {
-		return state
+	if state != checkoutStatePushedUnmerged && len(missing) != 0 {
+		shallow, err := runGit("rev-parse", "--is-shallow-repository")
+		if err != nil || shallow != "false" {
+			return pass.record(dir, checkoutStateUnknown, "shallow or unreadable history")
+		}
+		if !snapshot.fetch(ctx, len(head)) {
+			return pass.record(dir, checkoutStateUnknown, snapshot.fetchFailure)
+		}
+		// The snapshot holds the full history of every advertised tip. Without a
+		// URL, reading it cannot download anything else. Local refs are no proof
+		// here: a required commit that is missing counts as unpublished.
+		fetched := func(input string, args ...string) (string, error) {
+			return gcOriginProbe{dir: snapshot.dir}.git(ctx, input, args...)
+		}
+		tips, _, err := splitOriginCommitTips(fetched, snapshot.advertised)
+		if err != nil {
+			return pass.record(dir, checkoutStateUnknown, "fetched refs unreadable")
+		}
+		_, absent, err := splitOriginCommitTips(fetched, required)
+		if err != nil {
+			return pass.record(dir, checkoutStateUnknown, "fetched history unreadable")
+		}
+		state = checkoutStateUnpushed
+		if len(absent) == 0 {
+			state = checkoutHistoryReachability(fetched, required, tips)
+		}
 	}
-
-	// Only fetch if advertised commits absent from the checkout could change
-	// the result. Keep the downloaded objects outside the checkout and cache.
-	if !probe.fetchMissing(ctx, repo, len(head), missing) {
-		return checkoutStateUnknown
+	switch state {
+	case checkoutStateUnknown:
+		return pass.record(dir, state, "commit ancestry unavailable")
+	case checkoutStateUnpushed:
+		return pass.record(dir, state, "unpublished branch, tracking ref or reflog")
+	default:
+		return pass.record(dir, state, "")
 	}
-	fetched := func(input string, args ...string) (string, error) {
-		return probe.git(ctx, input, args...)
-	}
-	tips, _, err := splitOriginCommitTips(fetched, live)
-	if err != nil {
-		return checkoutStateUnknown
-	}
-	return prove(fetched, tips)
 }
 
 // checkoutRemovalHistory collects the private history of this worktree.
@@ -678,6 +740,18 @@ func checkoutRemovalHistory(run func(...string) (string, error), repo gitguard.R
 			return nil, err
 		}
 		required = append(required, strings.Fields(reflog)...)
+	}
+	if isolated {
+		branchLogs, err := run("reflog", "show", "--all", "--format=%gD %H")
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range strings.Split(branchLogs, "\n") {
+			selector, oid, ok := strings.Cut(line, " ")
+			if ok && strings.HasPrefix(selector, "refs/heads/") {
+				required = append(required, oid)
+			}
+		}
 	}
 	if _, err := os.Lstat(filepath.Join(repo.GitDir, "ORIG_HEAD")); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
