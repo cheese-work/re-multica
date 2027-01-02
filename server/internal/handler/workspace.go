@@ -1949,6 +1949,9 @@ func (h *Handler) deleteWorkspaceDataTimed(ctx context.Context, wsID pgtype.UUID
 				if err := qtx.LockWorkspaceGitHubPullRequestsForDelete(ctx, wsID); err != nil {
 					return err
 				}
+				if _, err := tx.Exec(ctx, "DELETE FROM draft_pr_reservation WHERE workspace_id=$1", wsID); err != nil {
+					return err
+				}
 				return qtx.DeleteWorkspacePullRequests(ctx, wsID)
 			},
 		},

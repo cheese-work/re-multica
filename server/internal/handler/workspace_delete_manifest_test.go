@@ -110,6 +110,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"github_deployment_state":            workspaceDelete,
 	"github_pending_check_suite":         workspaceDelete,
 	"github_pending_installation":        workspaceDeleteKeep,
+	"draft_pr_reservation":               workspaceDelete,
 	"github_pull_request":                workspaceDelete,
 	"github_pull_request_check_run":      workspaceDelete,
 	"github_pull_request_check_suite":    workspaceDelete,

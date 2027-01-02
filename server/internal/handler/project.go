@@ -1512,6 +1512,10 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "failed to detach project references")
 		return
 	}
+	if _, err := tx.Exec(r.Context(), "DELETE FROM draft_pr_reservation WHERE workspace_id=$1 AND project_id=$2", project.WorkspaceID, project.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to delete project draft reservations")
+		return
+	}
 	if err := qtx.DeleteProject(r.Context(), db.DeleteProjectParams{
 		ID:          project.ID,
 		WorkspaceID: project.WorkspaceID,

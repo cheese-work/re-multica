@@ -1312,6 +1312,16 @@ type DocVersion struct {
 	Contributors []byte             `json:"contributors"`
 }
 
+type DraftPrReservation struct {
+	ID          pgtype.UUID `json:"id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	ProjectID   pgtype.UUID `json:"project_id"`
+	Repo        string      `json:"repo"`
+	HeadRef     string      `json:"head_ref"`
+	BaseRef     string      `json:"base_ref"`
+	PrNumber    pgtype.Int4 `json:"pr_number"`
+}
+
 type EffectiveIssueBlocker struct {
 	WorkspaceID    pgtype.UUID `json:"workspace_id"`
 	IssueID        pgtype.UUID `json:"issue_id"`
