@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/multica-ai/multica/server/internal/daemon/repocache"
 )
 
 // Resolve nodes with the SAME single-repository token the run can obtain for
@@ -119,7 +121,7 @@ func reviewThreadLookupFailure(ctx context.Context, token, repo string, ids []st
 		if node == nil || node.Type != "PullRequestReviewThread" {
 			return "review_thread_unavailable"
 		}
-		if !strings.EqualFold(repoIdentity("https://github.com/"+node.PullRequest.Repository.Name), repoIdentity(repo)) {
+		if !strings.EqualFold(repocache.RepositoryIdentity("https://github.com/"+node.PullRequest.Repository.Name), repocache.RepositoryIdentity(repo)) {
 			return "repository_mismatch"
 		}
 	}

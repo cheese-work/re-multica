@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 )
@@ -16,8 +15,7 @@ import (
 // matching AllReasons. Regenerate it with
 // UPDATE_FAILURE_REASON_FIXTURE=1 go test ./pkg/taskfailure/ -run TestClientFailureReasonFixture
 func TestClientFailureReasonFixture(t *testing.T) {
-	_, here, _, _ := runtime.Caller(0)
-	path := filepath.Join(filepath.Dir(here), "..", "..", "..", "packages", "views", "agents", "components", "tabs", "test-fixtures", "server-failure-reasons.json")
+	path := filepath.Join("..", "..", "..", "packages", "views", "agents", "components", "tabs", "test-fixtures", "server-failure-reasons.json")
 
 	want := make([]string, 0, len(allReasons))
 	for _, r := range AllReasons() {

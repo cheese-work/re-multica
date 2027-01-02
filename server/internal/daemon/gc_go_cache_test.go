@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -170,6 +172,27 @@ func TestPruneTaskGoCacheFreesExtraBytesBelowItsCap(t *testing.T) {
 	}
 }
 
+func TestPruneTaskGoCacheWarnsWhenFreshEntriesKeepItOverCap(t *testing.T) {
+	t.Parallel()
+	cache := t.TempDir()
+	writeGoCacheEntry(t, cache, "0a", "aaaa-d", 4000, time.Minute)
+	var logs bytes.Buffer
+	d := &Daemon{
+		cfg:        Config{GCGoCacheMaxBytes: 1000},
+		logger:     slog.New(slog.NewTextHandler(&logs, nil)),
+		goCacheDir: cache,
+	}
+	d.pruneTaskGoCache(t.Context(), 0, &gcStats{})
+	for _, field := range []string{
+		"go build cache remains over cap", "bytes_remaining=4000",
+		"max_bytes=1000", "skipped_recent_entries=1",
+	} {
+		if !strings.Contains(logs.String(), field) {
+			t.Errorf("trim log missing %q: %s", field, logs.String())
+		}
+	}
+}
+
 func TestResolveTaskGoCacheDir(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -224,23 +247,38 @@ func TestRunTask_PointsGoBuildCacheAtDaemonOwnedDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script agent fixture is POSIX-only")
 	}
-	t.Parallel()
+	t.Setenv("GOENV", "off")
+	t.Setenv("GOFLAGS", "")
+	if err := os.Unsetenv("GOFLAGS"); err != nil {
+		t.Fatal(err)
+	}
 
 	daemonCache := filepath.Join(t.TempDir(), "task-go-build")
 	for _, tc := range []struct {
 		name      string
 		customEnv map[string]string
-		want      string
+		hostFlags string
+		goEnv     string
+		wantCache string
+		wantFlags string
 	}{
-		{"daemon cache by default", nil, daemonCache},
-		{"agent custom_env wins", map[string]string{"GOCACHE": "/agent/own/cache"}, "/agent/own/cache"},
+		{"daemon cache by default", nil, "", "off", daemonCache, "-trimpath"},
+		{"agent custom cache wins", map[string]string{"GOCACHE": "/agent/own/cache"}, "", "off", "/agent/own/cache", ""},
+		{"agent flags win", map[string]string{"GOFLAGS": "-trimpath=false"}, "-mod=readonly", "off", daemonCache, "-trimpath=false"},
+		{"agent empty flags win", map[string]string{"GOFLAGS": ""}, "-mod=readonly", "off", daemonCache, ""},
+		{"host flags win", nil, "-mod=readonly", "off", daemonCache, "-mod=readonly"},
+		{"go env flags win", nil, "", writeTestGoFlags(t), daemonCache, ""},
+		{"agent go env wins", map[string]string{"GOENV": writeTestGoFlags(t)}, "", "off", daemonCache, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+			t.Setenv("GOENV", tc.goEnv)
+			if tc.hostFlags != "" {
+				t.Setenv("GOFLAGS", tc.hostFlags)
+			}
 			captureFile := filepath.Join(t.TempDir(), "agent-env.txt")
 			fakeBin := filepath.Join(t.TempDir(), "claude")
 			script := `#!/bin/sh
-printf '%s' "$GOCACHE" > "$CAPTURE_FILE"
+printf '%s\n%s' "$GOCACHE" "$GOFLAGS" > "$CAPTURE_FILE"
 IFS= read -r _
 printf '%s\n' '{"type":"system","session_id":"sess-go-cache"}'
 printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id":"sess-go-cache","result":"done"}'
@@ -287,9 +325,55 @@ printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"session_id
 			if err != nil {
 				t.Fatalf("read captured agent env: %v", err)
 			}
-			if got := strings.TrimSpace(string(raw)); got != tc.want {
-				t.Fatalf("agent GOCACHE = %q, want %q", got, tc.want)
+			cache, flags, _ := strings.Cut(string(raw), "\n")
+			if cache != tc.wantCache {
+				t.Fatalf("agent GOCACHE = %q, want %q", cache, tc.wantCache)
+			}
+			if tc.customEnv == nil && tc.hostFlags == "" && tc.goEnv == "off" {
+				verifyGoCacheReuse(t, cache, flags)
+			}
+			if flags != tc.wantFlags {
+				t.Fatalf("agent GOFLAGS = %q, want %q", flags, tc.wantFlags)
 			}
 		})
+	}
+}
+
+func writeTestGoFlags(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "go-env")
+	if err := os.WriteFile(path, []byte("GOFLAGS=-mod=readonly\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func verifyGoCacheReuse(t *testing.T, cache, flags string) {
+	t.Helper()
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		dir := t.TempDir()
+		for name, contents := range map[string]string{
+			"go.mod":   "module example.org/cache-reuse\n\ngo 1.23\n",
+			"reuse.go": "package reuse\nconst Value = 1\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.CommandContext(t.Context(), goTool, "build", "-x", ".")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOENV=off", "GOWORK=off", "GOCACHE="+cache, "GOFLAGS="+flags)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("build in folder %d: %v\n%s", i+1, err, output)
+		}
+		compiled := strings.Contains(string(output), " -p example.org/cache-reuse ")
+		if compiled != (i == 0) {
+			t.Fatalf("folder %d compiled module package = %v, want %v\n%s", i+1, compiled, i == 0, output)
+		}
 	}
 }
