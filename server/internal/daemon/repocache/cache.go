@@ -2764,13 +2764,35 @@ fi
 	}
 	var runTrailer string
 	if recordRun {
-		runTrailer = `# Use the running task's ID, including when amending a commit from another run.
-if [ -n "${MULTICA_TASK_ID:-}" ]; then
+		runTrailer = `record_multica_run() {
+  [ -n "${MULTICA_TASK_ID:-}" ] || return 0
+  # A message reused from a commit retains its attribution (amend, -C, -c).
+  [ "$COMMIT_SOURCE" != commit ] || return 0
+
+  # The sequencer can report a replay as a new message. Its state is per worktree.
+  GIT_WORKTREE_DIR="$(git rev-parse --absolute-git-dir 2>/dev/null)" || return 0
+  for state in CHERRY_PICK_HEAD rebase-merge rebase-apply; do
+    [ ! -e "$GIT_WORKTREE_DIR/$state" ] || return 0
+  done
+
+  # shortcut: amend -m/-F looks like a new message. With identical author metadata,
+  # only allow the same run's stamp until Git exposes the amend operation.
+  if [ "$COMMIT_SOURCE" = message ] && [ -n "${GIT_AUTHOR_DATE:-}" ]; then
+    author_time="${GIT_AUTHOR_DATE%% *}"
+    author="$GIT_AUTHOR_NAME <$GIT_AUTHOR_EMAIL> ${author_time#@}"
+    head="$(git show -s --format='%an <%ae> %at|%(trailers:key=Multica-Run,valueonly)' HEAD 2>/dev/null)"
+    case "$head" in
+      "$author|$MULTICA_TASK_ID") ;; # A new commit in the same second can retain this run.
+      "$author|"*) return 0 ;;
+    esac
+  fi
+
   # Git can pass a merge message with no final newline.
-  printf '\n' >> "$COMMIT_MSG_FILE" || exit $?
-  git interpret-trailers --in-place --if-exists replace --if-missing add \
-    --trailer "Multica-Run: $MULTICA_TASK_ID" "$COMMIT_MSG_FILE" || exit $?
-fi
+  printf '\n' >> "$COMMIT_MSG_FILE" || return $?
+  git interpret-trailers --in-place --if-exists doNothing --if-missing add \
+    --trailer "Multica-Run: $MULTICA_TASK_ID" "$COMMIT_MSG_FILE"
+}
+record_multica_run || exit $?
 
 `
 	}

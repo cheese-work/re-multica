@@ -3214,6 +3214,7 @@ func TestCheckoutRunTrailer(t *testing.T) {
 		t.Run(fmt.Sprintf("isolated=%t", isolated), func(t *testing.T) {
 			const first = "11111111-0000-0000-0000-000000000000"
 			const second = "22222222-0000-0000-0000-000000000000"
+			identityTestEnvironment(t)
 			source := createTestRepo(t)
 			cache := New(t.TempDir(), testLogger())
 			if err := cache.Sync("ws-1", []RepoInfo{{URL: source}}); err != nil {
@@ -3226,32 +3227,95 @@ func TestCheckoutRunTrailer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("MULTICA_TASK_ID", first)
-			assertRun := func(want string) {
+			git := func(t *testing.T, args ...string) string {
 				t.Helper()
-				trailers := gitIdentityCommand(t, "-C", checkout.Path, "log", "-1", "--format=%(trailers:only)")
-				if strings.TrimSpace(trailers) != "Multica-Run: "+want {
-					t.Fatalf("unexpected trailers for %s: %q", want, trailers)
+				return gitIdentityCommand(t, append([]string{"-C", checkout.Path}, args...)...)
+			}
+			assertRun := func(t *testing.T, ref, run string) {
+				t.Helper()
+				want := ""
+				if run != "" {
+					want = "Multica-Run: " + run
+				}
+				if got := git(t, "show", "-s", "--format=%(trailers:only)", ref); got != want {
+					t.Errorf("%s trailers = %q, want %q", ref, got, want)
 				}
 			}
-			gitIdentityCommand(t, "-C", checkout.Path, "branch", "side")
-			runGitAuthored(t, checkout.Path, "commit", "--allow-empty", "-m", "normal commit")
-			assertRun(first)
-			gitIdentityCommand(t, "-C", checkout.Path, "switch", "side")
-			runGitAuthored(t, checkout.Path, "commit", "--allow-empty", "-m", "side commit")
-			gitIdentityCommand(t, "-C", checkout.Path, "switch", "-")
-			runGitAuthored(t, checkout.Path, "merge", "--no-ff", "--no-edit", "side")
-			assertRun(first)
+			t.Setenv("MULTICA_TASK_ID", first)
+			git(t, "branch", "side")
+			git(t, "commit", "--allow-empty", "-m", "normal commit", "--date=2002-01-01T00:00:00Z")
+			assertRun(t, "HEAD", first)
+			git(t, "switch", "side")
+			git(t, "commit", "--allow-empty", "-m", "side commit", "--date=2002-01-02T00:00:00Z")
+			git(t, "switch", "-")
+			git(t, "merge", "--no-ff", "--no-edit", "side")
+			assertRun(t, "HEAD", first)
+			base := git(t, "rev-parse", "HEAD")
 			if err := cache.WriteGitHubEnabledState("ws-1", false); err != nil {
 				t.Fatal(err)
 			}
+			git(t, "switch", "-c", "originals")
+			for _, fixture := range []struct {
+				file string
+				args []string
+			}{
+				{"agent.txt", []string{"--date=2002-01-03T00:00:00Z"}},
+				{"person.txt", []string{"--date=2002-01-04T00:00:00Z", "--author=Person <person@example.com>"}},
+			} {
+				if fixture.file == "person.txt" {
+					t.Setenv("MULTICA_TASK_ID", "")
+				}
+				if err := os.WriteFile(filepath.Join(checkout.Path, fixture.file), []byte(fixture.file+"\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				git(t, "add", fixture.file)
+				git(t, append([]string{"commit", "-m", fixture.file}, fixture.args...)...)
+			}
+			assertRun(t, "originals^", first)
+			assertRun(t, "originals", "")
+
 			t.Setenv("MULTICA_TASK_ID", second)
-			runGitAuthored(t, checkout.Path, "commit", "--amend", "--no-edit")
-			assertRun(second)
-			t.Setenv("MULTICA_TASK_ID", "")
-			runGitAuthored(t, checkout.Path, "commit", "--allow-empty", "-m", "local commit outside a run")
-			if trailers := gitIdentityCommand(t, "-C", checkout.Path, "log", "-1", "--format=%(trailers:only)"); trailers != "" {
-				t.Fatalf("unexpected trailers outside a run: %q", trailers)
+			git(t, "switch", "-c", "destination", base)
+			for _, message := range []string{"new commit in second run", "another commit in the same second"} {
+				git(t, "commit", "--allow-empty", "-m", message, "--date=2002-01-05T00:00:00Z")
+				assertRun(t, "destination", second)
+			}
+			t.Run("cherry-pick", func(t *testing.T) {
+				git(t, "switch", "--detach", "destination")
+				git(t, "cherry-pick", "originals^", "originals")
+				assertRun(t, "HEAD^", first)
+				assertRun(t, "HEAD", "")
+			})
+			for _, backend := range []string{"--merge", "--apply"} {
+				t.Run("rebase"+backend, func(t *testing.T) {
+					git(t, "switch", "--detach", "originals")
+					git(t, "rebase", backend, "--onto", "destination", base)
+					assertRun(t, "HEAD^", first)
+					assertRun(t, "HEAD", "")
+				})
+			}
+			for _, original := range []struct {
+				name string
+				ref  string
+				run  string
+			}{
+				{name: "stamped", ref: "originals^", run: first},
+				{name: "person", ref: "originals"},
+			} {
+				t.Run("amend/"+original.name, func(t *testing.T) {
+					git(t, "switch", "--detach", original.ref)
+					git(t, "commit", "--amend", "--no-edit")
+					assertRun(t, "HEAD", original.run)
+				})
+				t.Run("amend-with-message/"+original.name, func(t *testing.T) {
+					git(t, "switch", "--detach", original.ref)
+					message := "reworded commit"
+					if original.run != "" {
+						message += "\n\nMultica-Run: " + original.run
+					}
+					git(t, "commit", "--amend", "-m", message)
+					assertRun(t, "HEAD", original.run)
+				})
 			}
 		})
 	}
