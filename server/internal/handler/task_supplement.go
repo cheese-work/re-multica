@@ -988,7 +988,7 @@ func (h *Handler) claimPilotSupplement(ctx context.Context, params db.ClaimNextT
 	for _, a := range files {
 		ids = append(ids, a.ID)
 	}
-	tag, err := tx.Exec(ctx, `UPDATE pilot_claim_receipt SET attachment_ids=attachment_ids || $2::uuid[] WHERE task_id=$1`, params.TaskID, ids)
+	tag, err := tx.Exec(ctx, `UPDATE task_token SET pilot_attachment_ids=pilot_attachment_ids || $2::uuid[] WHERE task_id=$1 AND purpose='pilot' AND pilot_dispatched_at IS NOT NULL`, params.TaskID, ids)
 	if err != nil {
 		return row, nil, err
 	}

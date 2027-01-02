@@ -5010,14 +5010,12 @@ func (s *TaskService) FinalizeTaskClaim(
 			return fmt.Errorf("create task token: %w", err)
 		}
 		if task.PilotRuntimeID.Valid {
-			if _, err := tx.Exec(ctx, `UPDATE task_token SET purpose='pilot', pilot_runtime_id=$2, pilot_generation=$3 WHERE id=$1`,
-				token.ID, task.PilotRuntimeID, task.PilotGeneration); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO pilot_claim_receipt (task_id,token_id,dispatched_at,attachment_ids)
-                SELECT $1,$2,$3,ARRAY(SELECT a.id FROM attachment a WHERE a.workspace_id=$4 AND a.issue_id=$5
-                  AND (a.comment_id=ANY($6::uuid[]) OR (a.comment_id IS NULL AND a.id=ANY($7::uuid[]))))`,
-				task.ID, token.ID, task.DispatchedAt, token.WorkspaceID, task.IssueID, commentReceipt.IDs, commentReceipt.IssueAttachmentIDs); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE task_token SET purpose='pilot', pilot_runtime_id=$2, pilot_generation=$3,
+                pilot_dispatched_at=$4, pilot_attachment_ids=ARRAY(SELECT a.id FROM attachment a
+                    WHERE a.workspace_id=$5 AND a.issue_id=$6
+                    AND (a.comment_id=ANY($7::uuid[]) OR (a.comment_id IS NULL AND a.id=ANY($8::uuid[]))))
+                WHERE id=$1`, token.ID, task.PilotRuntimeID, task.PilotGeneration, task.DispatchedAt,
+				token.WorkspaceID, task.IssueID, commentReceipt.IDs, commentReceipt.IssueAttachmentIDs); err != nil {
 				return err
 			}
 		}

@@ -15,8 +15,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/multica-ai/multica/server/internal/analytics"
+	"github.com/multica-ai/multica/server/internal/connectedapps"
 	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/featureflags"
+	"github.com/multica-ai/multica/server/internal/integrations/composio"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -193,7 +195,7 @@ func TestPilotClaimProjection(t *testing.T) {
 		t.Fatal("missing supplement or its attachment")
 	}
 	laterFile := attach("after-claim.txt")
-	if f.Count(t, "SELECT count(*) FROM pilot_claim_receipt WHERE task_id=$1 AND $2::uuid=ANY(attachment_ids) AND NOT ($3::uuid=ANY(attachment_ids))", task, approvedFile, laterFile) != 1 {
+	if f.Count(t, "SELECT count(*) FROM task_token WHERE task_id=$1 AND purpose='pilot' AND $2::uuid=ANY(pilot_attachment_ids) AND NOT ($3::uuid=ANY(pilot_attachment_ids))", task, approvedFile, laterFile) != 1 {
 		t.Fatal("supplement receipt did not pin the exact attachment set")
 	}
 
@@ -313,7 +315,14 @@ func TestPilotCommentCompletion(t *testing.T) {
 			approved := seedFile("approved.txt")
 			excluded := seedFile("excluded.txt")
 			f.Exec(t, "UPDATE issue SET description=$2 WHERE id=$1", issue, "[approved](/api/attachments/"+approved+"/download)")
-			router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+			flags := featureflag.NewStaticProvider()
+			flags.Set(featureflags.ComposioMCPApps, featureflag.Rule{Default: true})
+			router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{FeatureFlags: featureflag.NewService(flags)})
+			gateway, err := connectedapps.New(connectedapps.Config{Queries: h.Queries, Composio: &composio.Service{}, TokenSecret: []byte("fixture"), PublicBaseURL: "http://example.test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.ConnectedApps = gateway
 			t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
 			h.Storage = storage.NewLocalStorageFromEnv()
 
@@ -365,7 +374,10 @@ func TestPilotCommentCompletion(t *testing.T) {
 				api("GET", "/api/agents", nil, 403)
 				api("GET", "/api/agents/"+agent+"/env", nil, 403)
 				api("POST", "/api/agents/"+agent+"/mcp-servers", map[string]string{"server_id": uuid.NewString()}, 403)
-				api("POST", "/api/daemon/github/repo-token", nil, 401)
+				api("POST", "/api/daemon/workspaces/"+f.WorkspaceID+"/github/repo-token", nil, 401)
+				api("POST", "/api/cli-token", nil, 403)
+				api("POST", "/api/apps/mcp", nil, 401)
+				api("POST", "/api/apps/mcp/example", nil, 404)
 				api("GET", base+"/", nil, 403)
 				mismatched := httptest.NewRequest("GET", base, nil)
 				mismatched.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
@@ -393,23 +405,28 @@ func TestPilotCommentCompletion(t *testing.T) {
 				standard("GET", "/api/attachments/"+excluded+"/download-metadata", nil, 200)
 				standard("POST", "/api/issues/"+linuxIssue+"/comments", map[string]string{"content": "/note Linux report"}, 201)
 
-				var data bytes.Buffer
-				multipartBody := multipart.NewWriter(&data)
-				part, err := multipartBody.CreateFormFile("file", "artifact.txt")
-				if err != nil {
-					t.Fatal(err)
+				upload := func() *httptest.ResponseRecorder {
+					t.Helper()
+					var data bytes.Buffer
+					multipartBody := multipart.NewWriter(&data)
+					part, err := multipartBody.CreateFormFile("file", "artifact.txt")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := part.Write([]byte("pilot artifact")); err != nil {
+						t.Fatal(err)
+					}
+					if err := multipartBody.Close(); err != nil {
+						t.Fatal(err)
+					}
+					req := httptest.NewRequest("POST", "/api/upload-file", &data)
+					req.Header.Set("Content-Type", multipartBody.FormDataContentType())
+					req.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
+					res := httptest.NewRecorder()
+					router.ServeHTTP(res, req)
+					return res
 				}
-				if _, err := part.Write([]byte("pilot artifact")); err != nil {
-					t.Fatal(err)
-				}
-				if err := multipartBody.Close(); err != nil {
-					t.Fatal(err)
-				}
-				req := httptest.NewRequest("POST", "/api/upload-file", &data)
-				req.Header.Set("Content-Type", multipartBody.FormDataContentType())
-				req.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
-				res := httptest.NewRecorder()
-				router.ServeHTTP(res, req)
+				res := upload()
 				var attachment struct{ ID string }
 				if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &attachment) != nil || attachment.ID == "" {
 					t.Fatalf("pilot upload = %d %s", res.Code, res.Body.String())
@@ -447,6 +464,16 @@ func TestPilotCommentCompletion(t *testing.T) {
 				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=2 WHERE issue_id=$1", issue)
 				api("GET", base, nil, 403)
 				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=1 WHERE issue_id=$1", issue)
+				h.Storage = pilotUploadHook{Storage: h.Storage, onUpload: func() {
+					f.Exec(t, "UPDATE pilot_runtime_pin SET generation=2 WHERE issue_id=$1", issue)
+				}}
+				if res := upload(); res.Code != 403 {
+					t.Errorf("upload revoked during storage write = %d, want 403", res.Code)
+				}
+				if f.Count(t, "SELECT count(*) FROM attachment WHERE task_id=$1", task) != 1 {
+					t.Error("revoked upload finalized an attachment")
+				}
+				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=1 WHERE issue_id=$1", issue)
 
 			}
 
@@ -476,4 +503,17 @@ func TestPilotCommentCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+type pilotUploadHook struct {
+	storage.Storage
+	onUpload func()
+}
+
+func (s pilotUploadHook) Upload(ctx context.Context, key string, data []byte, contentType, filename string) (string, error) {
+	link, err := s.Storage.Upload(ctx, key, data, contentType, filename)
+	if err == nil {
+		s.onUpload()
+	}
+	return link, err
 }

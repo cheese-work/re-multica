@@ -773,7 +773,14 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 		params.Url = link
 
 		var att db.CreateAttachmentRow
-		if params.CommentID.Valid {
+		if pilot != nil {
+			att, err = h.finalizePilotArtifact(r.Context(), params)
+			if errors.Is(err, pgx.ErrNoRows) {
+				h.deleteS3Objects(r.Context(), []string{link})
+				denyPilot(w, r)
+				return
+			}
+		} else if params.CommentID.Valid {
 			// A comment attachment is written under the comment's lock, so a
 			// delete that commits while the object uploaded cannot leave it on
 			// a tombstone. A refused upload takes its stored object with it.

@@ -15,7 +15,7 @@ const createTaskToken = `-- name: CreateTaskToken :one
 INSERT INTO task_token (token_hash, task_id, agent_id, workspace_id, user_id, expires_at, id)
 SELECT $1, $2, $3, $4, $5, $6, COALESCE($7::uuid, gen_random_uuid())
 WHERE EXISTS (SELECT 1 FROM workspace WHERE workspace.id = $4 FOR KEY SHARE)
-RETURNING id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at, purpose, pilot_runtime_id, pilot_generation
+RETURNING id, token_hash, task_id, agent_id, workspace_id, user_id, expires_at, created_at, purpose, pilot_runtime_id, pilot_generation, pilot_dispatched_at, pilot_attachment_ids
 `
 
 type CreateTaskTokenParams struct {
@@ -52,6 +52,8 @@ func (q *Queries) CreateTaskToken(ctx context.Context, arg CreateTaskTokenParams
 		&i.Purpose,
 		&i.PilotRuntimeID,
 		&i.PilotGeneration,
+		&i.PilotDispatchedAt,
+		&i.PilotAttachmentIds,
 	)
 	return i, err
 }
