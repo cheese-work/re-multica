@@ -98,9 +98,9 @@ func codexCompactionLoop(s *bufio.Scanner, limit int) bool {
 			Timestamp string
 			Type      string
 			Payload   struct {
-				Type    string
-				Role    string
-				Content []struct{ Text string }
+				Type string
+
+				Content []struct{ Type, Text string }
 				Info    struct {
 					Last struct {
 						Input int `json:"input_tokens"`
@@ -138,11 +138,10 @@ func codexCompactionLoop(s *bufio.Scanner, limit int) bool {
 			case "function_call_output", "custom_tool_call_output", "mcp_tool_call_output", "web_search_call", "local_shell_call_output":
 				compactedWithoutProgress = false
 			case "message":
-				if e.Payload.Role == "assistant" {
-					for _, part := range e.Payload.Content {
-						if strings.TrimSpace(part.Text) != "" {
-							compactedWithoutProgress = false
-						}
+				for _, part := range e.Payload.Content {
+					if part.Type == "output_text" && strings.TrimSpace(part.Text) != "" {
+						compactedWithoutProgress = false
+						break
 					}
 				}
 			}

@@ -7281,6 +7281,8 @@ func TestCodexCompactionResume(t *testing.T) {
 	prompts := strings.Repeat(`{"role":"user"},`, 51) + `{"role":"user"}]}}` + "\n"
 	const next = `{"type":"compacted"}` + "\n"
 	const progress = `{"type":"response_item","payload":{"type":"function_call_output"}}` + "\n"
+	const reply = `{"type":"response_item","payload":{"type":"message","content":[{"type":"output_text","text":"Applied the patch."}]}}` + "\n"
+	const prompt = `{"type":"response_item","payload":{"type":"message","content":[{"type":"input_text","text":"Continue."}]}}` + "\n"
 	usage := func(input, total int) string {
 		return fmt.Sprintf(`{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":%d},"total_token_usage":{"total_tokens":%d}}}}`+"\n", input, total)
 	}
@@ -7294,7 +7296,9 @@ func TestCodexCompactionResume(t *testing.T) {
 		{"fractional threshold", usage(160001, 1), 200_001, true},
 		{"lower limit", usage(120001, 1), 150_000, true},
 		{"latest wins", usage(196000, 1) + progress + next + usage(125000, 2), 200_000, false},
-		{"productive", progress + next, 200_000, false},
+		{"completed tool", progress + next, 200_000, false},
+		{"model output", reply + next, 200_000, false},
+		{"user input", prompt + next, 200_000, true},
 		{"duplicate usage", usage(196000, 1) + progress + next + usage(196000, 1) + usage(125000, 2), 200_000, false},
 		{"back-to-back", usage(90000, 1) + next, 200_000, true},
 	} {
