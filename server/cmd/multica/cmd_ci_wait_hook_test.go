@@ -173,6 +173,43 @@ func TestCIWaitHookBuiltBinary(t *testing.T) {
 				}
 			}
 
+			guard := filepath.Join(t.TempDir(), "policy.py")
+			if err := os.WriteFile(guard, []byte(`import json
+import sys
+
+event = json.load(sys.stdin)
+command = event["tool_input"]["command"]
+if "Fixture error" in command:
+    raise RuntimeError("private policy diagnostics")
+sys.exit(2 if "SAMPLE-42" in command else 0)
+`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("MULTICA_GITHUB_TEXT_GUARD_PATH", guard)
+			for _, tc := range []struct {
+				name, repo, title string
+				unavailable, deny bool
+			}{
+				{"tracking key", "tevo-studio/example", "SAMPLE-42", false, true},
+				{"clean title", "tevo-studio/example", "Improve search", false, false},
+				{"product wording", "tevo-studio/example", "Improve AI agent search", false, false},
+				{"other owner", "example-org/example", "SAMPLE-42", false, false},
+				{"missing policy", "tevo-studio/example", "Improve search", true, true},
+				{"failed policy", "tevo-studio/example", "Fixture error", false, true},
+				{"other owner missing policy", "example-org/example", "SAMPLE-42", true, false},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if tc.unavailable {
+						t.Setenv("MULTICA_GITHUB_TEXT_GUARD_PATH", "")
+					}
+					command := `"$MULTICA_GH_PATH" pr create -R ` + tc.repo + ` --title "` + tc.title + `" --body "Example"`
+					out := run(t.TempDir(), command)
+					if strings.Contains(out, `"permissionDecision":"deny"`) != tc.deny {
+						t.Fatalf("hook returned %q, want deny %v", out, tc.deny)
+					}
+				})
+			}
+
 			out := run(t.TempDir(), "git commit -qm generated")
 			if !strings.Contains(out, "github-token") || strings.Contains(out, syntheticToken()) {
 				t.Fatal("generated payload did not invoke embedded scanner")
