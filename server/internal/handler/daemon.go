@@ -5554,6 +5554,9 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		agentSkillCount += ephemeralCount
 	}
 
+	if task.IssueID.Valid {
+		resp.ExperienceCards = h.claimExperienceCards(r.Context(), *task, parseUUID(resp.WorkspaceID), agent.OwnerID, resp.TriggerCommentContent, resp.ProjectTitle, resp.Repos)
+	}
 	if task.IssueID.Valid && len(resp.Repos) > 0 {
 		resp.ConfirmedAnswers = h.claimConfirmedAnswers(r.Context(), *task, parseUUID(resp.WorkspaceID), resp.TriggerCommentContent, resp.Repos)
 	}

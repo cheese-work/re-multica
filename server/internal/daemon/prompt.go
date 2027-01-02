@@ -189,6 +189,7 @@ func perTurnContextBlocks(task Task, opts promptOpts) string {
 	b.WriteString(buildProjectWorkflowBlock(task))
 	b.WriteString(buildParentIssueBlock(task))
 	b.WriteString(opts.confirmedAnswers)
+	b.WriteString(buildExperienceCardsBlock(task))
 	return b.String()
 }
 

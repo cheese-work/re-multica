@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 
+	"github.com/multica-ai/multica/server/internal/experiencecard"
 	"github.com/multica-ai/multica/server/internal/runtimeapps"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 	"github.com/multica-ai/multica/server/pkg/remotemcp"
@@ -205,7 +206,9 @@ type Task struct {
 	// sub-issue; unrelated to the quick-create ParentIssueID above. Absent on
 	// old servers and for issues without a parent, and then no parent block is
 	// rendered.
-	ParentIssue *ParentIssueData `json:"parent_issue,omitempty"`
+	ParentIssue     *ParentIssueData                `json:"parent_issue,omitempty"`
+	ExperienceCards []experiencecard.BriefCandidate `json:"experience_cards,omitempty"`
+
 	// ConfirmedAnswers are candidates; the daemon verifies each against the
 	// repo cache before a turn may repeat it (RC-678).
 	ConfirmedAnswers []ConfirmedAnswer `json:"confirmed_answers,omitempty"`

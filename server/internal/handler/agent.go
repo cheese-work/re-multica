@@ -26,6 +26,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/dbreader"
 	"github.com/multica-ai/multica/server/internal/entitlement"
+	"github.com/multica-ai/multica/server/internal/experiencecard"
 	"github.com/multica-ai/multica/server/internal/logger"
 	obsmetrics "github.com/multica-ai/multica/server/internal/metrics"
 	"github.com/multica-ai/multica/server/internal/middleware"
@@ -716,7 +717,9 @@ type AgentTaskResponse struct {
 	// quick-create run must file the issue it is about to create. Omitted when
 	// the issue has no parent or the parent cannot be read in this workspace;
 	// the daemon then renders no parent block.
-	ParentIssue *ClaimParentIssue `json:"parent_issue,omitempty"`
+	ParentIssue     *ClaimParentIssue               `json:"parent_issue,omitempty"`
+	ExperienceCards []experiencecard.BriefCandidate `json:"experience_cards,omitempty"`
+
 	// ConfirmedAnswers are member answers about files this run names (RC-678).
 	ConfirmedAnswers []ConfirmedAnswerData `json:"confirmed_answers,omitempty"`
 	// RequestingUserName + RequestingUserProfileDescription mirror the user

@@ -20,9 +20,9 @@ import (
 )
 
 type reviewRuntimeEvidence struct {
-	labs, models  []string
-	ops, ordinary bool
-	unknownAuthor bool
+	labs, models, names []string
+	ops, ordinary       bool
+	unknownAuthor       bool
 }
 
 type reviewRuntimeChoice struct {
@@ -85,6 +85,10 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 				source, err := h.Queries.GetAgentTask(ctx, comment.SourceTaskID)
 				if err == nil && source.StartedAt.Valid && source.AgentID == comment.AuthorID && source.IssueID == issue.ID {
 					evidence.labs = []string{codeReviewRunLab(ctx, h.Queries, source.ID, issue.WorkspaceID)}
+					author, err := h.Queries.GetAgentInWorkspace(ctx, db.GetAgentInWorkspaceParams{ID: source.AgentID, WorkspaceID: issue.WorkspaceID})
+					if err == nil {
+						evidence.names = []string{author.Name + " (Multica)"}
+					}
 				}
 			}
 			return evidence, true, nil
@@ -134,7 +138,7 @@ func (h *Handler) reviewRuntimeInput(ctx context.Context, issue db.Issue, task d
 			live.AuthorModels[i] = strings.ToLower(strings.TrimSpace(model))
 		}
 		return reviewRuntimeEvidence{
-			labs: live.AuthorLabs, models: live.AuthorModels,
+			labs: live.AuthorLabs, models: live.AuthorModels, names: live.AuthorNames,
 			unknownAuthor: slices.Contains(live.AuthorLabs, ""),
 			ordinary:      agentreview.Classify(live.Files, live.Labels).Tier == agentreview.Tier01,
 		}, true, nil

@@ -9,9 +9,9 @@ import (
 const briefCardLimit = 3
 
 type BriefCandidate struct {
-	IssueID  string
-	ClosedAt time.Time
-	Card     Card
+	IssueID  string    `json:"issue_id"`
+	ClosedAt time.Time `json:"closed_at"`
+	Card     Card      `json:"card"`
 }
 
 // SelectForBrief ranks candidates that already passed the claim's visibility,
