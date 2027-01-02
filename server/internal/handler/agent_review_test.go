@@ -295,7 +295,7 @@ func newAgentReviewFixtureForRepo(t *testing.T, reviewerProvider, owner, repo st
 		"issue_id": f.issueID, "runtime_id": authorRuntime,
 		"originator_user_id": testUserID, "accountable_user_id": testUserID})
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{WorkspaceID: parseUUID(testWorkspaceID),
-		InstallationID: f.installationID, AccountLogin: "acme-" + suffix, AccountType: "Organization"}); err != nil {
+		InstallationID: f.installationID, AccountLogin: "acme-" + strings.TrimPrefix(repo, "agent-review-"), AccountType: "Organization"}); err != nil {
 		t.Fatal(err)
 	}
 	dbfx.Cleanup(t, `DELETE FROM github_installation WHERE installation_id = $1`, f.installationID)
