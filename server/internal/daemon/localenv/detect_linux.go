@@ -49,10 +49,18 @@ func listListeners(ctx context.Context) ([]Listener, error) {
 		if len(owned) == 0 {
 			continue
 		}
+		stat, _ := os.ReadFile(filepath.Join(base, "stat"))
+		var started int64
+		if end := strings.LastIndexByte(string(stat), ')'); end >= 0 {
+			fields := strings.Fields(string(stat[end+1:]))
+			if len(fields) > 19 {
+				started, _ = strconv.ParseInt(fields[19], 10, 64)
+			}
+		}
 		cwd, _ := os.Readlink(filepath.Join(base, "cwd"))
 		comm, _ := os.ReadFile(filepath.Join(base, "comm"))
 		for _, l := range owned {
-			l.Cwd, l.Command = cwd, strings.TrimSpace(string(comm))
+			l.Cwd, l.Command, l.started = cwd, strings.TrimSpace(string(comm)), started
 			listeners = append(listeners, l)
 		}
 	}

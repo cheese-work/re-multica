@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@multica/core/i18n/react";
 import type {
@@ -74,9 +74,13 @@ vi.mock("@multica/core/issues/mutations", () => ({
 }));
 const apiMock = vi.hoisted(() => ({
   readIssueEnvironmentLogs: vi.fn(),
+  getIssueEnvironmentScreen: vi.fn(),
   getIssueEnvironmentCommand: vi.fn(),
 }));
-vi.mock("@multica/core/api", () => ({ api: apiMock }));
+vi.mock("@multica/core/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@multica/core/api")>(),
+  api: apiMock,
+}));
 const copyText = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText }));
 const toastError = vi.hoisted(() => vi.fn());
@@ -718,4 +722,77 @@ describe("IssueEnvironmentsSection", () => {
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: /Ask Lambda to start it/ })).toHaveAttribute("aria-disabled", "true");
   });
+});
+
+it("opens a detected device screen and aborts capture on close", async () => {
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  apiMock.getIssueEnvironmentScreen.mockImplementationOnce(() => new Promise(() => {}));
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+  await waitFor(() => expect(apiMock.getIssueEnvironmentScreen).toHaveBeenCalledTimes(1));
+  const signal = apiMock.getIssueEnvironmentScreen.mock.calls[0]?.[2] as AbortSignal | undefined;
+  expect(signal?.aborted).toBe(false);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  await waitFor(() => expect(signal?.aborted).toBe(true));
+});
+
+it.each([503, 502, 504, 429, "network"])("keeps the last screen and retries after %s", async (failure) => {
+  const { ApiError } = await import("@multica/core/api");
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  const createURL = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:pixel");
+  const revokeURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const request = apiMock.getIssueEnvironmentScreen.mockReset()
+    .mockResolvedValueOnce(new Blob())
+    .mockRejectedValueOnce(typeof failure === "number"
+      ? new ApiError("screen unavailable", failure, "Service Unavailable")
+      : new TypeError("Failed to fetch"))
+    .mockImplementation(() => new Promise(() => {}));
+  const view = renderSection();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+    expect(await screen.findByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
+    expect(await screen.findByText("The device screen is unavailable.")).toBeVisible();
+    expect(screen.getByRole("img", { name: "Pixel" })).toHaveAttribute("src", "blob:pixel");
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(3), { timeout: 2_000 });
+  } finally {
+    view.unmount();
+    createURL.mockRestore();
+    revokeURL.mockRestore();
+    request.mockReset();
+  }
+});
+
+
+it("pauses screen capture while hidden and stops after the run ends", async () => {
+  const { ApiError } = await import("@multica/core/api");
+  mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
+  const request = apiMock.getIssueEnvironmentScreen.mockReset()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockRejectedValueOnce(new ApiError("screen run ended", 410, "Gone"));
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const view = renderSection();
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+    expect(request).toHaveBeenCalledTimes(1);
+    const signal = request.mock.calls[0]?.[2] as AbortSignal;
+    vi.useFakeTimers();
+    hidden.mockReturnValue(true);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(signal.aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(request).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    await act(async () => { fireEvent(document, new Event("visibilitychange")); });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(enIssues.environments.screen_ended)).toBeVisible();
+    fireEvent(document, new Event("visibilitychange"));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    view.unmount();
+    vi.useRealTimers();
+    hidden.mockRestore();
+    request.mockReset();
+  }
 });

@@ -2236,6 +2236,12 @@
     }
   },
   "environments": {
+    "view_screen": "查看螢幕",
+    "screen_waiting": "正在等待裝置螢幕...",
+    "screen_unavailable": "裝置螢幕無法使用。",
+    "screen_audience": "只有能查看此議題的人才能查看此螢幕。",
+    "screen_ended": "代理程式執行已結束。",
+    "screen_atd": "ATD 螢幕無法使用。請使用已啟用圖形功能的 Google APIs AVD。",
     "section_title": "環境",
     "running_count_other": "{{count}} 個執行中",
     "this_machine": "本機",
