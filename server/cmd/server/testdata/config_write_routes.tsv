@@ -269,6 +269,9 @@ http	POST	/api/inbox/{id}/snooze	non-config	SnoozeInboxItem
 http	POST	/api/inbox/{id}/unarchive	non-config	UnarchiveInboxItem
 http	POST	/api/inbox/{id}/unread	non-config	MarkInboxUnread
 http	POST	/api/inbox/{id}/unsnooze	non-config	UnsnoozeInboxItem
+http	POST	/api/instance/email/confirm	gated	Confirm
+http	POST	/api/instance/email/preview	non-config	Preview
+http	POST	/api/instance/email/test	non-config	Test
 http	POST	/api/instruction-changes/{id}/confirm	gated	ConfirmInstructionChange
 http	POST	/api/instruction-changes/{id}/reject	gated	RejectInstructionChange
 http	POST	/api/integrations/composio/connect/init	gated	ComposioConnectInit
