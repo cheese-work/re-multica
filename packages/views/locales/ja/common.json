@@ -134,7 +134,7 @@
   "config_approval": {
     "workspace_settings": "ワークスペース設定を更新",
     "agent_context": "エージェントのコンテキスト",
-    "context_change_count": "{{count}} 件の変更",
+    "context_change_count_other": "{{count}} 件の変更",
     "another_context_pending": "この課題には、保留中のエージェントコンテキストの提案がもう1件あります。",
     "waiting_for_review": "独立レビュー待ち",
     "filed_via": "提出元：{{channel}} · {{name}}",

@@ -134,7 +134,7 @@
   "config_approval": {
     "workspace_settings": "更新工作區設定",
     "agent_context": "代理程式的上下文",
-    "context_change_count": "{{count}} 處變更",
+    "context_change_count_other": "{{count}} 處變更",
     "another_context_pending": "此議題還有一項代理人情境提案正在等待。",
     "waiting_for_review": "等待獨立審查",
     "filed_via": "提交管道：{{channel}} · {{name}}",

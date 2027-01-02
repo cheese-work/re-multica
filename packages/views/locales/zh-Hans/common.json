@@ -134,7 +134,7 @@
   "config_approval": {
     "workspace_settings": "更新工作区设置",
     "agent_context": "智能体上下文",
-    "context_change_count": "{{count}} 处更改",
+    "context_change_count_other": "{{count}} 处更改",
     "another_context_pending": "此问题还有一项代理上下文提案正在等待。",
     "waiting_for_review": "等待独立审核",
     "filed_via": "提交渠道：{{channel}} · {{name}}",

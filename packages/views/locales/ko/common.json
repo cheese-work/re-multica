@@ -134,7 +134,7 @@
   "config_approval": {
     "workspace_settings": "워크스페이스 설정 업데이트",
     "agent_context": "에이전트 컨텍스트",
-    "context_change_count": "변경사항 {{count}}개",
+    "context_change_count_other": "변경사항 {{count}}개",
     "another_context_pending": "이 이슈에 대해 대기 중인 에이전트 컨텍스트 제안이 하나 더 있습니다.",
     "waiting_for_review": "독립 검토 대기 중",
     "filed_via": "제출 경로: {{channel}} · {{name}}",
