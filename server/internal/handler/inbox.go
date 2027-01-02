@@ -84,6 +84,15 @@ func inboxResponseRecipient(kind string) string {
 	return kind
 }
 
+func inboxBody(kind string, body pgtype.Text) *string {
+	if kind == inbox.TypeRuntimeQueueNotice {
+		body.String = strings.ReplaceAll(body.String,
+			"Work has waited without a start while capacity is available.",
+			"Cause unknown. Check the daemon for its status.")
+	}
+	return textToPtr(body)
+}
+
 func inboxToResponse(i db.InboxItem) InboxItemResponse {
 	return InboxItemResponse{
 		ID:            uuidToString(i.ID),
@@ -94,7 +103,7 @@ func inboxToResponse(i db.InboxItem) InboxItemResponse {
 		Severity:      i.Severity,
 		IssueID:       uuidToPtr(i.IssueID),
 		Title:         i.Title,
-		Body:          textToPtr(i.Body),
+		Body:          inboxBody(i.Type, i.Body),
 		Read:          i.Read,
 		Archived:      i.Archived,
 		CreatedAt:     timestampToString(i.CreatedAt),
@@ -142,7 +151,7 @@ const inboxListBodyPreviewLimit = 200
 // whole string: the work per row stays bounded by the preview, not by however
 // long the comment happens to be.
 func inboxListBody(notifType string, issueID pgtype.UUID, body pgtype.Text) *string {
-	full := textToPtr(body)
+	full := inboxBody(notifType, body)
 	if full == nil || notifType != "new_comment" || !issueID.Valid {
 		return full
 	}

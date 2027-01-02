@@ -25,9 +25,14 @@
       "paused": "Pausa manual",
       "offline": "Sin conexión",
       "busy": "Todas las plazas ocupadas",
+      "agent_busy": "Agente ocupado",
       "quota": "En espera por la cuota del proveedor",
-      "unknown": "Motivo sin informar"
+      "unknown": "Causa desconocida"
     },
+    "last_claim": "Última ejecución aceptada: {{when}}",
+    "no_last_claim": "No hay ejecuciones aceptadas registradas",
+    "update_daemon": "El daemon {{version}} es demasiado antiguo para informar del motivo. Actualízalo a una versión que informe de las pausas de la cola.",
+    "affected_agents": "Agentes afectados: {{agents}}",
     "task_wait": {
       "review_evidence_timeout": "Se agotó el tiempo al leer las evidencias de la solicitud de cambios",
       "review_evidence_unavailable": "Las evidencias de la solicitud de cambios no están disponibles",
@@ -45,6 +50,7 @@
       "paused": "Se reanuda cuando un operador reactive los envíos",
       "offline": "Se reanuda al reconectarse el daemon",
       "busy": "Se reanuda cuando se libere una plaza",
+      "agent_busy": "Se reanuda cuando el agente pueda aceptar más trabajo",
       "quota": "Se reanuda cuando el proveedor admita más trabajo",
       "unknown": "Consulta el estado del daemon"
     }

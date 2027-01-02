@@ -279,6 +279,7 @@ vi.mock("@multica/core/modals", () => ({
   }),
 }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws-1" }),
   useWorkspacePaths: () => ({
     agents: () => "/acme/agents",
     agentDetail: (id: string) => `/acme/agents/${id}`,
