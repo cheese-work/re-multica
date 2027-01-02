@@ -51,11 +51,11 @@ function Notice({ children, action }: { children: React.ReactNode; action?: Reac
   return <div role="status">{children}{action}</div>;
 }
 
-function renderNotices(canEdit = true) {
+function renderNotices(canEdit = true, currentAgent = agent, currentRuntime = runtime) {
   render(
     <I18nProvider locale="en" resources={{ en: { common: enCommon, agents: enAgents } }}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <AgentHealthNotices agent={agent} runtime={runtime} canEdit={canEdit} Notice={Notice} />
+        <AgentHealthNotices agent={currentAgent} runtime={currentRuntime} canEdit={canEdit} Notice={Notice} />
       </QueryClientProvider>
     </I18nProvider>,
   );
@@ -74,6 +74,14 @@ describe("AgentHealthNotices", () => {
     tasksRef.current = [];
     modelsRef.current = [{ id: "custom:alpha:model-a", label: "model-a" }];
     orderRef.entries = [];
+  });
+
+  it.each([
+    [null, "Overdue runs are waiting to start."],
+    ["2027-01-01T12:00:00Z", "Overdue runs are waiting for the paused runtime."],
+  ])("shows overdue queue state with paused_at=%s", (pausedAt, message) => {
+    renderNotices(false, { ...agent, queue_stalled: true }, { ...runtime, paused_at: pausedAt });
+    expect(screen.getByText(message)).toBeInTheDocument();
   });
 
   it("names the runtime a model warning was checked on when there is a backup", async () => {

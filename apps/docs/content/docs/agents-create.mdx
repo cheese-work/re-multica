@@ -146,6 +146,8 @@ To change several agents at once, such as rotating an API key they share, select
 
 ## Custom arguments and MCP
 
+Each agent saves custom arguments separately for each runtime, including backups. Switching restores the destination’s arguments without prompting. A runtime with no saved arguments starts empty. If you send `custom_args` with `runtime_id`, the arguments apply to the destination.
+
 Custom arguments are passed to the AI coding tool as an array, item by item, without shell expansion. Whether an argument is valid is up to the tool; model configuration that already has a dedicated field doesn't need to be repeated here.
 
 Arguments reserved by the runtime adapter are rejected when creating an agent, editing its custom arguments, or changing its runtime. The error names the conflicting argument. For example, Multica runs Claude Code with `--permission-mode bypassPermissions`; setting `--permission-mode dontAsk` in custom arguments is rejected. Clearing custom arguments with `[]` allows a runtime change when the saved arguments conflict with the target runtime.
