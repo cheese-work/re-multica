@@ -173,21 +173,13 @@ export function IssueEnvironmentsSection({
   const runtimeOnline = useMemo(() => new Map(runtimes.map((runtime) => [runtime.id, runtime.status === "online"])), [runtimes]);
   const ordinals = useMemo(() => runOrdinals(tasks), [tasks]);
 
-  const [screenRunsEnded, setScreenRunsEnded] = useState<Record<string, string>>({});
+  const [screenRunsEnded, setScreenRunsEnded] = useState<ReadonlySet<string>>(() => new Set());
   const endScreenRun = useCallback((taskId: string) => {
-    const endedAt = new Date().toISOString();
-    setScreenRunsEnded((ended) => ({ ...ended, [taskId]: endedAt }));
+    setScreenRunsEnded((ended) => new Set([...ended, taskId]));
     void qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
   }, [issueId, qc]);
   const tasksById = new Map(tasks.map((task) => [task.id, task]));
-  const envs = (data?.environments ?? []).map((env): IssueEnvironment => {
-    if (env.kind !== "android_screen" || !isLive(env)) return env;
-    const task = tasksById.get(env.task_id);
-    const endedAt = task && !isActiveTaskStatus(task.status)
-      ? task.completed_at ?? env.last_seen_at
-      : screenRunsEnded[env.task_id];
-    return endedAt ? { ...env, state: "stopped", ended_at: endedAt } : env;
-  });
+  const envs = data?.environments ?? [];
   const configs = data?.configs ?? [];
   const pendingStarts = data?.pending_starts ?? [];
   const failedStarts = data?.failed_starts ?? [];
@@ -359,19 +351,23 @@ export function IssueEnvironmentsSection({
     </div>
   );
 
-  const renderEnv = (env: IssueEnvironment, group: MachineGroup<unknown>) => (
-    <EnvironmentRow
-      key={env.id}
-      issueId={issueId}
-      env={env}
-      access={access(env, group)}
-      pinned={pinned.includes(env)}
-      actorName={actorName}
-      screenAgentName={getActorName("agent", env.agent_id ?? tasksById.get(env.task_id)?.agent_id ?? "")}
-      onScreenRunEnd={endScreenRun}
-      onControl={runControl}
-    />
-  );
+  const renderEnv = (env: IssueEnvironment, group: MachineGroup<unknown>) => {
+    const task = tasksById.get(env.task_id);
+    return (
+      <EnvironmentRow
+        key={env.id}
+        issueId={issueId}
+        env={env}
+        access={access(env, group)}
+        pinned={pinned.includes(env)}
+        actorName={actorName}
+        screenAgentName={getActorName("agent", task?.agent_id || env.agent_id || "")}
+        screenRunEnded={screenRunsEnded.has(env.task_id) || (!!task && !isActiveTaskStatus(task.status))}
+        onScreenRunEnd={endScreenRun}
+        onControl={runControl}
+      />
+    );
+  };
 
   const declaringConfig = (start: IssueEnvironmentActionRecord) => {
     for (const config of configs) {
@@ -576,6 +572,7 @@ function EnvironmentRow({
   pinned,
   actorName,
   screenAgentName,
+  screenRunEnded,
   onScreenRunEnd,
   onControl,
 }: {
@@ -585,16 +582,17 @@ function EnvironmentRow({
   pinned: boolean;
   actorName: (record: IssueEnvironmentActionRecord) => string;
   screenAgentName: string;
+  screenRunEnded: boolean;
   onScreenRunEnd: (taskId: string) => void;
   onControl: (control: IssueEnvironmentControl) => void;
 }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const [logsOpen, setLogsOpen] = useState(false);
-  const [screenOpen, setScreenOpen] = useState(false);
+  const [screenOpenTaskId, setScreenOpenTaskId] = useState<string | null>(null);
   const screenExpired = t(($) => $.environments.screen_expired);
   const closeScreen = useCallback((reason?: "ended" | "expired") => {
-    setScreenOpen(false);
+    setScreenOpenTaskId(null);
     if (reason === "ended") onScreenRunEnd(env.task_id);
     if (reason === "expired") toast.info(screenExpired);
   }, [env.task_id, onScreenRunEnd, screenExpired]);
@@ -603,6 +601,7 @@ function EnvironmentRow({
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const live = isLive(env);
+  const showScreen = env.kind === "android_screen" && live && !screenRunEnded;
   const pending = pendingAction(env);
   const failure = pending ? null : recentFailure(env, Date.now());
   const declared = env.source === "config";
@@ -710,14 +709,14 @@ function EnvironmentRow({
           {t(($) => $.environments.screen_atd)}
         </p>
       )}
-      {env.kind === "android_screen" && live && (
+      {showScreen && (
         <div className="px-2 pb-2 pl-8">
-          <Button variant="outline" size="xs" onClick={() => setScreenOpen(true)} disabled={env.state !== "running" || access.offline}>
+          <Button variant="outline" size="xs" onClick={() => setScreenOpenTaskId(env.task_id)} disabled={env.state !== "running" || access.offline}>
             {t(($) => $.environments.view_screen)}
           </Button>
         </div>
       )}
-      {live && screenOpen && (
+      {showScreen && env.task_id === screenOpenTaskId && (
         <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} agentName={screenAgentName} onClose={closeScreen} />
       )}
       {pinned && (

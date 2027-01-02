@@ -186,13 +186,14 @@ function renderSection(
   props: { assigneeType?: "agent" | "member" | null; assigneeId?: string | null; reveal?: boolean; onRevealEnd?: () => void } = {},
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <I18nProvider resources={TEST_RESOURCES} locale="en">
         <IssueEnvironmentsSection issueId="issue-1" {...props} />
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return { ...view, qc };
 }
 
 async function openRowMenu(row: HTMLElement) {
@@ -792,8 +793,7 @@ it("pauses screen capture while hidden and stops after the run ends", async () =
     expect(request).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "View screen" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /1 ended/ }));
-    expect(screen.getByText("Stopped")).toBeVisible();
+    expect(screen.getByText("Running")).toBeVisible();
     fireEvent(document, new Event("visibilitychange"));
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     expect(request).toHaveBeenCalledTimes(2);
@@ -832,14 +832,43 @@ it("closes an expired screen, aborts capture, and reopens it in one click", asyn
   }
 });
 
-it("moves a stale running device row to ended when the owning task is already complete", async () => {
+it("keeps the device running and stoppable after its run ends", async () => {
   mockEnvironments = [environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" })];
-  mockTasks = [task({ status: "completed", completed_at: new Date().toISOString() })];
-  renderSection();
+  mockTasks = [task({ status: "running" })];
+  const request = apiMock.getIssueEnvironmentScreen.mockReset().mockImplementation(() => new Promise(() => {}));
+  const { qc } = renderSection();
 
-  fireEvent.click(await screen.findByRole("button", { name: /1 ended/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+  const signal = request.mock.calls[0]?.[2] as AbortSignal;
+  await act(async () => { qc.setQueryData(["issues", "tasks", "issue-1"], [task({ status: "completed" })]); });
+
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(signal.aborted).toBe(true);
   const row = screen.getByTestId("environment-row");
-  expect(within(row).getByText("Stopped")).toBeVisible();
-  expect(within(row).queryByText("Running")).not.toBeInTheDocument();
+  expect(within(row).getByText("Running")).toBeVisible();
+  expect(within(row).queryByText("Stopped")).not.toBeInTheDocument();
   expect(within(row).queryByRole("button", { name: "View screen" })).not.toBeInTheDocument();
+  expect(within(await openRowMenu(row)).getByRole("menuitem", { name: "Stop..." })).toBeEnabled();
+});
+
+it("opens a reused device under the agent of its newly reported active run", async () => {
+  const device = environment({ name: "Pixel", kind: "android_screen", source: "detected", url: "" });
+  const newAgent = { ...lambda, id: "agent-2", name: "Nova" };
+  const oldRun = task({ status: "completed" });
+  const newRun = task({ id: "task-2", agent_id: newAgent.id, status: "running" });
+  mockEnvironments = [device];
+  mockTasks = [oldRun, newRun];
+  mockAgents = [lambda, newAgent];
+  apiMock.getIssueEnvironmentScreen.mockReset().mockImplementation(() => new Promise(() => {}));
+  const { qc } = renderSection();
+
+  expect(await screen.findByText("Running")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "View screen" })).not.toBeInTheDocument();
+  await act(async () => {
+    qc.setQueryData(["issues", "ws-1", "environments", "issue-1"], {
+      environments: [{ ...device, task_id: newRun.id }],
+    });
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "View screen" }));
+  expect(screen.getByRole("dialog", { name: "Pixel" })).toHaveAccessibleDescription(/Agent: Nova · View only/);
 });
