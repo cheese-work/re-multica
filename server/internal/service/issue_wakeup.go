@@ -407,7 +407,7 @@ func (s *IssueWakeupService) ArmCommentDispatchFollowup(ctx context.Context, del
 	in := WakeupInput{
 		AgentID: util.UUIDToString(delivery.AgentID), ParentCommentID: util.UUIDToString(delivery.CommentID),
 		Kind: "at", Mode: "once", AfterSeconds: int64(commentDispatchFollowupDelay.Seconds()),
-		Instruction: "Check the linked delegation comment and record the evidence that its requested outcome is verified. For live work, verify the revision actually serving before marking delivery complete.",
+		Instruction: commentDispatchFollowupInstruction,
 	}
 	_, err := s.save(ctx, delivery.IssueID, member, delivery.AuthoringTaskID, pgtype.UUID{}, in, nil, &delivery)
 	return err
@@ -457,8 +457,8 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 		if parked && dispatch.ActorType != "member" {
 			return out, ErrCommentDispatchFollowupInactive
 		}
-		if !active || parked {
-			// Explicit mentions can still run where wakeups are disabled.
+		if !active || parked || (dispatch.ActorType == "agent" && !member.Valid) {
+			// Explicit mentions can run where wakeups are disabled or lack a member sponsor.
 			return out, nil
 		}
 	} else if !active {
@@ -1402,9 +1402,10 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 	if err != nil {
 		return err
 	}
-	// Inputs a claimed run took along count once that run starts; until then
-	// they wait with it, and they come back if it ends without starting.
-	receipts, _, taken, err := takenReceipts(ctx, q, receipts)
+	// Ordinary joined inputs count at start. Delegation checks settle at the
+	// joining run's terminal state, so the receipt preserves their tracking.
+	dispatchFollowup := isCommentDispatchFollowup(w.ID)
+	receipts, _, taken, err := takenReceipts(ctx, q, receipts, dispatchFollowup)
 	if err != nil {
 		return err
 	}
@@ -1434,7 +1435,16 @@ func (s *IssueWakeupService) dispatch(ctx context.Context, prev db.IssueWakeup) 
 			if err = q.AdvanceIssueWakeup(ctx, db.AdvanceIssueWakeupParams{ID: w.ID, Enabled: false, LastTaskID: w.LastTaskID}); err != nil {
 				return err
 			}
-			if timedOut {
+			if dispatchFollowup {
+				// Delegation checks keep their receipt until the joining run
+				// ends, so terminal settlement and receipt consumption commit together.
+				task := taken[len(taken)-1].task
+				if issue.Status != issuestatus.Backlog && !finishedIssueNeedsOperator(task) {
+					if err = settleCommentDispatchCheck(ctx, tx, q, w, task); err != nil {
+						return err
+					}
+				}
+			} else if timedOut {
 				if err = markTimedOut(); err != nil {
 					return err
 				}

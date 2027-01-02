@@ -75,6 +75,8 @@ const (
 	ReasonInternalError         = dispatch.ReasonInternalError
 )
 
+const ReasonUntrackedNoMemberSponsor = dispatch.ReasonUntrackedNoMemberSponsor
+
 // DispatchTarget is the caller-visible reference to an execution target. Name
 // is populated ONLY when the caller is allowed to see the target; a blocked
 // private-agent invoke returns Type/ID (already known to the caller from their

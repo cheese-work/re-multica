@@ -19,6 +19,9 @@ const (
 	ReasonQueued    ReasonCode = "queued"
 	ReasonCoalesced ReasonCode = "coalesced"
 	ReasonDeferred  ReasonCode = "deferred"
+	// ReasonUntrackedNoMemberSponsor: an accepted agent handoff has no member
+	// sponsor to own its follow-up wait.
+	ReasonUntrackedNoMemberSponsor ReasonCode = "untracked_no_member_sponsor"
 	// ReasonRunSuppressed: an issue write would have started a run, and the
 	// caller's suppress_run (the CLI's --no-start) held it back. Kept apart from
 	// deferred, which backlog parking also reports, so a client can tell a run

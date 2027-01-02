@@ -705,8 +705,10 @@ type takenRun struct {
 // for. It returns the free ones (including those of a run that ended without
 // starting, which go back to the rule), whether a run that has not started
 // yet still holds some, and the runs that started with some, whose inputs
-// the caller consumes as a merged firing.
-func takenReceipts(ctx context.Context, q *db.Queries, receipts []db.IssueWakeupReceipt) ([]db.IssueWakeupReceipt, bool, []takenRun, error) {
+// the caller consumes as a merged firing. Delegation checks keep live
+// reservations until terminal and consume a member's cancellation even
+// when the reserving run never started.
+func takenReceipts(ctx context.Context, q *db.Queries, receipts []db.IssueWakeupReceipt, waitForTerminal bool) ([]db.IssueWakeupReceipt, bool, []takenRun, error) {
 	byRun := map[pgtype.UUID][]db.IssueWakeupReceipt{}
 	var runs []pgtype.UUID
 	for _, r := range receipts {
@@ -728,10 +730,13 @@ func takenReceipts(ctx context.Context, q *db.Queries, receipts []db.IssueWakeup
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, false, nil, err
 		}
+		terminal := task.Status == "completed" || task.Status == "failed" || task.Status == "cancelled"
 		switch {
-		case err == nil && (task.StartedAt.Valid || task.Status == "running"):
+		case err == nil && waitForTerminal && !terminal:
+			holding = true
+		case err == nil && (task.StartedAt.Valid || task.Status == "running" || (waitForTerminal && humanCancelledDispatchCheck(task))):
 			taken = append(taken, takenRun{task: task, receipts: byRun[id]})
-		case err == nil && task.Status != "completed" && task.Status != "failed" && task.Status != "cancelled":
+		case err == nil && !terminal:
 			holding = true
 		default:
 			ids := make([]pgtype.UUID, 0, len(byRun[id]))

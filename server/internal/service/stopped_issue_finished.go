@@ -14,6 +14,16 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
+// A provider refusal or unsafe process state still needs operator action.
+func finishedIssueNeedsOperator(task db.AgentTaskQueue) bool {
+	switch taskfailure.Reason(task.FailureReason.String) {
+	case taskfailure.ReasonAgentProviderContentFilter, taskfailure.ReasonProcessCleanupUnconfirmed, taskfailure.ReasonProcessCleanupBlocked:
+		return true
+	default:
+		return false
+	}
+}
+
 // RecoverFinishedIssue extends the existing stopped-issue check at completion.
 // Its receipts live on the source and recovery runs; retries inherit context.
 // The workspace's existing opt-in remains the kill switch.
@@ -21,9 +31,7 @@ func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.A
 	if !task.IssueID.Valid || s.Tasks.TxStarter == nil {
 		return nil
 	}
-	// A provider refusal or unsafe process state still needs operator action.
-	switch taskfailure.Reason(task.FailureReason.String) {
-	case taskfailure.ReasonAgentProviderContentFilter, taskfailure.ReasonProcessCleanupUnconfirmed, taskfailure.ReasonProcessCleanupBlocked:
+	if finishedIssueNeedsOperator(task) && !humanCancelledDispatchCheck(task) {
 		return nil
 	}
 	if task.TriggerEvidenceKind.String == "issue_wakeup" && isCommentDispatchFollowup(task.TriggerEvidenceRefID) {

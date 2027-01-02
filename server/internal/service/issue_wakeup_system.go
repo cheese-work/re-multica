@@ -803,7 +803,7 @@ func (s *IssueWakeupService) dispatchSystem(ctx context.Context, prev db.IssueWa
 	}
 	// Facts a claimed run took along count once that run starts; until then
 	// they wait with it, and they come back if it ends without starting.
-	receipts, _, taken, err := takenReceipts(ctx, q, receipts)
+	receipts, _, taken, err := takenReceipts(ctx, q, receipts, false)
 	if err != nil {
 		return err
 	}

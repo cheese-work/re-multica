@@ -352,7 +352,7 @@ func (h *Handler) armCommentDispatchFollowup(ctx context.Context, obligation db.
 	if obligation.ActorType == "member" {
 		member = obligation.ActorID
 	}
-	if !member.Valid {
+	if !member.Valid && obligation.ActorType != "agent" {
 		return service.ErrAttributionFailClosed
 	}
 	svc := service.IssueWakeupService{Tasks: h.TaskService}
