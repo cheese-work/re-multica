@@ -1485,3 +1485,43 @@ func unhex(c byte) byte {
 	}
 	return 0
 }
+
+// TestSweepDispatchedTaskRecordsWhyItNeverStarted keeps a never-started run from
+// ending as a bare "task timed out" (RC-1638).
+func TestSweepDispatchedTaskRecordsWhyItNeverStarted(t *testing.T) {
+	if testPool == nil {
+		t.Skip("no database connection")
+	}
+
+	// The claim sets the lease to dispatched_at + 45s; only the daemon moves it later.
+	for name, tc := range map[string]struct{ leaseAfterDispatch, want string }{
+		"never prepared":    {"45 seconds", "task timed out: dispatched but never started; the daemon never reported preparing it"},
+		"stopped preparing": {"2 minutes", "task timed out: dispatched but never started; the daemon stopped reporting while preparing it"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			issueID, agentID, taskID := setupSweeperTestFixture(t, "dispatched")
+			t.Cleanup(func() { cleanupSweeperFixture(t, issueID, agentID) })
+			if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET prepare_lease_expires_at = dispatched_at + $2::text::interval WHERE id = $1`, taskID, tc.leaseAfterDispatch); err != nil {
+				t.Fatalf("set prepare lease: %v", err)
+			}
+
+			taskSvc := service.NewTaskService(db.New(testPool), testPool, nil, events.New())
+			if _, err := taskSvc.FailStaleTasks(ctx, db.FailStaleTasksParams{
+				DispatchTimeoutSecs:       300.0,
+				RunningTimeoutSecs:        9000.0,
+				RuntimeReconnectGraceSecs: defaultRuntimeReconnectGrace.Seconds(),
+			}); err != nil {
+				t.Fatalf("FailStaleTasks failed: %v", err)
+			}
+
+			var got, reason string
+			if err := testPool.QueryRow(ctx, `SELECT error, failure_reason FROM agent_task_queue WHERE id = $1`, taskID).Scan(&got, &reason); err != nil {
+				t.Fatalf("read task: %v", err)
+			}
+			if got != tc.want || reason != "timeout" {
+				t.Fatalf("error = %q, failure_reason = %q; want %q, \"timeout\"", got, reason, tc.want)
+			}
+		})
+	}
+}
