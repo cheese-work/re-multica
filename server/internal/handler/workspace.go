@@ -443,6 +443,9 @@ func (h *Handler) CreateWorkspace(w http.ResponseWriter, r *http.Request) {
 		IssuePrefix: issuePrefix,
 	})
 	if err != nil {
+		if writeWorkspaceContextLimitError(w, err) {
+			return
+		}
 		if isUniqueViolation(err) {
 			writeError(w, http.StatusConflict, "workspace slug already exists")
 			return
@@ -576,6 +579,17 @@ func workspaceQuietHours(settings []byte) service.CheckinQuietHours {
 	return hours
 }
 
+// writeWorkspaceContextLimitError maps the trigger's validation error without
+// exposing unrelated database errors or duplicating the character limit.
+func writeWorkspaceContextLimitError(w http.ResponseWriter, err error) bool {
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "workspace_context_limit" {
+		return false
+	}
+	writeErrorCode(w, http.StatusUnprocessableEntity, "workspace_context_limit", pgErr.Message)
+	return true
+}
+
 func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := workspaceIDFromURL(r, "id")
 	idUUID, ok := parseUUIDOrBadRequest(w, id, "workspace id")
@@ -696,6 +710,9 @@ func (h *Handler) UpdateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 	ws, err := h.Queries.UpdateWorkspace(r.Context(), params)
 	if err != nil {
+		if writeWorkspaceContextLimitError(w, err) {
+			return
+		}
 		slog.Warn("update workspace failed", append(logger.RequestAttrs(r), "error", err, "workspace_id", id)...)
 		writeError(w, http.StatusInternalServerError, "failed to update workspace")
 		return

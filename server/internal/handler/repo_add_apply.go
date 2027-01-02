@@ -257,6 +257,9 @@ func (h *Handler) ApplyConfigApproval(w http.ResponseWriter, r *http.Request) {
 		result, err := q.ApplyApprovedWorkspaceSettings(ctx, db.ApplyApprovedWorkspaceSettingsParams{
 			ID: workspace.ID, Context: workspaceSettings.Context, Settings: workspaceSettings.Settings,
 		})
+		if writeWorkspaceContextLimitError(w, err) {
+			return
+		}
 		if err != nil || !result.Verified {
 			writeError(w, http.StatusInternalServerError, "failed to verify the workspace settings")
 			return

@@ -141,6 +141,9 @@ func (h *Handler) StageWorkspaceSetup(w http.ResponseWriter, r *http.Request) {
 		err = tx.Commit(r.Context())
 	}
 	if err != nil {
+		if writeWorkspaceContextLimitError(w, err) {
+			return
+		}
 		writeError(w, 409, "setup copy failed; retry unchanged request")
 		return
 	}
