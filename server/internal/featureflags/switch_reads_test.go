@@ -5,13 +5,22 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 var sqlSettingRead = regexp.MustCompile(`(?i)\bsettings\s*->>?\s*'([^']+)'`)
+
+func recordSQLSwitchReads(reads map[string]string, body, name string, firstLine int) {
+	for _, match := range sqlSettingRead.FindAllStringSubmatchIndex(body, -1) {
+		pos := token.Position{Filename: name, Line: firstLine + strings.Count(body[:match[0]], "\n")}
+		reads[body[match[2]:match[3]]] = pos.String()
+	}
+}
 
 func switchReads(source fs.FS) (map[string]string, error) {
 	reads := make(map[string]string)
@@ -37,10 +46,7 @@ func switchReads(source fs.FS) (map[string]string, error) {
 			if err != nil {
 				return err
 			}
-			for _, match := range sqlSettingRead.FindAllSubmatchIndex(body, -1) {
-				pos := token.Position{Filename: name, Line: 1 + strings.Count(string(body[:match[0]]), "\n")}
-				reads[string(body[match[2]:match[3]])] = pos.String()
-			}
+			recordSQLSwitchReads(reads, string(body), name, 1)
 		}
 		return nil
 	})
@@ -56,7 +62,8 @@ func switchReads(source fs.FS) (map[string]string, error) {
 			}
 		}
 	}
-	for name, file := range files {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		file := files[name]
 		imports := make(map[string]string)
 		for _, spec := range file.Imports {
 			target, _ := strconv.Unquote(spec.Path.Value)
@@ -69,6 +76,11 @@ func switchReads(source fs.FS) (map[string]string, error) {
 		ast.Inspect(file, func(node ast.Node) bool {
 			var expression ast.Expr
 			switch value := node.(type) {
+			case *ast.BasicLit:
+				if value.Kind == token.STRING && strings.HasPrefix(value.Value, "`") {
+					pos := fileSet.Position(value.Pos())
+					recordSQLSwitchReads(reads, value.Value, name, pos.Line)
+				}
 			case *ast.CallExpr:
 				if i := switchReadArg(value.Fun, imports); i >= 0 && i < len(value.Args) {
 					expression = value.Args[i]
@@ -93,7 +105,7 @@ func switchReadArg(fn ast.Expr, imports map[string]string) int {
 	switch value := fn.(type) {
 	case *ast.Ident:
 		switch value.Name {
-		case "runDiskMode", "boolFromEnv", "durationFromEnv", "bytesFromEnv", "intFromEnv", "shellArgsFromEnv", "appURLFromEnv", "patternsFromEnv":
+		case "runDiskMode", "envBool", "boolFromEnv", "durationFromEnv", "bytesFromEnv", "intFromEnv", "shellArgsFromEnv", "appURLFromEnv", "patternsFromEnv":
 			return 0
 		case "resolveDaemonDisableSignal", "resolveDaemonDurationOverride":
 			return 1
@@ -103,7 +115,7 @@ func switchReadArg(fn ast.Expr, imports map[string]string) int {
 		if pkg != nil && imports[pkg.Name] == "os" && (value.Sel.Name == "Getenv" || value.Sel.Name == "LookupEnv") {
 			return 0
 		}
-		if value.Sel.Name == "IsEnabled" {
+		if value.Sel.Name == "IsEnabled" || value.Sel.Name == "Decision" || value.Sel.Name == "Variant" {
 			return 1
 		}
 	}
@@ -145,8 +157,4 @@ func switchReadString(expr ast.Expr, dir string, imports map[string]string, cons
 		}
 	}
 	return ""
-}
-
-func missingSwitch(reads map[string]string, registered map[string]bool, key string) bool {
-	return reads[key] != "" && !registered[key]
 }

@@ -3,6 +3,7 @@ package featureflags
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -30,12 +31,31 @@ func check() {
 	if keys := slices.Sorted(maps.Keys(got)); !slices.Equal(keys, want) {
 		t.Fatalf("reads = %v, want %v", keys, want)
 	}
-	for _, key := range want {
-		if !missingSwitch(got, map[string]bool{}, key) {
-			t.Errorf("%s: unregistered read passed the guard", key)
-		}
-		if missingSwitch(got, map[string]bool{key: true}, key) {
-			t.Errorf("%s: registered read failed the guard", key)
-		}
+}
+
+func TestSwitchInventoryRegistry(t *testing.T) {
+	row := "- **Switch:** `ENV_LITERAL` · server · since 2026-12-20 · review 2027-01-20 · issue RC-1 · by owner · why: check rollout · needs: pass smoke test"
+	reads := map[string]string{"ENV_LITERAL": "fixture.go:10", "OTHER": "fixture.sql:9"}
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		{"registered", row + "\n- **Not a switch:** `OTHER` · endpoint", ""},
+		{"unregistered", row, "fixture.sql:9: OTHER"},
+		{"duplicate", row + "\n" + row, "duplicate switch classification"},
+		{"invalid date", strings.Replace(row, "2026-12-20", "2026-02-30", 1), "invalid date"},
+		{"missing date", strings.Replace(row, " · review 2027-01-20", "", 1), "malformed switch line"},
+		{"no read", strings.Replace(row, "ENV_LITERAL", "MISSING", 1), "MISSING has no source read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ledger := fstest.MapFS{"feature.md": {Data: []byte(tc.body)}}
+			_, err := validateSwitchRegistry(ledger, reads)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
