@@ -1539,6 +1539,8 @@
       "admin_required": "只有工作區所有者或管理員可以連線 GitHub。請讓他們從設定 → 程式碼發起連線。"
     },
     "feature_co_author_bot_description": "託管 Bot 模式下，此開關僅套用於非託管儲存庫（未連接 GitHub App 或自託管 Git）；已連接 GitHub 儲存庫獨立使用成員在設定 → 個人資料中設定的觸發者身分。",
+    "main_ci_repair_project_missing": "未設定修復專案，main 的 CI 修復未啟用。",
+    "main_ci_repair_connected_user_ineligible": "連接 GitHub 的使用者無權管理儲存庫，main 的 CI 修復未啟用。",
     "permissions_update_needed": "待更新權限",
     "permissions_update_action": "前往授權",
     "permissions_missing_workflows": "暫缺 CI 工作流修改權限，授權後可直接更新 CI 設定",

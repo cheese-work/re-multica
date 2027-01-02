@@ -394,6 +394,7 @@ export const GitHubInstallationSchema = z.object({
   connected_by: z.string().optional(),
   missing_permissions: z.array(z.string()).optional().catch(undefined),
   permissions_url: z.string().optional().catch(undefined),
+  main_ci_repair_blocker: z.enum(["repair_project_missing", "connected_user_ineligible"]).optional().catch(undefined),
 }).loose();
 
 export const ListGitHubInstallationsResponseSchema = z.object({

@@ -1539,6 +1539,8 @@
       "admin_required": "GitHub を接続できるのは、ワークスペースの owner または admin だけです。設定 → コードから接続するよう依頼してください。"
     },
     "feature_co_author_bot_description": "マネージド Bot モードでは、この切り替えは非管理リポジトリ（未連携またはセルフホスト Git）にのみ適用されます。連携済み GitHub リポジトリでは、設定 → プロフィールのトリガー者 ID が独立して付与されます。",
+    "main_ci_repair_project_missing": "修復プロジェクトが設定されていないため、main の CI 修復は無効です。",
+    "main_ci_repair_connected_user_ineligible": "GitHub を接続したユーザーにリポジトリの管理権限がないため、main の CI 修復は無効です。",
     "permissions_update_needed": "権限の更新が必要",
     "permissions_update_action": "権限を更新",
     "permissions_missing_workflows": "CI ワークフロー権限がありません。GitHub で承認すると CI 設定を更新できます",

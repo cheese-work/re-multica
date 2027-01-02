@@ -3256,6 +3256,12 @@ describe("GitHubInstallationSchema permission health compatibility", () => {
     expect(malformed.missing_permissions).toBeUndefined();
     expect(malformed.permissions_url).toBeUndefined();
   });
+
+  it("preserves recognized main CI repair blockers and tolerates missing or unknown values", () => {
+    expect(GitHubInstallationSchema.parse({ ...baseInstall, main_ci_repair_blocker: "repair_project_missing" }).main_ci_repair_blocker).toBe("repair_project_missing");
+    expect(GitHubInstallationSchema.parse({ ...baseInstall, main_ci_repair_blocker: "unknown" }).main_ci_repair_blocker).toBeUndefined();
+    expect(GitHubInstallationSchema.parse(baseInstall).main_ci_repair_blocker).toBeUndefined();
+  });
 });
 
 describe("SquadExportPreviewSchema", () => {
