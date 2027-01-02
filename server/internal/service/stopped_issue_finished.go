@@ -18,12 +18,21 @@ import (
 // Its receipts live on the source and recovery runs; retries inherit context.
 // The workspace's existing opt-in remains the kill switch.
 func (s *IssueWakeupService) RecoverFinishedIssue(ctx context.Context, task db.AgentTaskQueue) error {
-	if !task.IssueID.Valid || (task.Status != "completed" && task.Status != "failed") || s.Tasks.TxStarter == nil {
+	if !task.IssueID.Valid || s.Tasks.TxStarter == nil {
 		return nil
 	}
 	// A provider refusal or unsafe process state still needs operator action.
 	switch taskfailure.Reason(task.FailureReason.String) {
 	case taskfailure.ReasonAgentProviderContentFilter, taskfailure.ReasonProcessCleanupUnconfirmed, taskfailure.ReasonProcessCleanupBlocked:
+		return nil
+	}
+	if task.TriggerEvidenceKind.String == "issue_wakeup" && isCommentDispatchFollowup(task.TriggerEvidenceRefID) {
+		switch task.Status {
+		case "completed", "failed", "cancelled":
+			return s.recoverCommentDispatchFollowup(ctx, task)
+		}
+	}
+	if task.Status != "completed" && task.Status != "failed" {
 		return nil
 	}
 	q := s.Tasks.Queries
