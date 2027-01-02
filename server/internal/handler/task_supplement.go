@@ -749,9 +749,16 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		}
 		return
 	}
-	row, err := h.Queries.ClaimNextTaskSupplement(r.Context(), db.ClaimNextTaskSupplementParams{
-		TaskID: taskID, IncludeAgentAuthored: rendersAuthorType,
-	})
+	params := db.ClaimNextTaskSupplementParams{TaskID: taskID, IncludeAgentAuthored: rendersAuthorType}
+	pilot := middleware.Pilot(r.Context()) != nil
+	var row db.ClaimNextTaskSupplementRow
+	var atts []db.Attachment
+	var err error
+	if pilot {
+		row, atts, err = h.claimPilotSupplement(r.Context(), params, wsUUID)
+	} else {
+		row, err = h.Queries.ClaimNextTaskSupplement(r.Context(), params)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimEmpty)
 		writeJSON(w, http.StatusOK, map[string]any{})
@@ -762,12 +769,11 @@ func (h *Handler) claimTaskSupplement(w http.ResponseWriter, r *http.Request, ta
 		return
 	}
 	h.Metrics.RecordTaskSupplementClaim(obsmetrics.TaskSupplementClaimClaimed)
-	if middleware.Pilot(r.Context()) != nil {
-		writeJSON(w, http.StatusOK, map[string]string{"comment_id": uuidToString(row.CommentID), "author_type": row.AuthorType, "author_name": row.AuthorName, "content": row.Content})
-		return
-	}
 	content := row.Content
-	atts, attsOK := h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
+	attsOK := true
+	if !pilot {
+		atts, attsOK = h.loadSupplementClaimAttachments(r.Context(), row.CommentID, wsUUID)
+	}
 	if attsOK {
 		content = supplementContentWithAttachments(content, atts)
 	}
@@ -952,4 +958,42 @@ func (h *Handler) publishCommentSupplementUpdate(ctx context.Context, workspaceI
 	resp := commentToResponse(comment, reactions, attachments)
 	applyCommentSupplements(&resp, h.listCommentSupplements(ctx, workspaceID, []pgtype.UUID{commentID})[uuidToString(commentID)])
 	h.publish(protocol.EventCommentUpdated, uuidToString(workspaceID), "system", "", map[string]any{"comment": resp})
+}
+
+// Commit the exact file set with the supplement claim so a later upload to the
+// same comment does not inherit access and a failed claim grants nothing.
+func (h *Handler) claimPilotSupplement(ctx context.Context, params db.ClaimNextTaskSupplementParams, workspace pgtype.UUID) (row db.ClaimNextTaskSupplementRow, files []db.Attachment, err error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return row, nil, err
+	}
+	defer tx.Rollback(ctx)
+	q := h.Queries.WithTx(tx)
+	row, err = q.ClaimNextTaskSupplement(ctx, params)
+	if err != nil {
+		return row, nil, err
+	}
+	files, err = q.ListAttachmentsByComment(ctx, db.ListAttachmentsByCommentParams{CommentID: row.CommentID, WorkspaceID: workspace})
+	if err != nil {
+		return row, nil, err
+	}
+	var issueID pgtype.UUID
+	if err := tx.QueryRow(ctx, `SELECT issue_id FROM agent_task_queue WHERE id=$1`, params.TaskID).Scan(&issueID); err != nil {
+		return row, nil, err
+	}
+	ids := make([]pgtype.UUID, 0, len(files))
+	files = slices.DeleteFunc(files, func(a db.Attachment) bool {
+		return a.IssueID != issueID || a.DocID.Valid || a.ChatSessionID.Valid || a.SourceContextID.Valid
+	})
+	for _, a := range files {
+		ids = append(ids, a.ID)
+	}
+	tag, err := tx.Exec(ctx, `UPDATE pilot_claim_receipt SET attachment_ids=attachment_ids || $2::uuid[] WHERE task_id=$1`, params.TaskID, ids)
+	if err != nil {
+		return row, nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return row, nil, pgx.ErrNoRows
+	}
+	return row, files, tx.Commit(ctx)
 }

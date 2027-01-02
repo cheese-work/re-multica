@@ -1,0 +1,101 @@
+package handler
+
+import (
+	"context"
+	"net/http"
+	"slices"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+)
+
+type pilotIssueAccess struct {
+	TaskID, IssueID, WorkspaceID pgtype.UUID
+	AttachmentIDs                []pgtype.UUID
+}
+
+type pilotIssueAccessKey struct{}
+
+func pilotIssue(ctx context.Context) *pilotIssueAccess {
+	scope, _ := ctx.Value(pilotIssueAccessKey{}).(*pilotIssueAccess)
+	return scope
+}
+
+func (scope *pilotIssueAccess) allowsAttachment(a db.Attachment) bool {
+	return a.WorkspaceID == scope.WorkspaceID && a.IssueID == scope.IssueID &&
+		!a.DocID.Valid && !a.ChatSessionID.Valid && !a.SourceContextID.Valid &&
+		(a.TaskID == scope.TaskID || slices.Contains(scope.AttachmentIDs, a.ID))
+}
+
+// PilotTaskRoutes is the complete user API surface of a pilot task token.
+func (h *Handler) PilotTaskRoutes() http.Handler {
+	r := chi.NewRouter()
+	r.NotFound(denyPilot)
+	r.MethodNotAllowed(denyPilot)
+	scoped := r.With(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var scope pilotIssueAccess
+			err := h.DB.QueryRow(r.Context(), `SELECT t.id,t.issue_id,tt.workspace_id,c.attachment_ids
+                FROM task_token tt JOIN pilot_claim_receipt c ON c.token_id=tt.id
+                JOIN agent_task_queue t ON t.id=tt.task_id AND t.id=c.task_id AND t.dispatched_at=c.dispatched_at
+                JOIN agent_runtime ar ON ar.id=tt.pilot_runtime_id AND ar.pilot_generation=tt.pilot_generation
+                JOIN member m ON m.user_id=tt.user_id AND m.workspace_id=tt.workspace_id
+                WHERE tt.id=$1 AND tt.purpose='pilot' AND tt.expires_at > clock_timestamp()
+                AND ar.owner_id=tt.user_id AND ar.workspace_id=tt.workspace_id
+                AND t.status='running' AND pilot_route_allows(t,ar)`, middleware.PilotTaskToken(r.Context())).
+				Scan(&scope.TaskID, &scope.IssueID, &scope.WorkspaceID, &scope.AttachmentIDs)
+			if err != nil {
+				denyPilot(w, r)
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), pilotIssueAccessKey{}, &scope)))
+		})
+	})
+	issueRoute := scoped.With(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if chi.URLParam(r, "id") != uuidToString(pilotIssue(r.Context()).IssueID) {
+				denyPilot(w, r)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	issueRoute.Get("/api/issues/{id}", h.getPilotIssue)
+	issueRoute.Get("/api/issues/{id}/comments", h.ListComments)
+	issueRoute.Get("/api/issues/{id}/attachments", h.ListAttachments)
+	issueRoute.Post("/api/issues/{id}/comments", h.CreateComment)
+	scoped.Post("/api/upload-file", h.UploadFile)
+	scoped.Get("/api/attachments/{id}", h.pilotAttachmentMetadata)
+	scoped.Get("/api/attachments/{id}/download-metadata", h.pilotAttachmentMetadata)
+	scoped.Get("/api/attachments/{id}/download", h.DownloadAttachment)
+	return r
+}
+
+func (h *Handler) getPilotIssue(w http.ResponseWriter, r *http.Request) {
+	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id": uuidToString(issue.ID), "number": issue.Number, "title": issue.Title,
+		"description": issue.Description.String, "status": issue.Status, "priority": issue.Priority,
+		"workspace_id": uuidToString(issue.WorkspaceID),
+	})
+}
+
+func (h *Handler) pilotAttachmentMetadata(w http.ResponseWriter, r *http.Request) {
+	if a, ok := h.loadAttachmentForDownload(w, r); ok {
+		writeJSON(w, http.StatusOK, h.pilotAttachmentResponse(a))
+	}
+}
+
+func (h *Handler) pilotAttachmentResponse(a db.Attachment) AttachmentResponse {
+	resp := h.attachmentToResponse(a, attachmentURLModeStable)
+	resp.URL = util.AttachmentDownloadPath(resp.ID)
+	resp.MarkdownURL = resp.URL
+	resp.ThumbnailURL = ""
+	return resp
+}

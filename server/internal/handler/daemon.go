@@ -2891,7 +2891,7 @@ func (h *Handler) ClaimTasksByRuntime(w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		tokenStr, terr := claimTaskToken(&task)
+		tokenStr, terr := auth.GenerateAgentTaskToken()
 		if terr != nil {
 			slog.Error("batch claim: generate task token failed; requeueing claim",
 				"task_id", uuidToString(task.ID), "error", terr)
@@ -3212,6 +3212,7 @@ func (h *Handler) finalizeClaimDelivery(
 			return err
 		}
 		if task.PilotRuntimeID.Valid {
+			tokenParams.UserID = locked.OwnerID
 			return nil
 		}
 		if response != nil && response.stepPreset != nil {
@@ -3247,6 +3248,13 @@ func (h *Handler) finalizeClaimDelivery(
 	commentReceipt := service.CommentDeliveryReceipt{IDs: deliveredCommentIDs}
 	if response != nil {
 		commentReceipt.Revisions = response.deliveredCommentRevisions
+		if task.PilotRuntimeID.Valid {
+			issue, readErr := h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: task.IssueID, WorkspaceID: runtime.WorkspaceID})
+			if readErr != nil {
+				return nil, nil, readErr
+			}
+			commentReceipt.IssueAttachmentIDs = referencedAttachmentIDs(issue.Description.String)
+		}
 	}
 	receipt, err = h.TaskService.FinalizeTaskClaim(ctx, *task, token, commentReceipt, recordCommentReceipt, authorize, issueSnapshot, daemonTokens...)
 	if err == nil {
@@ -3963,7 +3971,11 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 			return AgentTaskResponse{}, nil, nil, 0, 0, &claimBuildFailure{status: http.StatusForbidden, message: "pilot claim unavailable"}
 		}
 		claim.Agent, claim.DispatchedAt, claim.StartClaimSupported = agent, resp.DispatchedAt, true
-		return claim, nil, nil, 0, 0, nil
+		ids, err := h.pilotClaimComments(r.Context(), *task, runtime.WorkspaceID, &claim)
+		if err != nil {
+			return AgentTaskResponse{}, nil, nil, 0, 0, &claimBuildFailure{status: http.StatusConflict, message: "pilot claim comments unavailable"}
+		}
+		return claim, ids, nil, 0, 0, nil
 	}
 	var issueNumber, parentIssueNumber int32
 	// Claim-only capability: this server resolves the squad-leader role on the
@@ -5944,7 +5956,7 @@ func (h *Handler) ClaimTaskByRuntime(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "runtime owner required to mint task token")
 		return
 	}
-	tokenStr, terr := claimTaskToken(task)
+	tokenStr, terr := auth.GenerateAgentTaskToken()
 	if terr != nil {
 		outcome = "error_token"
 		slog.Error("task claim: failed to generate agent task token",
@@ -6785,9 +6797,6 @@ func (h *Handler) reconcileCommentsOnCompletion(ctx context.Context, task *db.Ag
 	scheduled := 0
 	for i := range comments {
 		c := comments[i]
-		if task.PilotRuntimeID.Valid && slices.Contains(plannedCommentIDs, c.ID) {
-			continue // Pilot claims omit receipts. Replaying planned inputs would loop forever.
-		}
 		if _, ok := delivered[uuidToString(c.ID)]; ok {
 			// Already delivered to this run (trigger or pre-claim coalesced).
 			continue

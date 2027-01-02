@@ -2148,7 +2148,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 
 	r.Group(func(r chi.Router) {
 		r.Use(apiRateLimiter.AuthFailures)
-		r.Use(middleware.Auth(queries, patCache, cfSigner))
+		r.Use(middleware.Auth(queries, patCache, cfSigner,
+			apiRateLimiter.Middleware(readVolume.Reads(h.PilotTaskRoutes()))))
 		r.Use(apiRateLimiter.Middleware)
 		r.Use(readVolume.Reads)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))

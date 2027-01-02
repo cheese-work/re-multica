@@ -2302,6 +2302,13 @@ type PersonalAccessToken struct {
 	CancelledRunTimes      []pgtype.Timestamptz `json:"cancelled_run_times"`
 }
 
+type PilotClaimReceipt struct {
+	TaskID        pgtype.UUID        `json:"task_id"`
+	TokenID       pgtype.UUID        `json:"token_id"`
+	DispatchedAt  pgtype.Timestamptz `json:"dispatched_at"`
+	AttachmentIds []pgtype.UUID      `json:"attachment_ids"`
+}
+
 type PilotRuntimePin struct {
 	WorkspaceID pgtype.UUID `json:"workspace_id"`
 	IssueID     pgtype.UUID `json:"issue_id"`

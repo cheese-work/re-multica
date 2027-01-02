@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/multica-ai/multica/server/internal/storage"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +19,8 @@ import (
 	"github.com/multica-ai/multica/server/internal/featureflags"
 	"github.com/multica-ai/multica/server/internal/realtime"
 	"github.com/multica-ai/multica/server/internal/testutil"
+	"github.com/multica-ai/multica/server/internal/util"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	"github.com/multica-ai/multica/server/pkg/featureflag"
 	"github.com/multica-ai/multica/server/pkg/protocol"
 )
@@ -82,7 +88,26 @@ func TestPilotClaimProjection(t *testing.T) {
 	call("POST", path+"start", first, 409)
 	call("POST", path+"start", map[string]any{}, 403)
 	call("POST", "heartbeat", map[string]string{"runtime_id": linux}, 403)
+	holdRuntime := func() <-chan error {
+		t.Helper()
+		tx, err := testPool.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+		if _, err := tx.Exec(t.Context(), "SELECT id FROM agent_runtime WHERE id=$1 FOR NO KEY UPDATE", runtime); err != nil {
+			t.Fatal(err)
+		}
+		released := make(chan error, 1)
+		time.AfterFunc(100*time.Millisecond, func() { released <- tx.Rollback(context.Background()) })
+		return released
+	}
+	released := holdRuntime()
 	call("POST", "heartbeat", batch, 200)
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+
 	server := httptest.NewServer(router)
 	defer server.Close()
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/daemon/ws?runtime_ids=" + runtime
@@ -122,8 +147,13 @@ func TestPilotClaimProjection(t *testing.T) {
 		}
 		return string(reply.Body)
 	}
+	released = holdRuntime()
 	send(protocol.EventDaemonHeartbeat, map[string]any{"runtime_id": runtime})
 	receive(protocol.EventDaemonHeartbeatAck)
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+
 	rpc("tasks.unknown", batch, 404)
 	start := read(rpc("tasks.claim", batch, 200))
 	check := map[string]any{"task_ids": []string{task, foreign}}
@@ -163,7 +193,9 @@ func TestPilotClaimProjection(t *testing.T) {
 	call("POST", "workspaces/"+f.WorkspaceID+"/gc-check", map[string]any{"task_ids": []string{task}}, 200)
 	call("GET", "issues/"+issue+"/gc-check", nil, 200)
 	call("GET", "issues/"+uuid.NewString()+"/gc-check", nil, 403)
-	if f.Count(t, "SELECT count(*) FROM task_token WHERE task_id=$1", task) != 0 || f.Count(t, "SELECT count(*) FROM daemon_token WHERE workspace_id=$1", f.WorkspaceID) != 1 {
+	if f.Count(t, "SELECT count(*) FROM task_token WHERE task_id=$1", task) != 1 ||
+		f.Count(t, "SELECT count(*) FROM task_token WHERE task_id=$1 AND purpose='pilot' AND pilot_runtime_id=$2", task, runtime) != 1 ||
+		f.Count(t, "SELECT count(*) FROM daemon_token WHERE workspace_id=$1", f.WorkspaceID) != 1 {
 		t.Fatal("wrong token minted")
 	}
 	f.Exec(t, "UPDATE pilot_runtime_pin SET generation=2 WHERE issue_id=$1", issue)
@@ -181,8 +213,8 @@ func TestPilotClaimProjection(t *testing.T) {
 	if !strings.Contains(call("POST", "runtimes/"+runtime+"/recover-orphans", nil, 200), `"orphaned":1`) {
 		t.Fatal("retry recovery failed")
 	}
-	if f.Count(t, "SELECT count(*) FROM task_token WHERE task_id=$1", task) != 0 {
-		t.Fatal("retry minted token")
+	if f.Count(t, "SELECT count(*) FROM agent_task_queue q JOIN task_token tt ON tt.task_id=q.id WHERE q.id=$1 AND tt.expires_at>now() AND q.status IN ('dispatched','running')", task) != 0 {
+		t.Fatal("recovered orphan retained a live task token")
 	}
 	checkPilotLinuxControl(t, f, router, agent, daemon, linux, overlay)
 }
@@ -238,7 +270,7 @@ func readPilotClaim(t *testing.T, task, agent, runtime, issue, raw string) map[s
 	}
 	for k := range c {
 		switch k {
-		case "agent", "id", "agent_id", "issue_id", "runtime_id", "workspace_id", "workspace_slug", "issue_title", "status", "dispatched_at", "start_claim_supported", "project_id":
+		case "agent", "id", "auth_token", "agent_id", "issue_id", "runtime_id", "workspace_id", "workspace_slug", "issue_title", "status", "dispatched_at", "start_claim_supported", "project_id", "trigger_comment_id", "trigger_comment_content", "coalesced_comments", "delivered_comment_ids":
 		default:
 			t.Fatalf("unexpected key %s", k)
 		}
@@ -263,7 +295,18 @@ func TestPilotCommentCompletion(t *testing.T) {
 			trigger := f.Comment(t, issue, mention)
 			task := f.Task(t, agent, testutil.Cols{"issue_id": issue, "runtime_id": linux, "trigger_comment_id": trigger, "comment_thread_id": trigger, "originator_user_id": f.UserID, "accountable_user_id": f.UserID})
 			token := insertPilotTestToken(t, f, "mdt_", "daemon_token", runtime, testutil.Cols{"daemon_id": daemon, "owner_id": f.UserID})
-			router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+			parent := f.Issue(t, "related issue canary")
+			f.Exec(t, "UPDATE issue SET parent_issue_id=$2 WHERE id=$1", issue, parent)
+			seedFile := func(name string) string {
+				return f.Insert(t, "attachment", testutil.Cols{"workspace_id": f.WorkspaceID, "issue_id": issue, "uploader_type": "member", "uploader_id": f.UserID, "filename": name, "url": "/uploads/" + name, "content_type": "text/plain", "size_bytes": 1})
+			}
+			approved := seedFile("approved.txt")
+			excluded := seedFile("excluded.txt")
+			f.Exec(t, "UPDATE issue SET description=$2 WHERE id=$1", issue, "[approved](/api/attachments/"+approved+"/download)")
+			router, h := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+			t.Setenv("LOCAL_UPLOAD_DIR", t.TempDir())
+			h.Storage = storage.NewLocalStorageFromEnv()
+
 			post := func(path string, body any) string {
 				t.Helper()
 				req := testutil.JSONRequest("POST", "/api/daemon/"+path, body)
@@ -277,9 +320,114 @@ func TestPilotCommentCompletion(t *testing.T) {
 			}
 			claim := post("runtimes/"+runtime+"/tasks/claim", nil)
 			post("tasks/"+task+"/start", readPilotClaim(t, task, agent, runtime, issue, claim))
+			if !midRun {
+				var payload struct {
+					Task struct {
+						AuthToken string `json:"auth_token"`
+					}
+				}
+				if err := json.Unmarshal([]byte(claim), &payload); err != nil {
+					t.Fatal(err)
+				}
+				api := func(method, path string, body any, expected int) string {
+					t.Helper()
+					req := testutil.JSONRequest(method, path, body)
+					req.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
+					rec := httptest.NewRecorder()
+					router.ServeHTTP(rec, req)
+					if rec.Code != expected {
+						t.Errorf("%s %s = %d, want %d", method, path, rec.Code, expected)
+					}
+					return rec.Body.String()
+				}
+				base := "/api/issues/" + issue
+				if body := api("GET", base, nil, 200); strings.Contains(body, parent) || strings.Contains(body, "related issue canary") {
+					t.Error("pilot issue response included parent metadata")
+				}
+				if body := api("GET", base+"/attachments", nil, 200); strings.Contains(body, excluded) || !strings.Contains(body, approved) {
+					t.Error("pilot attachment list did not match the claim receipt")
+				}
+				api("GET", "/api/attachments/"+approved+"/download-metadata", nil, 200)
+				api("GET", "/api/attachments/"+excluded+"/download-metadata", nil, 404)
+				api("GET", "/api/attachments/"+excluded+"/download", nil, 404)
+				api("GET", base+"/comments", nil, 200)
+				api("GET", "/api/issues/"+f.Issue(t, "Other pilot issue"), nil, 403)
+				api("GET", "/api/agents", nil, 403)
+				api("GET", "/api/agents/"+agent+"/env", nil, 403)
+				api("POST", "/api/agents/"+agent+"/mcp-servers", map[string]string{"server_id": uuid.NewString()}, 403)
+				api("POST", "/api/daemon/github/repo-token", nil, 401)
+				api("GET", base+"/", nil, 403)
+				mismatched := httptest.NewRequest("GET", base, nil)
+				mismatched.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
+				mismatched.Header.Set("X-Workspace-ID", uuid.NewString())
+				refused := httptest.NewRecorder()
+				router.ServeHTTP(refused, mismatched)
+				if refused.Code != 403 {
+					t.Fatalf("workspace override = %d", refused.Code)
+				}
+				linuxAgent := f.Agent(t, "Linux control", linux)
+				linuxIssue := f.Issue(t, "Linux control issue")
+				linuxTask := f.Task(t, linuxAgent, testutil.Cols{"runtime_id": linux, "issue_id": linuxIssue, "status": "running"})
+				linuxToken := insertPilotTestToken(t, f, "mat_", "task_token", "", testutil.Cols{"task_id": linuxTask, "agent_id": linuxAgent, "user_id": f.UserID})
+				standard := func(method, path string, body any, want int) {
+					t.Helper()
+					req := testutil.JSONRequest(method, path, body)
+					req.Header.Set("Authorization", "Bearer "+linuxToken)
+					res := httptest.NewRecorder()
+					router.ServeHTTP(res, req)
+					if res.Code != want {
+						t.Errorf("Linux %s %s = %d, want %d", method, path, res.Code, want)
+					}
+				}
+				standard("GET", "/api/issues/"+linuxIssue, nil, 200)
+				standard("GET", "/api/attachments/"+excluded+"/download-metadata", nil, 200)
+				standard("POST", "/api/issues/"+linuxIssue+"/comments", map[string]string{"content": "/note Linux report"}, 201)
+
+				var data bytes.Buffer
+				multipartBody := multipart.NewWriter(&data)
+				part, err := multipartBody.CreateFormFile("file", "artifact.txt")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := part.Write([]byte("pilot artifact")); err != nil {
+					t.Fatal(err)
+				}
+				if err := multipartBody.Close(); err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "/api/upload-file", &data)
+				req.Header.Set("Content-Type", multipartBody.FormDataContentType())
+				req.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				var attachment struct{ ID string }
+				if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &attachment) != nil || attachment.ID == "" {
+					t.Fatalf("pilot upload = %d %s", res.Code, res.Body.String())
+				}
+				f.Cleanup(t, "DELETE FROM attachment WHERE id=$1", attachment.ID)
+				if body := api("GET", "/api/attachments/"+attachment.ID+"/download", nil, 200); body != "pilot artifact" {
+					t.Error("pilot upload could not be downloaded by its run")
+				}
+				api("POST", base+"/comments", map[string]any{"content": "Report", "parent_id": trigger, "attachment_ids": []string{attachment.ID}}, 201)
+				api("POST", base+"/comments", map[string]any{"content": "Report", "parent_id": trigger, "reply_actions": []map[string]string{{"kind": "status", "value": "done"}}}, 403)
+
+				api("POST", base+"/comments", map[string]any{"content": mention, "parent_id": trigger}, 403)
+				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=2 WHERE issue_id=$1", issue)
+				api("GET", base, nil, 403)
+				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=1 WHERE issue_id=$1", issue)
+
+			}
+
 			var later string
 			if midRun {
 				later = f.Comment(t, issue, mention+" follow up", testutil.Cols{"parent_id": trigger})
+				registered, err := db.New(testPool).RegisterPlannedCommentForActiveTask(t.Context(), db.RegisterPlannedCommentForActiveTaskParams{
+					CommentID: util.MustParseUUID(later), IssueID: util.MustParseUUID(issue), AgentID: util.MustParseUUID(agent),
+				})
+				if err != nil || registered.ID != util.MustParseUUID(task) {
+					t.Fatalf("register comment on active pilot task: %v", err)
+				}
+
 			}
 			f.Cleanup(t, "DELETE FROM agent_task_queue WHERE issue_id=$1 AND status='queued'", issue)
 			post("tasks/"+task+"/complete", map[string]string{"output": "ok"})

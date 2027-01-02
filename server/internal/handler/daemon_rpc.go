@@ -60,7 +60,7 @@ func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.Client
 		return http.StatusServiceUnavailable, nil, errors.New("failed to verify account access")
 	}
 	if p := identity.Pilot; p != nil {
-		if _, err := h.Queries.LockPilotAccess(ctx, *p); err != nil {
+		if err := h.checkPilotAccess(ctx, *p); err != nil {
 			return http.StatusForbidden, nil, errors.New("pilot access denied")
 		}
 		ctx = middleware.WithPilot(ctx, p)
