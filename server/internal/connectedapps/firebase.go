@@ -22,7 +22,12 @@ const firebaseSlug = "firebase-crashlytics"
 
 var (
 	firebaseAndroidID  = regexp.MustCompile(`^1:([0-9]+):android:[0-9a-f]+$`)
-	firebaseIssueID    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	firebaseIssueID    = regexp.MustCompile(`^(?:[0-9a-f]{24}|[0-9a-f]{32})$`)
+	firebaseBuild      = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
+	firebaseVersion    = regexp.MustCompile(`^[0-9]{1,6}(\.[0-9]{1,6}){0,3}$`)
+	firebaseOS         = regexp.MustCompile(`^Android( \([0-9]{1,3}(\.[0-9]{1,3}){0,3}\))?$`)
+	firebasePackage    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+	firebaseSourceFile = regexp.MustCompile(`^[A-Za-z0-9_$-]{1,100}\.(java|kt|kts|c|cc|cpp|h|hpp|rs|so)$`)
 	firebaseEmail      = regexp.MustCompile(`[\w.+-]+@[\w-]+\.[\w.-]+`)
 	firebaseControl    = regexp.MustCompile(`[[:cntrl:]]`)
 	firebaseMainThread = regexp.MustCompile(`^main($|\s*\()`)
@@ -41,9 +46,6 @@ func firebaseConnector(getenv func(string) string) (Connector, bool) {
 	}
 	appID, parent := app[0], "/projects/"+app[1]
 	crashApp := "https://firebasecrashlytics.googleapis.com/v1alpha" + parent + "/apps/" + appID
-	stack := func(ctx context.Context, get Get, _ time.Time, issue string) ([]Row, error) {
-		return firebaseStack(ctx, get, crashApp, issue)
-	}
 	c.Queries = []Query{
 		{
 			Name: "get_android_app", Description: "Read the configured Firebase Android app.",
@@ -54,10 +56,10 @@ func firebaseConnector(getenv func(string) string) (Connector, bool) {
 				if err != nil {
 					return nil, err
 				}
-				if response.AppID != appID || response.PackageName == "" {
+				if response.AppID != appID || len(response.PackageName) > 255 || !firebasePackage.MatchString(response.PackageName) {
 					return nil, errors.New("firebase-crashlytics: configured app was missing from the response")
 				}
-				return []Row{{"app_id": appID, "package_name": firebaseClean(response.PackageName)}}, nil
+				return []Row{{"app_id": appID, "package_name": response.PackageName}}, nil
 			},
 		},
 		{
@@ -68,10 +70,16 @@ func firebaseConnector(getenv func(string) string) (Connector, bool) {
 			},
 		},
 		{
-			Name: "get_crashlytics_stack", Description: "Read one retained event with stacks. Supply an issue_id from list_crashlytics_issues or omit it to try the top eight ANRs from the last seven days. Identical traces share a frame list. Shortened stacks show an omission count.",
-			Fields:    append(firebaseFields("issue_id", "event_time", "device", "os", "app_version", "process_state", "tags", "stack"), Field{Name: "thread_count", Type: "number"}),
-			Run:       func(ctx context.Context, get Get, now time.Time) ([]Row, error) { return stack(ctx, get, now, "") },
-			inputName: "issue_id", inputPattern: firebaseIssueID, runWithInput: stack,
+			Name: "get_crashlytics_stack", Description: "Read one retained event with stacks. Supply an issue_id from list_crashlytics_issues or omit it to try the top eight ANRs from the last seven days. Optionally supply an Android build_version with issue_id to select only matching samples. Identical traces share a frame list. Shortened stacks show an omission count.",
+			Fields: append(firebaseFields("issue_id", "event_time", "device", "os", "app_version", "process_state", "tags", "stack"), Field{Name: "thread_count", Type: "number"}),
+			Run: func(ctx context.Context, get Get, now time.Time) ([]Row, error) {
+				return firebaseStack(ctx, get, crashApp, "", "")
+			},
+			inputPatterns:     map[string]*regexp.Regexp{"issue_id": firebaseIssueID, "build_version": firebaseBuild},
+			requiredWithInput: "issue_id",
+			runWithInput: func(ctx context.Context, get Get, _ time.Time, input map[string]string) ([]Row, error) {
+				return firebaseStack(ctx, get, crashApp, input["issue_id"], input["build_version"])
+			},
 		},
 	}
 	return c, true
@@ -135,7 +143,7 @@ func firebaseIssues(ctx context.Context, get Get, app string, query url.Values) 
 		if len(group.Metrics) > 0 {
 			count = group.Metrics[0].EventsCount
 		}
-		rows = append(rows, Row{"issue_id": issue.ID, "error_type": firebaseClean(issue.ErrorType),
+		rows = append(rows, Row{"issue_id": issue.ID, "error_type": firebaseEnum(issue.ErrorType, "ANR", "FATAL", "NON_FATAL"),
 			"event_count": count, "tags": firebaseTags(issue.Title + "\n" + issue.Subtitle)})
 	}
 	return rows, nil
@@ -151,14 +159,15 @@ type firebaseTrace struct {
 }
 
 type firebaseEvent struct {
-	EventTime                        time.Time
-	Device, OperatingSystem, Version struct{ DisplayName string }
-	ProcessState                     string
-	Issue                            struct{ ErrorType string }
-	Threads, Exceptions              []firebaseTrace
+	EventTime           time.Time
+	OperatingSystem     struct{ DisplayName string }
+	Version             struct{ DisplayVersion, BuildVersion string }
+	ProcessState        string
+	Issue               struct{ ErrorType string }
+	Threads, Exceptions []firebaseTrace
 }
 
-func firebaseStack(ctx context.Context, get Get, app, issue string) ([]Row, error) {
+func firebaseStack(ctx context.Context, get Get, app, issue, build string) ([]Row, error) {
 	candidates := []Row{{"issue_id": issue}}
 	if issue == "" {
 		var err error
@@ -169,23 +178,32 @@ func firebaseStack(ctx context.Context, get Get, app, issue string) ([]Row, erro
 	}
 	query := url.Values{
 		"page_size": {"3"},
-		"fields":    {"events(eventTime,device(displayName),operatingSystem(displayName),version(displayName),processState,issue(errorType),threads(name,crashed,blamed,frames(symbol,file,line)),exceptions(exceptionMessage,frames(symbol,file,line)))"},
+		"fields":    {"events(eventTime,operatingSystem(displayName),version(displayVersion,buildVersion),processState,issue(errorType),threads(name,crashed,blamed,frames(symbol,file,line)),exceptions(exceptionMessage,frames(symbol,file,line)))"},
 	}
 	for _, candidate := range candidates {
 		id := candidate["issue_id"].(string)
+		if !firebaseIssueID.MatchString(id) {
+			return nil, errors.New("firebase-crashlytics: invalid issue ID")
+		}
 		query.Set("filter.issue.id", id)
 		var response struct{ Events []firebaseEvent }
 		if err := get(ctx, app+"/events", query, &response); err != nil {
 			return nil, err
 		}
-		if issue != "" && len(response.Events) == 0 {
+		if issue != "" && build == "" && len(response.Events) == 0 {
 			return []Row{}, nil
 		}
 		for _, event := range response.Events {
+			if build != "" && event.Version.BuildVersion != build {
+				continue
+			}
 			if row, ok := firebaseEventRow(event, id, issue == ""); ok {
 				return []Row{row}, nil
 			}
 		}
+	}
+	if build != "" {
+		return nil, errors.New("firebase-crashlytics: no usable stack in the sampled events for the requested build")
 	}
 	return nil, errors.New("firebase-crashlytics: retained samples have no usable stack within the output limit")
 }
@@ -201,7 +219,6 @@ func firebaseEventRow(event firebaseEvent, issue string, expectANR bool) (Row, b
 		label := "Exception"
 		if i < len(event.Threads) {
 			label = fmt.Sprintf("Thread thread-%d", i+1)
-			hasThreadFrames = hasThreadFrames || len(trace.Frames) > 0
 			if firebaseMainThread.MatchString(trace.Name) {
 				label = "Thread main"
 			}
@@ -215,14 +232,20 @@ func firebaseEventRow(event firebaseEvent, issue string, expectANR bool) (Row, b
 		fmt.Fprintln(&tagText, trace.ExceptionMessage)
 		var frames strings.Builder
 		for _, frame := range trace.Frames {
-			fmt.Fprintln(&tagText, frame.Symbol)
-			fmt.Fprint(&frames, "  at "+firebaseClean(frame.Symbol))
-			if frame.File != "" {
-				fmt.Fprintf(&frames, " (%s:%d)", firebaseClean(path.Base(strings.ReplaceAll(frame.File, "\\", "/"))), frame.Line)
+			symbol := strings.TrimSpace(firebaseClean(frame.Symbol))
+			file := firebaseMatch(path.Base(strings.ReplaceAll(frame.File, "\\", "/")), firebaseSourceFile)
+			if symbol == "" && (file == "" || frame.Line <= 0) {
+				continue
+			}
+			fmt.Fprintln(&tagText, symbol)
+			fmt.Fprint(&frames, "  at "+symbol)
+			if file != "" {
+				fmt.Fprintf(&frames, " (%s:%d)", file, frame.Line)
 			}
 			fmt.Fprintln(&frames)
 		}
 		key := frames.String()
+		hasThreadFrames = hasThreadFrames || (i < len(event.Threads) && key != "")
 		if labels[key] == nil {
 			stacks = append(stacks, key)
 		}
@@ -232,10 +255,19 @@ func firebaseEventRow(event firebaseEvent, issue string, expectANR bool) (Row, b
 	if (expectANR || event.Issue.ErrorType == "ANR") && !hasThreadFrames {
 		return nil, false
 	}
+	version := firebaseMatch(event.Version.DisplayVersion, firebaseVersion)
+	if build := firebaseMatch(event.Version.BuildVersion, firebaseBuild); build != "" {
+		if version != "" {
+			version += " (" + build + ")"
+		} else {
+			version = build
+		}
+	}
 	row := Row{
 		"issue_id": issue, "thread_count": int64(len(event.Threads)), "event_time": event.EventTime.UTC().Format(time.RFC3339),
-		"device": firebaseClean(event.Device.DisplayName), "os": firebaseClean(event.OperatingSystem.DisplayName),
-		"app_version": firebaseClean(event.Version.DisplayName), "process_state": firebaseClean(event.ProcessState),
+		"device":      "", // The upstream display label is free text.
+		"os":          firebaseMatch(event.OperatingSystem.DisplayName, firebaseOS),
+		"app_version": version, "process_state": firebaseEnum(strings.ToUpper(event.ProcessState), "FOREGROUND", "BACKGROUND"),
 		"tags": firebaseTags(tagText.String()),
 	}
 	// Collapse identical stacks first. On overflow limit only ordinary workers.
@@ -261,6 +293,20 @@ func firebaseEventRow(event firebaseEvent, issue string, expectANR bool) (Row, b
 	return nil, false
 }
 
+func firebaseMatch(value string, pattern *regexp.Regexp) string {
+	if pattern.MatchString(value) {
+		return value
+	}
+	return ""
+}
+
+func firebaseEnum(value string, allowed ...string) string {
+	if slices.Contains(allowed, value) {
+		return value
+	}
+	return ""
+}
+
 func firebaseClean(s string) string {
 	return firebaseControl.ReplaceAllString(firebaseEmail.ReplaceAllString(s, "<email>"), " ")
 }
@@ -272,9 +318,6 @@ func firebaseTags(s string) string {
 	}
 	if strings.Contains(strings.ToLower(s), "input dispatching timed out") {
 		tags = append(tags, "INPUT-DISPATCH")
-	}
-	if strings.Contains(s, "nativePollOnce") {
-		tags = append(tags, "nativePollOnce")
 	}
 	return strings.Join(tags, " ")
 }
