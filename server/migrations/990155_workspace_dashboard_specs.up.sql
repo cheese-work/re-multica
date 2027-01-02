@@ -5,8 +5,7 @@ CREATE TABLE dashboard_spec (
     source text NOT NULL,
     surface jsonb NOT NULL,
     updated_by uuid NOT NULL,
-    updated_at timestamptz NOT NULL DEFAULT now(),
-    UNIQUE (workspace_id, page)
+    updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE metric_point ADD COLUMN updated_at timestamptz;

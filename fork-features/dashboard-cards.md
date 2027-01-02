@@ -4,6 +4,7 @@
 - **Verdict:** plugin-dashboard
 - **PR:** —
 - **Gap:** An agent needs to save and display cards using the workspace's delivery and quota metrics.
+- **Build:** From the repository root, run `NODE_ENV=production pnpm exec esbuild packages/dashboard-plugin/dashboard.tsx --bundle --minify --jsx=automatic --alias:@multica/plugin-sdk=./packages/plugin-sdk/index.ts --outfile=dist/dashboard/dashboard.js`. Copy `packages/dashboard-plugin/multica.plugin.json` next to the bundle and zip both files at the archive root for upload.
 - **Reproduce:** Install the dashboard plugin with Metrics read access. Save an Express file with `multica dashboard set --file page.a2ui`. Open Dashboard cards from Workspace Settings → Plugins. Verify that an unrecognized query is refused and quota cards are limited to authorized viewers.
 - **Scope:** `packages/dashboard-plugin` renders saved cards. `server/internal/a2uiexpress` compiles the supported card and query declarations.
 - **Rollback:** Disable the dashboard plugin. Revert the implementation with the additive schema intact if saved programs need to survive.
