@@ -132,6 +132,17 @@
     "error_unknown": "出了點問題。請重試；若問題持續，請聯絡工作區管理員。"
   },
   "config_approval": {
+    "waiting_title": "等待核准",
+    "waiting_owner": "{{name}} · 工作區擁有者",
+    "ask_shared_issue": "在共用任務中提出請求",
+    "ask_shared_issue_hint": "請在工作區擁有者可以開啟的任務中建立新請求。",
+    "remind": "提醒",
+    "remind_sending": "正在傳送...",
+    "remind_retry": "重試",
+    "remind_failed": "無法傳送提醒。",
+    "remind_sent": "已傳送提醒。",
+    "remind_already": "已提醒過。",
+    "remind_next": "可再次提醒的時間：{{time}}。",
     "provider_limits": "服務供應商限制",
     "clear_provider_limits": "解除兩家服務供應商的限制。",
     "provider_routes_changed": "服務供應商的路由已變更。請重新檢查路由並確認更新後的清單。",

@@ -121,6 +121,7 @@ type AgentConfigProposal struct {
 	AppliedAt          pgtype.Timestamptz `json:"applied_at"`
 	ApprovedBy         pgtype.UUID        `json:"approved_by"`
 	ApprovalPeriodID   pgtype.UUID        `json:"approval_period_id"`
+	ReminderNextAt     pgtype.Timestamptz `json:"reminder_next_at"`
 }
 
 type AgentInstructionChange struct {
