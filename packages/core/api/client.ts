@@ -3166,11 +3166,13 @@ export class ApiClient {
     });
   }
 
-  async listTimeline(issueId: string, options?: { signal?: AbortSignal }): Promise<TimelineEntry[]> {
-    const raw = await this.fetch<unknown>(
-      `/api/issues/${issueId}/timeline`,
-      options,
-    );
+  async listTimeline(issueId: string, options?: {
+    signal?: AbortSignal;
+    onCommentTruncation?: (truncated: boolean) => void;
+  }): Promise<TimelineEntry[]> {
+    const response = await this.fetchRaw(`/api/issues/${issueId}/timeline`, { signal: options?.signal });
+    const raw: unknown = await response.json();
+    options?.onCommentTruncation?.(response.headers.get("X-Timeline-Truncated")?.split(",").includes("comment") ?? false);
     return parseWithFallback(raw, TimelineEntriesSchema, EMPTY_TIMELINE_ENTRIES, {
       endpoint: "GET /api/issues/:id/timeline",
     });
