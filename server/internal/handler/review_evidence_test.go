@@ -338,7 +338,8 @@ func TestReviewRuntimeLockedTaskStillWritesDelay(t *testing.T) {
 	if task := f.task(t); task.Status != "queued" || !task.NotBefore.Time.After(time.Now()) {
 		t.Errorf("requeue after row contention: status=%s not_before=%v", task.Status, task.NotBefore.Time)
 	}
-	claimed := f.claimReviewBatch(t, 2)
+	dbfx.Exec(t, "UPDATE agent_runtime SET daemon_id=$1 WHERE id=$2", batchClaimTestDaemonID, f.claude)
+	claimed := f.claimReviewBatch(t, 2, []string{})
 	if claimed[f.review] || !claimed[reviews[1]] {
 		t.Errorf("next review polls: delayed task claimed=%v next review claimed=%v", claimed[f.review], claimed[reviews[1]])
 	}
