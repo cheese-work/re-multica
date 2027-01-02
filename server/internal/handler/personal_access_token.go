@@ -115,6 +115,9 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	ctx := r.Context()
+	queries := h.Queries
+	var tx pgx.Tx
 	var boundWorkspaceID pgtype.UUID
 	wsByID := map[string]patWorkspaceMeta{}
 	if req.WorkspaceID != nil && strings.TrimSpace(*req.WorkspaceID) != "" {
@@ -122,7 +125,15 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		if !ok {
 			return
 		}
-		if _, err := h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+		tx, err = h.TxStarter.Begin(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create token")
+			return
+		}
+		defer tx.Rollback(ctx)
+		queries = queries.WithTx(tx)
+		// Serialize scoped issuance with removal of this membership.
+		if _, err := queries.LockActiveMember(ctx, db.LockActiveMemberParams{
 			UserID:      parseUUID(userID),
 			WorkspaceID: wsUUID,
 		}); err != nil {
@@ -133,7 +144,7 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 			writeError(w, http.StatusInternalServerError, "failed to verify workspace membership")
 			return
 		}
-		if ws, err := h.Queries.GetWorkspace(r.Context(), wsUUID); err == nil {
+		if ws, err := queries.GetWorkspace(ctx, wsUUID); err == nil {
 			wsByID[uuidToString(ws.ID)] = patWorkspaceMeta{Slug: ws.Slug, Name: ws.Name}
 		}
 		boundWorkspaceID = wsUUID
@@ -158,7 +169,7 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 		prefix = prefix[:12]
 	}
 
-	pat, err := h.Queries.CreatePersonalAccessToken(r.Context(), db.CreatePersonalAccessTokenParams{
+	pat, err := queries.CreatePersonalAccessToken(ctx, db.CreatePersonalAccessTokenParams{
 		UserID:      parseUUID(userID),
 		Name:        req.Name,
 		TokenHash:   auth.HashToken(rawToken),
@@ -170,6 +181,13 @@ func (h *Handler) CreatePersonalAccessToken(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to create token")
 		return
+	}
+
+	if tx != nil {
+		if err := tx.Commit(ctx); err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to create token")
+			return
+		}
 	}
 
 	writeJSON(w, http.StatusCreated, CreatePATResponse{

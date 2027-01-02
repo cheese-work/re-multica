@@ -1098,8 +1098,6 @@ func (h *Handler) DeleteMember(w http.ResponseWriter, r *http.Request) {
 	h.Hub.DisconnectMember(uuidToString(target.WorkspaceID), uuidToString(target.UserID), uuidToString(target.ID))
 	h.settleMemberCapacityRelease(r.Context(), uuid.UUID(target.WorkspaceID.Bytes), uuid.UUID(target.ID.Bytes))
 
-	h.MembershipCache.Invalidate(r.Context(), uuidToString(target.UserID), workspaceID)
-
 	wsIDStr := uuidToString(requester.WorkspaceID)
 	logRevocation(result, wsIDStr, uuidToString(target.UserID))
 	h.publishRevocation(r.Context(), result, wsIDStr, "member", requesterUserID)
@@ -1150,8 +1148,6 @@ func (h *Handler) LeaveWorkspace(w http.ResponseWriter, r *http.Request) {
 	}
 	h.Hub.DisconnectMember(uuidToString(member.WorkspaceID), uuidToString(member.UserID), uuidToString(member.ID))
 	h.settleMemberCapacityRelease(r.Context(), uuid.UUID(member.WorkspaceID.Bytes), uuid.UUID(member.ID.Bytes))
-
-	h.MembershipCache.Invalidate(r.Context(), uuidToString(member.UserID), workspaceID)
 
 	userID := requestUserID(r)
 	logRevocation(result, workspaceID, uuidToString(member.UserID))
