@@ -1110,6 +1110,12 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		defer tx.Rollback(r.Context())
 		qtx := h.Queries.WithTx(tx)
+		if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+			if !writePATCancelError(w, err) {
+				writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+			}
+			return
+		}
 
 		locked, err := qtx.LockProjectForDescriptionUpdate(r.Context(), db.LockProjectForDescriptionUpdateParams{
 			ID:          prevProject.ID,
@@ -1185,6 +1191,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 				var bindErr error
 				bindingRes, bindErr = h.bindOrSwapProjectLeadAgentTx(r.Context(), qtx, chat, *newLeadAgent, creatorUUID, preparedSwap...)
 				if bindErr != nil {
+					if writePATCancelError(w, bindErr) {
+						return
+					}
 					switch {
 					case errors.Is(bindErr, errLeadAgentProjectAccessDenied):
 						h.writeDispatchBlocked(w, http.StatusForbidden, ReasonProjectAccessBlocked)
@@ -1215,6 +1224,9 @@ func (h *Handler) UpdateProject(w http.ResponseWriter, r *http.Request) {
 							}
 							if _, agErr := qtx.GetAgentForClaimUpdate(r.Context(), sess.AgentID); agErr == nil || errors.Is(agErr, pgx.ErrNoRows) {
 								if cancelled, cancelErr := qtx.CancelProjectMainChatTasksForLeadClear(r.Context(), sess.ID); cancelErr != nil {
+									if writePATCancelError(w, cancelErr) {
+										return
+									}
 									writeError(w, http.StatusInternalServerError, "failed to cancel active project chat tasks")
 									return
 								} else if len(cancelled) > 0 {
@@ -1369,6 +1381,12 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+		}
+		return
+	}
 
 	visibility, err := qtx.LockProjectForDelete(r.Context(), db.LockProjectForDeleteParams{
 		ID:          project.ID,
@@ -1417,6 +1435,9 @@ func (h *Handler) DeleteProject(w http.ResponseWriter, r *http.Request) {
 		}
 		archived, cancelled, targets, err := closeProjectChatTx(r.Context(), qtx, chatID)
 		if err != nil {
+			if writePATCancelError(w, err) {
+				return
+			}
 			slog.Error("close project chat failed", append(logger.RequestAttrs(r), "chat_session_id", uuidToString(chatID), "error", err)...)
 			writeError(w, http.StatusInternalServerError, "failed to close project chat")
 			return

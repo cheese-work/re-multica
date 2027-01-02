@@ -3042,5 +3042,50 @@
       "4h": "4 小时后",
       "tomorrow": "明天早上"
     }
+  },
+  "email": {
+    "title": "邮件",
+    "description": "配置此服务器发送的邮件。",
+    "fallback": "已保存的发件人 {{saved}} 发送失败，现使用 {{active}}。",
+    "reload": "重新加载已保存的设置",
+    "reset_field": "重置{{field}}",
+    "reset": "重置",
+    "override": "已保存的值 · {{value}}",
+    "server": "服务器默认值 · {{value}}",
+    "preview": "预览邮件",
+    "phone": "手机宽度",
+    "dark": "深色预览",
+    "preview_error": "检查输入内容以预览邮件。",
+    "from": "发件人 {{name}} <{{address}}>",
+    "test": "发送测试邮件给我",
+    "save": "使用通行密钥保存",
+    "passkey": "请在个人资料中添加通行密钥以保存更改。",
+    "saved": "已保存设置。",
+    "sent": "邮件服务器已接受测试邮件。",
+    "failed": "无法更新邮件设置。",
+    "history": "更改历史",
+    "empty_history": "暂无更改。",
+    "fields": {
+      "name": "发件人名称",
+      "address": "发件人地址",
+      "support": "支持联系方式",
+      "logo": "徽标网址",
+      "footer": "页脚文本"
+    },
+    "fields_default": {
+      "name": "未设置",
+      "address": "未设置",
+      "support": "工作区所有者",
+      "logo": "Multica 字标",
+      "footer": "空白"
+    },
+    "kinds": {
+      "verification": "登录验证码",
+      "invitation": "工作区邀请",
+      "deletion": "账号删除验证码",
+      "deleted": "账号已删除",
+      "setup": "两步验证设置验证码",
+      "notice": "两步验证安全通知"
+    }
   }
 }

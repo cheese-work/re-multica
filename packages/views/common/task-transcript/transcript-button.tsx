@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Loader2, ScrollText } from "@multica/ui/icons";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { ScrollText } from "@multica/ui/icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@multica/ui/lib/utils";
 import {
@@ -23,6 +23,7 @@ import {
 } from "@multica/core/realtime";
 import type { AgentTask } from "@multica/core/types/agent";
 import type { TaskMessagePayload } from "@multica/core/types/events";
+import { useT } from "../../i18n";
 import { AgentTranscriptDialog } from "./agent-transcript-dialog";
 import { buildTimeline, type TimelineItem } from "./build-timeline";
 
@@ -33,7 +34,7 @@ interface TranscriptButtonProps {
    * Pre-loaded timeline. When provided the button skips the fetch and opens
    * the dialog immediately — used by surfaces that already own an accumulating
    * timeline. Omit for terminal tasks; the button will fetch via
-   * `api.listTaskMessages` on the first click and cache the result. Omit for
+   * `api.listTaskMessages` when the dialog opens and cache the result. Omit for
    * live tasks too: the button then subscribes to the shared task-messages
    * cache so the dialog keeps growing as new events arrive.
    */
@@ -54,8 +55,6 @@ interface TranscriptButtonProps {
    * somewhere else never sees the click that would tell it.
    */
   finalFocus?: boolean;
-  /** Host a terminal transcript outside a row that may be virtualized away. */
-  onOpenTranscript?: (items: TimelineItem[], fromKeyboard: boolean) => void;
   /**
    * Optional content rendered above the transcript event list. Used to
    * surface autopilot webhook payloads inline with the run history.
@@ -75,7 +74,7 @@ interface TranscriptButtonProps {
  *    subscribe to the shared `["task-messages", taskId]` cache (seeded by the
  *    WS `task:message` stream) so the open dialog keeps growing in real time,
  *    and force a seq-merged backfill on open to heal any WS reconnect gap.
- *  - Lazy: terminal tasks fetch once on first click and cache locally.
+ *  - Lazy: terminal tasks fetch once on open and cache locally.
  */
 export function TranscriptButton({
   task,
@@ -88,7 +87,6 @@ export function TranscriptButton({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   finalFocus,
-  onOpenTranscript,
   headerSlot,
 }: TranscriptButtonProps) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
@@ -99,8 +97,8 @@ export function TranscriptButton({
   // A dialog-owning parent knows better than this instance's own clicks —
   // when the trigger lives elsewhere, those never happen.
   const returnFocus = finalFocus ?? fromKeyboard;
-  const [loading, setLoading] = useState(false);
-  const [loadedItems, setLoadedItems] = useState<TimelineItem[] | null>(null);
+  const { t } = useT("issues");
+  const [loaded, setLoaded] = useState<{ taskId: string; items: TimelineItem[] | null }>();
   const open = controlledOpen ?? uncontrolledOpen;
   const setOpen = controlledOnOpenChange ?? setUncontrolledOpen;
 
@@ -125,45 +123,29 @@ export function TranscriptButton({
     }
   }, [liveCacheMode, open]);
 
-  // Live mode renders from the cache; lazy/provided modes from local state.
-  const items = providedItems ?? loadedItems ?? [];
+  const showLive = liveCacheMode || liveSession;
+  const snapshot = loaded?.taskId === task.id ? loaded : undefined;
+  const needsSnapshot = open && !showLive && providedItems === undefined && !snapshot;
+  useEffect(() => {
+    if (!needsSnapshot) return;
+    let cancelled = false;
+    api.listTaskMessages(task.id)
+      .then((messages) => {
+        if (!cancelled) setLoaded({ taskId: task.id, items: buildTimeline(messages) });
+      })
+      .catch(() => {
+        if (!cancelled) setLoaded({ taskId: task.id, items: null });
+      });
+    return () => { cancelled = true; };
+  }, [needsSnapshot, task.id]);
 
-  const handleClick = useCallback(
-    (e: React.MouseEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const keyboard = e.detail === 0;
-      setFromKeyboard(keyboard);
-      if (liveCacheMode) {
-        setLiveSession(true);
-        setOpen(true, keyboard);
-        return;
-      }
-      const openTerminal = (timeline: TimelineItem[]) => {
-        if (onOpenTranscript) onOpenTranscript(timeline, keyboard);
-        else setOpen(true, keyboard);
-      };
-      if (providedItems !== undefined || loadedItems !== null) {
-        openTerminal(providedItems ?? loadedItems ?? []);
-        return;
-      }
-      setLoading(true);
-      api
-        .listTaskMessages(task.id)
-        .then((msgs) => {
-          const timeline = buildTimeline(msgs);
-          setLoadedItems(timeline);
-          openTerminal(timeline);
-        })
-        .catch((err) => {
-          console.error(err);
-          setLoadedItems([]);
-          openTerminal([]);
-        })
-        .finally(() => setLoading(false));
-    },
-    [liveCacheMode, providedItems, loadedItems, setOpen, task.id, onOpenTranscript],
-  );
+  const handleClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const keyboard = e.detail === 0;
+    setFromKeyboard(keyboard);
+    setOpen(true, keyboard);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -185,25 +167,20 @@ export function TranscriptButton({
           <TooltipTrigger
             render={<button type="button" />}
             onClick={handleClick}
-            disabled={loading}
             aria-label={title}
             className={cn(
-              "flex items-center justify-center rounded-xs p-1 text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors disabled:opacity-50",
+              "flex items-center justify-center rounded-xs p-1 text-muted-foreground hover:text-foreground hover:bg-accent/50 transition-colors",
               className,
             )}
           >
-            {loading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
-            ) : (
-              <ScrollText className="h-3.5 w-3.5" />
-            )}
+            <ScrollText className="h-3.5 w-3.5" />
           </TooltipTrigger>
           <TooltipContent>{title}</TooltipContent>
         </Tooltip>
       ) : null}
 
       {open &&
-        (liveSession ? (
+        (showLive ? (
           <LiveTranscriptDialog
             task={task}
             agentName={agentName}
@@ -217,12 +194,22 @@ export function TranscriptButton({
             open={open}
             onOpenChange={setOpen}
             task={task}
-            items={items}
+            items={providedItems ?? snapshot?.items ?? []}
             agentName={agentName}
             isLive={isLive}
             finalFocus={returnFocus}
             headerSlot={headerSlot}
-            onTranscriptPurged={() => setLoadedItems([])}
+            contentState={needsSnapshot ? (
+              <p role="status" className="text-body text-muted-foreground">{t(($) => $.inline_run.loading)}</p>
+            ) : providedItems === undefined && snapshot?.items === null ? (
+              <div role="alert" className="text-body text-destructive">
+                {t(($) => $.inline_run.load_failed)}
+                <button className="ml-2 underline" type="button" onClick={() => setLoaded(undefined)}>
+                  {t(($) => $.inline_run.try_again)}
+                </button>
+              </div>
+            ) : undefined}
+            onTranscriptPurged={() => setLoaded({ taskId: task.id, items: [] })}
           />
         ))}
     </>

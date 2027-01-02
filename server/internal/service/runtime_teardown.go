@@ -208,6 +208,9 @@ func TeardownRuntime(ctx context.Context, qtx *db.Queries, target RuntimeTeardow
 		lockedAgentIDs[i] = agent.ID
 	}
 
+	if err := SetPATCancellationCaller(ctx, qtx, pgtype.UUID{}); err != nil {
+		return out, err
+	}
 	if opts.CancelNonTerminalTasks {
 		cancelled, err := qtx.CancelAgentTasksByRuntimeOrAgent(ctx, db.CancelAgentTasksByRuntimeOrAgentParams{
 			RuntimeIds: []pgtype.UUID{runtimeID},

@@ -86,7 +86,7 @@ func ReassignTaskByUser_CommentTriggeredPreservesPlanAndAssignee(t *testing.T, s
 	})
 
 	var resp ReassignTaskResponse
-	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, source.request(reassignTaskRequest(testUserID, sourceTaskID, targetAgentID)))).
+	testutil.Call(t, testHandler.ReassignTaskByUser, withChatTestWorkspaceCtx(t, source.request(t, reassignTaskRequest(testUserID, sourceTaskID, targetAgentID)))).
 		Want(http.StatusOK).JSON(&resp)
 
 	source.assertCancelled(t, sourceTaskID)

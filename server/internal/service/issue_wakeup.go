@@ -299,6 +299,9 @@ func StopClosedIssueWakeups(ctx context.Context, q *db.Queries, issue db.Issue) 
 	if parked {
 		reason = WakeupEndStatusParked
 	}
+	if err = SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return nil, err
+	}
 	if err = q.DisableIssueWakeups(ctx, db.DisableIssueWakeupsParams{IssueID: issue.ID, Reason: reason}); err != nil {
 		return nil, err
 	}
@@ -430,6 +433,9 @@ func (s *IssueWakeupService) save(ctx context.Context, issueID, member, source, 
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
+	if err := SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return out, err
+	}
 	var workspace pgtype.UUID
 	if err = tx.QueryRow(ctx, "SELECT w.id FROM workspace w JOIN issue i ON i.workspace_id=w.id WHERE i.id=$1 FOR KEY SHARE OF w", issueID).Scan(&workspace); err != nil {
 		return out, err
@@ -1709,6 +1715,9 @@ func (s *IssueWakeupService) Disable(ctx context.Context, issueID, id, member pg
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
+	if err := SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return out, err
+	}
 	var workspace pgtype.UUID
 	if err = tx.QueryRow(ctx, "SELECT w.id FROM workspace w JOIN issue i ON i.workspace_id=w.id WHERE i.id=$1 FOR KEY SHARE OF w", issueID).Scan(&workspace); err != nil {
 		return out, err

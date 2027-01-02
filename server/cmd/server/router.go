@@ -505,6 +505,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		GitExtraCACerts:                gitca.Load(slog.Default()),
 	}
 	h := handler.New(queries, pool, hub, bus, emailSvc, store, cfSigner, analyticsClient, signupConfig, daemonHub)
+	instanceEmail := h.InstanceEmail(os.Getenv("MULTICA_EMAIL_OPERATOR_WORKSPACE_ID"))
 	invitationRateLimits := handler.DefaultInvitationRateLimits()
 	invitationRateLimits.Actor.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_ACTOR_10M", invitationRateLimits.Actor.Limit)
 	invitationRateLimits.Workspace.Limit = envNonNegativeInt("RATE_LIMIT_INVITATION_WORKSPACE_24H", invitationRateLimits.Workspace.Limit)
@@ -617,6 +618,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		cacheRedis = rdb
 	}
 	if cacheRedis != nil {
+		h.EnvironmentScreens.Redis = cacheRedis
 		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
 		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
 		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
@@ -2005,6 +2007,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
+		r.Post("/runtimes/{runtimeId}/environment-screen/{requestId}", h.ReportEnvironmentScreen)
 		r.Post("/runtimes/{runtimeId}/environment-commands/{commandId}/result", h.ReportEnvironmentCommandResult)
 		r.Post("/runtimes/{runtimeId}/github-star/claim", h.ClaimDaemonGithubStarRequest)
 		r.Post("/runtimes/{runtimeId}/github-star/{requestId}/complete", h.CompleteDaemonGithubStarRequest)
@@ -2165,6 +2168,10 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/api/theme-store/themes/{themeId}/screenshots/{mode}", h.GetStoreThemeScreenshot)
 		r.Get("/api/runtime-package", h.GetServerPackage)
 		r.Get("/api/me", h.GetMe)
+		r.Get("/api/instance/email", instanceEmail.Get)
+		nonConfigWrite(r).Post("/api/instance/email/preview", instanceEmail.Preview)
+		nonConfigWrite(r).With(authRL).Post("/api/instance/email/test", instanceEmail.Test)
+		r.With(authVerifyRL).Post("/api/instance/email/confirm", instanceEmail.Confirm)
 		nonConfigWrite(r).With(handler.RequireHumanActor).Post("/api/me/browser-push", h.BrowserPush)
 		r.Get("/api/github/rate-limit", h.GetGitHubRateLimit)
 		// A task token authenticates as its runtime owner whoever triggered
@@ -2803,6 +2810,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 					nonConfigWrite(r).Put("/properties/{propertyId}", h.SetIssueProperty)
 					nonConfigWrite(r).Delete("/properties/{propertyId}", h.DeleteIssueProperty)
 					r.Get("/environments", h.ListIssueEnvironments)
+					r.With(handler.RequireHumanActor).Get("/environments/{environmentId}/screen", h.IssueEnvironmentScreen)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/start", h.StartIssueEnvironment)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/stop", h.StopIssueEnvironment)
 					nonConfigWrite(r).With(handler.RequireHumanActor).Post("/environments/{environmentId}/restart", h.RestartIssueEnvironment)

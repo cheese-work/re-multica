@@ -16,6 +16,7 @@ func TestRuntimeArgs(t *testing.T) {
 	id := dbfx.Agent(t, "args-switch", a)
 	dbfx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id=$1`, id)
 	dbfx.Cleanup(t, `DELETE FROM agent_runtime_move WHERE agent_id=$1`, id)
+	dbfx.Cleanup(t, `DELETE FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1`, id)
 	first := []string{"--api-key", "fixture-first-0001"}
 	second := []string{"--api-key", "fixture-second-0002"}
 	masked := []string{"--api-key", "****"}
@@ -79,6 +80,12 @@ func TestRuntimeArgs(t *testing.T) {
 	check(b, second)
 	patch(a, nil, 200)
 	check(a, nil)
+	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1`, id); n != 3 {
+		t.Errorf("expected exactly three explicit edits, got %d audit rows", n)
+	}
+	if n := dbfx.Count(t, `SELECT count(*) FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1 AND actor_type = 'member' AND actor_id = $2`, id, testUserID); n != 3 {
+		t.Errorf("expected all edits to be attributed to the signed-in member, got %d", n)
+	}
 }
 
 func TestRuntimeArgsOrder(t *testing.T) {
@@ -89,6 +96,7 @@ func TestRuntimeArgsOrder(t *testing.T) {
 	id := fx.Agent(t, "runtime args order", a, testutil.Cols{"owner_id": owner, "custom_args": []byte(`["--verbose"]`)})
 	fx.Cleanup(t, `DELETE FROM agent_runtime_pool_member WHERE agent_id=$1`, id)
 	fx.Cleanup(t, `DELETE FROM agent_runtime_move WHERE agent_id=$1`, id)
+	fx.Cleanup(t, `DELETE FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1`, id)
 	secret := []string{"--api-key", "backup-fixture-0001"}
 	save := func(entries ...RuntimeOrderEntry) {
 		t.Helper()
@@ -118,6 +126,19 @@ func TestRuntimeArgsOrder(t *testing.T) {
 	if err != nil || len(order.Entries) != 2 || !slices.Equal(order.Entries[1].CustomArgs, secret) {
 		t.Fatal("adding an unedited backup erased its saved arguments")
 	}
+	rotated := []string{"--api-key", "backup-fixture-0002"}
+	save(active, RuntimeOrderEntry{RuntimeID: b, CustomArgs: rotated})
+	save(active, RuntimeOrderEntry{RuntimeID: b, CustomArgs: rotated})
 	save()
-	move(b, secret)
+	move(b, rotated)
+	if n := fx.Count(t, `SELECT count(*) FROM activity_log WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1`, id); n != 2 {
+		t.Errorf("expected add and same-count edit only, got %d audit rows", n)
+	}
+	var details string
+	fx.QueryRow(t, `SELECT details::text FROM activity_log
+		WHERE action = 'agent_args_updated' AND details->>'agent_id' = $1 AND details->>'runtime_id' = $2
+		AND actor_type = 'member' AND actor_id = $3 AND details->>'before_count' = '2' AND details->>'after_count' = '2'`, id, b, owner).Scan(&details)
+	if strings.Contains(details, "backup-fixture") || strings.Contains(details, "--api-key") {
+		t.Error("argument audit includes argument values")
+	}
 }

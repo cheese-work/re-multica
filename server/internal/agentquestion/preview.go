@@ -29,7 +29,7 @@ func (p Payload) validatePreview() error {
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		(u.Scheme != "https" && u.Scheme != "http") ||
 		strings.ContainsAny(raw, "<>") || strings.ContainsFunc(raw, unicode.IsSpace) || len(raw) > 2048 {
-		return errors.New("concept_decision_url: link to the owner's concept decision using an HTTP(S) URL. If the owner has not decided the concept, ask with gate=design before coding")
+		return errors.New("concept_decision_url: link to the owner's concept decision using an HTTP(S) URL. With an older CLI, put a standalone line in the card text: Concept decision: <URL>. If the owner has not decided the concept, ask with gate=design before coding")
 	}
 	return nil
 }

@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -112,6 +114,7 @@ type AttachmentResponse struct {
 	CommentCreatedAt  *string `json:"comment_created_at,omitempty"`
 	ContentType       string  `json:"content_type"`
 	SizeBytes         int64   `json:"size_bytes"`
+	SHA256            string  `json:"sha256,omitempty"`
 	CreatedAt         string  `json:"created_at"`
 	// Displayed image dimensions, absent for non-images and older uploads.
 	Width  *int32 `json:"width,omitempty"`
@@ -210,6 +213,7 @@ func (h *Handler) attachmentToResponseWithProjectChat(a db.Attachment, mode atta
 		ThumbnailURL: h.attachmentThumbnailURL(a, id),
 		ContentType:  a.ContentType,
 		SizeBytes:    a.SizeBytes,
+		SHA256:       a.Sha256.String,
 		CreatedAt:    a.CreatedAt.Time.Format("2006-01-02T15:04:05Z07:00"),
 	}
 	// Installed clients recognize this API shape and fetch private image bytes
@@ -538,6 +542,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 
 		uploaderType, uploaderID := h.resolveActor(r, userID, workspaceID)
 
+		digest := sha256.Sum256(data)
 		params := db.CreateAttachmentParams{
 			ID:           pgtype.UUID{Bytes: id, Valid: true},
 			WorkspaceID:  parseUUID(workspaceID),
@@ -546,6 +551,7 @@ func (h *Handler) UploadFile(w http.ResponseWriter, r *http.Request) {
 			Filename:     header.Filename,
 			ContentType:  contentType,
 			SizeBytes:    int64(len(data)),
+			Sha256:       pgtype.Text{String: hex.EncodeToString(digest[:]), Valid: true},
 		}
 
 		if (r.FormValue("chat_session_id") != "" || r.FormValue("task_id") != "") &&

@@ -2340,6 +2340,14 @@
     }
   },
   "environments": {
+    "view_screen": "Ver pantalla",
+    "screen_waiting": "Esperando la pantalla del dispositivo...",
+    "screen_unavailable": "La pantalla del dispositivo no está disponible.",
+    "screen_audience": "Solo las personas que pueden ver esta incidencia pueden ver esta pantalla.",
+    "screen_agent": "Agente: {{name}}",
+    "screen_view_only": "Solo visualización",
+    "screen_expired": "La vista de pantalla caducó. Selecciona Ver pantalla para volver a abrirla.",
+    "screen_atd": "La pantalla de ATD no está disponible. Usa un AVD de Google APIs con gráficos habilitados.",
     "section_title": "Entornos",
     "running_count_one": "{{count}} en ejecución",
     "running_count_other": "{{count}} en ejecución",

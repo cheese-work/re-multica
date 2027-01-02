@@ -2554,6 +2554,14 @@
     }
   },
   "environments": {
+    "view_screen": "Посмотреть экран",
+    "screen_waiting": "Ожидание экрана устройства...",
+    "screen_unavailable": "Экран устройства недоступен.",
+    "screen_audience": "Этот экран виден только тем, у кого есть доступ к задаче.",
+    "screen_agent": "Агент: {{name}}",
+    "screen_view_only": "Только просмотр",
+    "screen_expired": "Время просмотра истекло. Чтобы снова открыть экран, выберите «Посмотреть экран».",
+    "screen_atd": "Экран ATD недоступен. Используйте AVD с Google APIs и включённой графикой.",
     "section_title": "Окружения",
     "running_count_one": "{{count}} работает",
     "running_count_few": "{{count}} работают",

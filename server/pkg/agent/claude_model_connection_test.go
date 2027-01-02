@@ -74,3 +74,12 @@ func TestManagedClaudeCustomOptionsAllowlist(t *testing.T) {
 		t.Fatalf("invalid max turns = %d, want fallback 2", got)
 	}
 }
+
+func TestManagedClaudeCompaction(t *testing.T) {
+	if got := managedClaudeCompaction([]string{"--settings", "ignored", "--autocompact", "150000"}); !slices.Equal(got, []string{"--autocompact", "150000"}) {
+		t.Fatal(got)
+	}
+	if got := managedClaudeCompaction([]string{"--autocompact", "--settings"}); got != nil {
+		t.Fatal(got)
+	}
+}

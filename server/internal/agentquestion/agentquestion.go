@@ -175,6 +175,14 @@ func NormalizeWithUIComparison(p Payload, required bool) (Payload, error) {
 		return Payload{}, err
 	}
 	out.ConceptDecisionURL = strings.TrimSpace(p.ConceptDecisionURL)
+	if out.IsPreview() && p.ConceptDecisionURL == "" {
+		for line := range strings.SplitSeq(p.Text, "\n") {
+			if link, ok := strings.CutPrefix(line, "Concept decision: "); ok {
+				out.ConceptDecisionURL = strings.TrimSpace(link)
+				break
+			}
+		}
+	}
 	if err := out.validatePreview(); err != nil {
 		return Payload{}, err
 	}

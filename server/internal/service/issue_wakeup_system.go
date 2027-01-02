@@ -1081,6 +1081,9 @@ func (s *IssueWakeupService) UpdateChildDoneRule(ctx context.Context, issueID, m
 	}
 	defer tx.Rollback(ctx)
 	q := s.Tasks.Queries.WithTx(tx)
+	if err := SetPATCancellationCaller(ctx, q, pgtype.UUID{}); err != nil {
+		return out, err
+	}
 	issue, err := q.LockWakeupIssue(ctx, issueID)
 	if err != nil {
 		return out, err

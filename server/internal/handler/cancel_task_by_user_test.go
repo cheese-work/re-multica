@@ -593,6 +593,9 @@ func TestCancelTaskByUser_IssueTask_Succeeds(t *testing.T) {
 			req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
 				CredentialType: tc.credential, UserID: testUserID,
 			}))
+			if tc.credential == middleware.CredentialPAT {
+				req = cancelWithPAT(req, newCancelTestPAT(t))
+			}
 			req = req.WithContext(middleware.SetClientMetadata(req.Context(), tc.platform, "", ""))
 			if tc.body != "" {
 				req.Body = io.NopCloser(strings.NewReader(tc.body))
@@ -1074,5 +1077,181 @@ func TestCancelTaskByUser_PrivateAgent_PlainMember_Returns403(t *testing.T) {
 	}
 	if got := taskStatus(t, taskID); got != "queued" {
 		t.Fatalf("task was mutated: status = %q", got)
+	}
+}
+
+func cancelWithPAT(req *http.Request, tokenID string) *http.Request {
+	ctx := middleware.WithPrincipal(req.Context(), middleware.Principal{CredentialType: middleware.CredentialPAT, UserID: testUserID})
+	return req.WithContext(middleware.WithPersonalAccessToken(ctx, middleware.PATAuth{TokenID: tokenID, UserID: testUserID}))
+}
+
+func newCancelTestPAT(t *testing.T) string {
+	t.Helper()
+	return dbfx.Insert(t, "personal_access_token", testutil.Cols{
+		"user_id": testUserID, "name": "cancel limit test",
+		"token_hash": testutil.Raw("gen_random_uuid()::text"), "token_prefix": "mul_test",
+	})
+}
+
+func TestCancelTaskByUser_PATLimitAndWebExemption(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Cancel limit", []byte("[]"))
+	token := newCancelTestPAT(t)
+
+	for i := 0; i < 4; i++ {
+		id := createAutopilotRunOnlyTask(t, agentID)
+		response := httptest.NewRecorder()
+		testHandler.CancelTaskByUser(response, cancelWithPAT(cancelTaskByUserRequest(t, testUserID, id), token))
+		want := http.StatusOK
+		if i == 3 {
+			want = http.StatusTooManyRequests
+		}
+		if response.Code != want {
+			t.Fatalf("PAT cancellation %d: got %d, want %d: %s", i+1, response.Code, want, response.Body)
+		}
+		if want == http.StatusTooManyRequests && (taskStatus(t, id) != "queued" ||
+			!strings.Contains(response.Body.String(), "3 run cancellations per 10 minutes")) {
+			t.Fatalf("refusal must leave the run queued and name the limit: %s", response.Body)
+		}
+	}
+
+	for i := 0; i < 4; i++ {
+		id := createAutopilotRunOnlyTask(t, agentID)
+		req := cancelTaskByUserRequest(t, testUserID, id)
+		req = req.WithContext(middleware.WithPrincipal(req.Context(), middleware.Principal{
+			CredentialType: middleware.CredentialSessionCookie, UserID: testUserID,
+		}))
+		response := httptest.NewRecorder()
+		testHandler.CancelTaskByUser(response, req)
+		if response.Code != http.StatusOK || taskStatus(t, id) != "cancelled" {
+			t.Fatalf("web cancellation %d: got %d: %s", i+1, response.Code, response.Body)
+		}
+	}
+
+	id := createAutopilotRunOnlyTask(t, agentID)
+	response := httptest.NewRecorder()
+	testHandler.CancelTaskByUser(response, cancelWithPAT(cancelTaskByUserRequest(t, testUserID, id), newCancelTestPAT(t)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("a second token from the same member has its own window: %s", response.Body)
+	}
+}
+
+func TestCancelTaskByUser_PATRequiresMatchingChat(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Named chat cancellation", []byte("[]"))
+	session := createHandlerTestChatSession(t, agentID)
+	token := newCancelTestPAT(t)
+	var runtimeID string
+	dbfx.QueryRow(t, "SELECT runtime_id FROM agent WHERE id = $1", agentID).Scan(&runtimeID)
+	id := dbfx.Task(t, agentID, testutil.Cols{
+		"chat_session_id": session,
+		"runtime_id":      runtimeID,
+	})
+	archive := newRequestAs(testUserID, http.MethodPost, "/api/agents/"+agentID+"/archive", nil)
+	archive = withURLParam(archive, "id", agentID)
+	archiveResponse := httptest.NewRecorder()
+	testHandler.ArchiveAgent(archiveResponse, cancelWithPAT(withChatTestWorkspaceCtx(t, archive), token))
+	var archived bool
+	dbfx.QueryRow(t, "SELECT archived_at IS NOT NULL FROM agent WHERE id = $1", agentID).Scan(&archived)
+	if archiveResponse.Code != http.StatusForbidden || archived || taskStatus(t, id) != "queued" {
+		t.Fatalf("refused archive changed agent or run: status=%d archived=%t: %s", archiveResponse.Code, archived, archiveResponse.Body)
+	}
+
+	for _, namedSession := range []string{"", "11111111-1111-4111-8111-111111111111", session} {
+		req := cancelWithPAT(cancelTaskByUserRequest(t, testUserID, id), token)
+		if namedSession != "" {
+			req.URL.RawQuery = "chat_session_id=" + namedSession
+		}
+		response := httptest.NewRecorder()
+		testHandler.CancelTaskByUser(response, req)
+		want := http.StatusForbidden
+		wantRun := "queued"
+		if namedSession == session {
+			want = http.StatusOK
+			wantRun = "cancelled"
+		}
+		if response.Code != want || taskStatus(t, id) != wantRun {
+			t.Fatalf("chat_session_id %q: got %d, want %d: %s", namedSession, response.Code, want, response.Body)
+		}
+	}
+	var spent int
+	dbfx.QueryRow(t, "SELECT cardinality(cancelled_run_times) FROM personal_access_token WHERE id = $1", token).Scan(&spent)
+	if spent != 1 {
+		t.Fatalf("successful cancellations charged: got %d, want 1", spent)
+	}
+}
+
+func TestCancelTaskByUser_PATConcurrentWindow(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Concurrent cancellation", []byte("[]"))
+	token := newCancelTestPAT(t)
+	start := make(chan struct{})
+	results := make(chan *httptest.ResponseRecorder, 4)
+	for range 4 {
+		id := createAutopilotRunOnlyTask(t, agentID)
+		req := cancelWithPAT(cancelTaskByUserRequest(t, testUserID, id), token)
+		go func() {
+			<-start
+			response := httptest.NewRecorder()
+			testHandler.CancelTaskByUser(response, req)
+			results <- response
+		}()
+	}
+	close(start)
+	successes := 0
+	for range 4 {
+		response := <-results
+		switch response.Code {
+		case http.StatusOK:
+			successes++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("unexpected concurrent response %d: %s", response.Code, response.Body)
+		}
+	}
+	if successes != 3 {
+		t.Fatalf("concurrent cancellations: got %d accepted, want 3", successes)
+	}
+
+	dbfx.Exec(t, `UPDATE personal_access_token
+		SET cancelled_run_times = ARRAY[now() - interval '11 minutes', now(), now()] WHERE id = $1`, token)
+	for i, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
+		id := createAutopilotRunOnlyTask(t, agentID)
+		response := httptest.NewRecorder()
+		testHandler.CancelTaskByUser(response, cancelWithPAT(cancelTaskByUserRequest(t, testUserID, id), token))
+		if response.Code != want {
+			t.Fatalf("request %d after the oldest entry expired: got %d, want %d: %s", i+1, response.Code, want, response.Body)
+		}
+	}
+}
+
+func TestCancelAgentTasks_PATBulkRefusalRollsBack(t *testing.T) {
+	agentID := createHandlerTestAgent(t, "Bulk cancellation", []byte("[]"))
+	token := newCancelTestPAT(t)
+	var ids []string
+	for range 4 {
+		ids = append(ids, createAutopilotRunOnlyTask(t, agentID))
+	}
+	cancelBulk := func() *httptest.ResponseRecorder {
+		req := newRequestAs(testUserID, http.MethodPost, "/api/agents/"+agentID+"/cancel-tasks", nil)
+		req = withURLParam(req, "id", agentID)
+		response := httptest.NewRecorder()
+		testHandler.CancelAgentTasks(response, cancelWithPAT(withChatTestWorkspaceCtx(t, req), token))
+		return response
+	}
+	if response := cancelBulk(); response.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected whole batch denied, got %d: %s", response.Code, response.Body)
+	}
+	for _, id := range ids {
+		if status := taskStatus(t, id); status != "queued" {
+			t.Fatalf("batch refusal changed task to %q", status)
+		}
+	}
+	dbfx.Exec(t, "UPDATE agent_task_queue SET status = 'cancelled' WHERE id = $1", ids[3])
+	if response := cancelBulk(); response.Code != http.StatusOK {
+		t.Fatalf("expected three cancellations to fit, got %d: %s", response.Code, response.Body)
+	}
+	single := createAutopilotRunOnlyTask(t, agentID)
+	response := httptest.NewRecorder()
+	testHandler.CancelTaskByUser(response, cancelWithPAT(cancelTaskByUserRequest(t, testUserID, single), token))
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("bulk and single stops must share a window, got %d: %s", response.Code, response.Body)
 	}
 }

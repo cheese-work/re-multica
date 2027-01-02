@@ -2340,6 +2340,14 @@
     }
   },
   "environments": {
+    "view_screen": "Voir l’écran",
+    "screen_waiting": "En attente de l’écran de l’appareil...",
+    "screen_unavailable": "L’écran de l’appareil est indisponible.",
+    "screen_audience": "Seules les personnes qui ont accès à cette tâche peuvent voir cet écran.",
+    "screen_agent": "Agent : {{name}}",
+    "screen_view_only": "Lecture seule",
+    "screen_expired": "La vue de l’écran a expiré. Sélectionnez Voir l’écran pour la rouvrir.",
+    "screen_atd": "L’écran ATD est indisponible. Utilisez un AVD Google APIs avec l’affichage graphique activé.",
     "section_title": "Environnements",
     "running_count_one": "{{count}} en cours",
     "running_count_other": "{{count}} en cours",

@@ -3042,5 +3042,50 @@
       "4h": "4시간 후",
       "tomorrow": "내일 아침"
     }
+  },
+  "email": {
+    "title": "이메일",
+    "description": "이 서버에서 보내는 이메일을 설정합니다.",
+    "fallback": "저장한 발신자 {{saved}}로 보낼 수 없어 {{active}}로 보냅니다.",
+    "reload": "저장한 설정 다시 불러오기",
+    "reset_field": "{{field}} 초기화",
+    "reset": "초기화",
+    "override": "저장한 값 · {{value}}",
+    "server": "서버 기본값 · {{value}}",
+    "preview": "이메일 미리보기",
+    "phone": "휴대전화 너비",
+    "dark": "어두운 모드 미리보기",
+    "preview_error": "미리보려면 입력 내용을 확인하세요.",
+    "from": "보낸 사람 {{name}} <{{address}}>",
+    "test": "나에게 테스트 보내기",
+    "save": "패스키로 저장",
+    "passkey": "저장하려면 프로필에 패스키를 추가하세요.",
+    "saved": "설정을 저장했습니다.",
+    "sent": "메일 서버가 테스트 메일을 수락했습니다.",
+    "failed": "이메일 설정을 업데이트할 수 없습니다.",
+    "history": "변경 이력",
+    "empty_history": "변경 사항이 없습니다.",
+    "fields": {
+      "name": "보낸 사람 이름",
+      "address": "보낸 사람 주소",
+      "support": "지원 연락처",
+      "logo": "로고 URL",
+      "footer": "바닥글"
+    },
+    "fields_default": {
+      "name": "미설정",
+      "address": "미설정",
+      "support": "워크스페이스 소유자",
+      "logo": "Multica 워드마크",
+      "footer": "비어 있음"
+    },
+    "kinds": {
+      "verification": "로그인 코드",
+      "invitation": "워크스페이스 초대",
+      "deletion": "계정 삭제 코드",
+      "deleted": "계정 삭제 완료",
+      "setup": "2단계 인증 설정 코드",
+      "notice": "2단계 인증 보안 알림"
+    }
   }
 }

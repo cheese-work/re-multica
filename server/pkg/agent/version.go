@@ -185,6 +185,12 @@ func SupportsTaskSupplement(provider, version string) bool {
 	return err == nil && !detected.lessThan(floor)
 }
 
+// ClaudeSupportsAutocompact gates the flag introduced in the 2.1.221 CLI.
+func ClaudeSupportsAutocompact(version string) bool {
+	detected, err := parseSemver(version)
+	return err == nil && !detected.lessThan(semver{Major: 2, Minor: 1, Patch: 221})
+}
+
 // versionRe matches version strings like "2.1.100", "v2.0.0", or
 // "2.1.100 (Claude Code)" — it extracts the first three numeric components.
 var versionRe = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)

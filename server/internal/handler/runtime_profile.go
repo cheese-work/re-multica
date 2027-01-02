@@ -681,6 +681,9 @@ func (h *Handler) DeleteRuntimeProfile(w http.ResponseWriter, r *http.Request) {
 			DeferAutopilotSettlement: true,
 		})
 		if err != nil {
+			if writePATCancelError(w, err) {
+				return
+			}
 			if errors.Is(err, service.ErrRuntimeNotDrained) {
 				slog.Error("runtime profile delete aborted: tasks not drained",
 					"runtime_id", uuidToString(rid), "profile_id", uuidToString(profileUUID), "error", err)
