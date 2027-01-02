@@ -100,6 +100,7 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 	list := func(user, query, id, source string) {
 		t.Helper()
 		r := withURLParam(sessionRequest(user, http.MethodGet, "/?"+query, nil), "id", testWorkspaceID)
+		r.Header.Set("X-Workspace-ID", testWorkspaceID)
 		r = r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()), middleware.Principal{
 			CredentialType: middleware.CredentialSessionBearer, UserID: user, Client: auth.SessionClientLogin,
 		}))
