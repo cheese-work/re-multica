@@ -28,11 +28,11 @@ func TestClaimExperienceCardsAudience(t *testing.T) {
 	private := dbfx.Project(t, "Experience private", testutil.Cols{"visibility": "private"})
 	guest := dbfx.User(t, "Experience guest", "experience-guest@example.test")
 	dbfx.Member(t, testWorkspaceID, guest, "guest")
-	dbfx.Insert(t, "project_member", testutil.Cols{"project_id": q, "workspace_id": testWorkspaceID, "user_id": guest})
+	dbfx.InsertNoID(t, "project_member", testutil.Cols{"project_id": q, "workspace_id": testWorkspaceID, "user_id": guest}, "project_id = $1 AND user_id = $2", q, guest)
 
 	originator := dbfx.User(t, "Experience member", "experience-member@example.test")
 	dbfx.Member(t, testWorkspaceID, originator, "member")
-	dbfx.Insert(t, "project_member", testutil.Cols{"project_id": private, "workspace_id": testWorkspaceID, "user_id": originator})
+	dbfx.InsertNoID(t, "project_member", testutil.Cols{"project_id": private, "workspace_id": testWorkspaceID, "user_id": originator}, "project_id = $1 AND user_id = $2", private, originator)
 
 	createSource := func(label string, project any) string {
 		card := experienceExample()
