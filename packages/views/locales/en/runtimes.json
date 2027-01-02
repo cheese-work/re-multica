@@ -58,6 +58,8 @@
   "sandbox": {
     "blocked": "Sandbox required · Runs blocked",
     "daemon_sandbox": "Sandbox",
+    "at_start": "Sandbox at start",
+    "launch_unknown": "Unknown · No launch report",
     "daemon_maintenance": "Ngoài sandbox · SysAdminus",
     "unknown_recovery": "No current sandbox report. Check the daemon version and sandbox setup.",
     "paused_daemons": "{{count}} paused",

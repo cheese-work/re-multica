@@ -1036,7 +1036,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[agy:stderr] "), agentStderrTailBytes)
 	cmd.Stderr = stderrBuf
 
-	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
+	if _, err := startReportedRuntime(cmd, b.cfg.Logger, opts); err != nil {
 		closeStdin()
 		supplements.close()
 		cancel()

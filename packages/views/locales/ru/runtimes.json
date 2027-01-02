@@ -60,6 +60,8 @@
   "sandbox": {
     "blocked": "Требуется песочница · Запуски заблокированы",
     "daemon_sandbox": "Песочница",
+    "at_start": "Песочница при запуске",
+    "launch_unknown": "Неизвестно · Нет отчёта о запуске",
     "daemon_maintenance": "Вне песочницы · SysAdminus",
     "unknown_recovery": "Нет свежего отчёта. Проверьте версию демона и настройку песочницы.",
     "paused_daemons": "На паузе: {{count}}",

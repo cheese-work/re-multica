@@ -57,6 +57,8 @@
   "sandbox": {
     "blocked": "需要沙箱 · 已封鎖執行",
     "daemon_sandbox": "沙箱",
+    "at_start": "啟動時的沙箱狀態",
+    "launch_unknown": "未知 · 無啟動報告",
     "daemon_maintenance": "沙箱外 · SysAdminus",
     "unknown_recovery": "沒有近期報告。請檢查背景程序版本和沙箱設定。",
     "paused_daemons": "{{count}} 個已暫停",

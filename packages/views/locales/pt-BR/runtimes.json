@@ -58,6 +58,8 @@
   "sandbox": {
     "blocked": "Sandbox obrigatório · Execuções bloqueadas",
     "daemon_sandbox": "Sandbox",
+    "at_start": "Sandbox na inicialização",
+    "launch_unknown": "Desconhecido · Sem relatório de inicialização",
     "daemon_maintenance": "Fora da sandbox · SysAdminus",
     "unknown_recovery": "Sem relatório recente. Verifique a versão do daemon e a configuração da sandbox.",
     "paused_daemons": "{{count}} em pausa",

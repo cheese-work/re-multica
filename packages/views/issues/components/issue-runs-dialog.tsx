@@ -1,5 +1,6 @@
 "use client";
 
+import { RunSandboxReading, useRunSandboxLabel } from "../../common/run-sandbox-reading";
 import { useId, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useQuery } from "@tanstack/react-query";
@@ -793,7 +794,7 @@ const COL = {
   tokens: "w-14 shrink-0 text-right",
   cost: "shrink-0 break-words whitespace-normal text-right",
   actions: "w-14 shrink-0",
-  toggle: "w-6 shrink-0",
+  toggle: "w-11 shrink-0",
 } as const;
 
 function RunDayList({ timeline, issueId, showIssue }: { timeline: RunTimeline; issueId: string; showIssue: boolean }) {
@@ -938,6 +939,9 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
             </TruncatedTooltip>
           )}
         </RunTriggerLabel>
+        {!expanded && task.sandbox_launch?.state === "off" && !task.sandbox_launch.host_maintenance && (
+          <RunSandboxReading launch={task.sandbox_launch} />
+        )}
         <ArrowRight aria-hidden className={cn(COL.arrow, "size-3 text-faint-foreground")} />
         <span className={cn(COL.agent, "flex items-center gap-1.5")}>
           <ActorAvatar actorType="agent" actorId={task.agent_id} size="xs" enableHoverCard />
@@ -1015,7 +1019,7 @@ function RunListRow({ run, issueId, showIssue, costWidth }: { run: TimelineRun; 
                 aria-controls={detailsId}
                 aria-label={t(($) => $.runs_timeline.details_toggle)}
                 onClick={() => setExpanded((v) => !v)}
-                className="flex size-6 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="flex min-h-11 min-w-11 items-center justify-center rounded-xs text-muted-foreground transition-colors outline-none hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <ChevronRight aria-hidden className={cn("size-3.5 transition-transform duration-150 ease-ui-out motion-reduce:transition-none", expanded && "rotate-90")} />
               </button>
@@ -1054,6 +1058,7 @@ function RunDetailsDisclosure({ open, children }: { open: boolean; children: Rea
 }
 
 function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason: string | null }) {
+  const sandboxLabel = useRunSandboxLabel();
   const { t } = useT("issues");
   const formatSpend = useFormatSpend();
   const locale = useLocale();
@@ -1137,6 +1142,8 @@ function RunDetails({ id, run, reason }: { id: string; run: TimelineRun; reason:
         <dd className="tabular-nums">
           {run.active ? hm.format(run.startMs) : `${hm.format(run.startMs)}–${hm.format(run.endMs)}`}
         </dd>
+        <dt className="text-muted-foreground">{sandboxLabel}</dt>
+        <dd className="min-w-0"><RunSandboxReading launch={run.task.sandbox_launch} /></dd>
         {run.task.branch_name && (
           <>
             <dt className="text-muted-foreground">{t(($) => $.runs_timeline.detail_branch)}</dt>

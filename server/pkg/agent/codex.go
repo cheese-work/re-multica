@@ -1372,6 +1372,7 @@ func (b *codexBackend) executeOnce(ctx context.Context, prompt string, opts Exec
 	}
 	var activeLaunches int64
 	if warmHit {
+		proc.sandboxLaunch.reportTo(opts.OnSandboxLaunch)
 		activeLaunches = activeCodexLaunches.Load()
 		proc.client.handshakeTimeout = handshakeTimeout
 		proc.client.threadHandshakeTimeout = threadHandshakeTimeout

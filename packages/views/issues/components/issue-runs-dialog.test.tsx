@@ -92,6 +92,16 @@ afterEach(() => {
 });
 
 describe("IssueRunsDialog", () => {
+  it("shows the saved sandbox state in the expanded run", () => {
+    open([makeTask({ sandbox_launch: { state: "off" } })]);
+    expect(screen.getByText("Outside sandbox")).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: "Run details" });
+    fireEvent.click(toggle);
+    const details = document.getElementById(toggle.getAttribute("aria-controls")!);
+    expect(details).toHaveTextContent("Sandbox at start");
+    expect(details).toHaveTextContent("Outside sandbox");
+  });
+
   it("names the issue and sums what the runs spent and took", () => {
     open([
       makeTask({ id: "a", usage: [usage()] }),

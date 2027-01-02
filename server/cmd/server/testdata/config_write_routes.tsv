@@ -232,6 +232,7 @@ http	POST	/api/daemon/tasks/{taskId}/model-lease	protocol	ControlModelLease
 http	POST	/api/daemon/tasks/{taskId}/process-cleanup-confirmed	protocol	ConfirmTaskProcessCleanup
 http	POST	/api/daemon/tasks/{taskId}/progress	protocol	ReportTaskProgress
 http	POST	/api/daemon/tasks/{taskId}/rate-limits	protocol	ReportTaskRateLimits
+http	POST	/api/daemon/tasks/{taskId}/sandbox-launch	protocol	ReportTaskSandboxLaunch
 http	POST	/api/daemon/tasks/{taskId}/session	protocol	PinTaskSession
 http	POST	/api/daemon/tasks/{taskId}/start	protocol	StartTask
 http	POST	/api/daemon/tasks/{taskId}/supplements/claim	protocol	ClaimTaskSupplement

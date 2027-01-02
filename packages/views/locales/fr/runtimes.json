@@ -58,6 +58,8 @@
   "sandbox": {
     "blocked": "Bac à sable requis · Exécutions bloquées",
     "daemon_sandbox": "Bac à sable",
+    "at_start": "Bac à sable au démarrage",
+    "launch_unknown": "Inconnu · Aucun rapport de démarrage",
     "daemon_maintenance": "Hors du bac à sable · SysAdminus",
     "unknown_recovery": "Aucun rapport récent. Vérifiez la version du daemon et la configuration du bac à sable.",
     "paused_daemons": "{{count}} en pause",

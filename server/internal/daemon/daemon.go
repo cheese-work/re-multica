@@ -11367,6 +11367,7 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		}
 	}
 	layerCustomEnvAndHermesHome(agentEnv, agentCustomEnv, env.HermesHome, d.logger)
+	delete(agentEnv, agent.SandboxReportEnv)
 	if d.goCacheDir != "" && taskCacheDir == "" && agentEnv["GOCACHE"] == d.goCacheDir && !customEnvHasNonEmptyKey(agentCustomEnv, "GOCACHE") {
 		setSharedGoBuildFlags(agentEnv)
 	}
@@ -11820,6 +11821,8 @@ func (d *Daemon) runTask(ctx context.Context, task Task, provider string, slot i
 		QwenpawWorkspace:       env.QwenpawWorkspace,
 		WarmPoolBriefHash:      agent.HashWarmBrief(runtimeBrief),
 	}
+	d.observeSandboxLaunch(ctx, task, provider, entry.Path, &execOpts)
+
 	// Some providers do not reliably load the per-task runtime config files we
 	// write into the task workdir:
 	//   - openclaw is pinned to the task workdir via the per-task config we

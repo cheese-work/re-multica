@@ -2011,6 +2011,13 @@ SET status = 'failed',
 WHERE id = $1 AND status IN ('dispatched', 'running', 'waiting_local_directory')
 RETURNING *;
 
+-- name: RecordTaskSandboxLaunch :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) ||
+    jsonb_build_object('sandbox_launch', sqlc.arg(report)::jsonb || jsonb_build_object('task_id', id::text))
+WHERE id = sqlc.arg(id) AND runtime_id = sqlc.arg(runtime_id) AND started_at IS NOT NULL
+  AND context #>> '{sandbox_launch,task_id}' IS DISTINCT FROM id::text;
+
 -- name: UpdateAgentTaskSession :exec
 -- Pins the resume pointer mid-flight so a daemon crash leaves a usable
 -- session_id/work_dir on the task row. No-op if the task is no longer
