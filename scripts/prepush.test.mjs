@@ -16,6 +16,7 @@ test("guards run even when nothing they own changed", () => {
   const namedGuards = [
     ["./cmd/multica", "TestRootHelpListsEveryCommand"],
     ["./internal/capability", "TestServerCheckCoverage"],
+    ["./internal/capability", "TestLegacyServerRoleParity"],
     ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
   ];
   for (const files of [[], ["README.md"], ["apps/web/app/layout.tsx"]]) {
@@ -23,13 +24,51 @@ test("guards run even when nothing they own changed", () => {
     assert.ok(checks.some((check) => check.name === "Service adapter guard"));
     const guards = checks.filter((check) => check.name.startsWith("Guard "));
     for (const [pkg, name] of namedGuards) {
-      const check = guards.find(({ args }) => args.includes(pkg));
-      assert.ok(check, `missing guard for ${pkg}`);
+      const check = guards.find(({ name: label }) => label === `Guard ${name}`);
+      assert.ok(check, `missing ${name} in ${pkg}`);
+      assert.ok(check.args.includes(pkg));
       assert.ok(check.args.includes("-run"), `missing test selector for ${pkg}`);
       assert.equal(check.args[check.args.indexOf("-run") + 1], `^${name}$`);
     }
     assert.equal(guards.length, GUARDS.length + namedGuards.length);
   }
+});
+
+test("named guards fail if Go exits successfully without running the selected test", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "prepush-named-guard-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  mkdirSync(join(cwd, "server"));
+  mkdirSync(join(cwd, "scripts"));
+  const wrapper = join(cwd, "scripts/go-test-with-agent-cli-guard.sh");
+  const check = selectChecks(root, [], "base").checks.find(
+    ({ name }) => name === "Guard TestServerCheckCoverage",
+  );
+  assert.ok(check);
+
+  writeFileSync(wrapper, "#!/bin/sh\nprintf '%s\\n' 'testing: warning: no tests to run' 'PASS'\n", { mode: 0o755 });
+  const [missing] = await runChecks([check], { cwd });
+  assert.equal(missing.ok, false, missing.output);
+  assert.match(missing.output, /did not run TestServerCheckCoverage/);
+
+  writeFileSync(wrapper, "#!/bin/sh\nprintf '%s\\n' '=== RUN   TestServerCheckCoverage' 'PASS'\n");
+  const [matched] = await runChecks([check], { cwd });
+  assert.equal(matched.ok, true, matched.output);
+});
+
+test("copy hygiene runs only for changes under packages/views", () => {
+  const { checks } = selectChecks(root, ["packages/views/issue/example.tsx"], "base");
+  const check = checks.find(({ name }) => name === "Views copy hygiene");
+  assert.equal(check?.command, "pnpm");
+  assert.deepEqual(check.args, ["--filter", "@multica/views", "test", "locales/copy-hygiene.test.ts"]);
+  assert.ok(!names(["packages/views-extra/example.tsx"]).includes(check.name));
+});
+
+test("foreign-key lint runs only for changes under server/migrations", () => {
+  const { checks } = selectChecks(root, ["server/migrations/990001_x.up.sql"], "base");
+  const check = checks.find(({ name }) => name === "Guard TestMigrationsNoForeignKeysOrCascades");
+  assert.ok(check?.args.includes("^TestMigrationsNoForeignKeysOrCascades$"));
+  assert.ok(check.args.includes("internal/migrations/migrations_lint_test.go"));
+  assert.ok(!names(["server/internal/migrations/example.go"]).includes(check.name));
 });
 
 test("guard files and slow packages exist", () => {
