@@ -17,15 +17,15 @@ export const CommentVerificationContext = createContext<{
 
 export function matchCodeVerification(
   records: CodeBlockVerification[],
-  rendered: string,
-  offset: number,
+  source: string,
   code: string,
 ) {
-  return records.find((record) =>
-    rendered.startsWith(record.source, offset) &&
-    (record.source.endsWith("\n") || offset + record.source.length === rendered.length) &&
+  const matches = records.filter((record) =>
+    record.source === source &&
     record.code.replace(/\r\n/g, "\n").replace(/\n$/, "") === code,
   );
+  // Identical source records cannot identify which block the Check action targets.
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 export function VerificationHeader({

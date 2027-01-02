@@ -233,6 +233,11 @@ func TestCommentCodeVerificationReview(t *testing.T) {
 		t.Error("timeline did not expose verification")
 	}
 
+	// A mistyped proof field must not let a partially decoded verdict through.
+	f.Exec(t, `UPDATE comment_code_verification SET verdict=jsonb_set(verdict, '{reads}', '42'::jsonb) WHERE comment_id=$1`, commentID)
+	wantState("unchecked")
+	f.Exec(t, `UPDATE comment_code_verification SET verdict=jsonb_set(verdict, '{reads}', '"current directory"'::jsonb) WHERE comment_id=$1`, commentID)
+
 	request(authorToken, http.MethodPut, "/api/comments/"+commentID,
 		map[string]string{"content": strings.NewReplacer(" verify ", " ", "pwd", "whoami").Replace(body)}, http.StatusOK)
 	for _, record := range records(commentID) {

@@ -369,8 +369,12 @@ func (h *Handler) commentCodeVerifications(ctx context.Context, comments []db.Co
 		if active {
 			value.State = "checking"
 		}
-		if len(verdict) != 0 {
-			_ = json.Unmarshal(verdict, &value)
+		var reviewed codeVerificationVerdict
+		if json.Unmarshal(verdict, &reviewed) == nil && reviewed.ReviewerAgentID != "" && reviewed.ReviewerLab != "" {
+			switch reviewed.State {
+			case "read_only", "writes", "unsafe":
+				value = reviewed
+			}
 		}
 		if stored[id] == nil {
 			stored[id] = make(map[codeBlockKey]codeVerificationVerdict)

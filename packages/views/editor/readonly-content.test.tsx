@@ -1014,6 +1014,9 @@ describe("issue comment shell verification", () => {
     ["language", markdown.replace("bash", "sh")],
     ["host", markdown.replace("test-host", "other-host")],
     ["user", markdown.replace("reader", "other")],
+    ["closing fence", markdown.slice(0, -1)],
+    ["line endings", markdown.replaceAll("\n", "\r\n")],
+    ["ambiguous source", `${markdown}\n\n${markdown}`],
   ])("clears a stale result after editing %s", (_field, content) => {
     renderWithQuery(
       <CommentVerificationContext.Provider value={{ issueId: "issue", commentId: "comment", records: [record] }}>

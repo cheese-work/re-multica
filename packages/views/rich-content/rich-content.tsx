@@ -535,12 +535,14 @@ function RichCode({ className, children, node, ...props }: RichCodeProps) {
 function readFencedCodeChild(children: ReactNode): {
   language?: string;
   offset?: number;
+  end?: number;
 } {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string } & ExtraProps>(child)) return {};
   return {
     language: extractFenceLanguage(child.props.className),
     offset: nodeStartOffset(child.props.node),
+    end: child.props.node?.position?.end.offset,
   };
 }
 
@@ -552,10 +554,10 @@ function readFencedCodeChild(children: ReactNode): {
  * never matches.
  */
 function RichPre({ children }: RichPreProps) {
-  const { language, offset } = readFencedCodeChild(children);
+  const { language, offset, end } = readFencedCodeChild(children);
   const { fence, phase } = useFenceGate(offset);
   const verification = useContext(CommentVerificationContext);
-  const { rendered } = useContext(RichTableSourceContext);
+  const { source, rendered } = useContext(RichTableSourceContext);
 
   // Closed rich fences and still-streaming open rich fences both escape the
   // <pre><code> envelope to render inside the shared DynamicBlock frame.
@@ -566,8 +568,13 @@ function RichPre({ children }: RichPreProps) {
   }
 
   const code = getTextContent(children).replace(/\n$/, "");
-  const record = verification && fence && offset != null
-    ? matchCodeVerification(verification.records, rendered, offset, code)
+  const reviewedSource = verification && fence?.closed && offset != null && end != null
+    ? rendered.slice(offset, rendered.lastIndexOf("\n", end - 1) + 1)
+    : "";
+  const record = verification && reviewedSource && source.includes(reviewedSource) &&
+    source.indexOf(reviewedSource) === source.lastIndexOf(reviewedSource) &&
+    rendered.indexOf(reviewedSource) === offset && rendered.lastIndexOf(reviewedSource) === offset
+    ? matchCodeVerification(verification.records, reviewedSource, code)
     : undefined;
   return (
     <CodeBlockShell

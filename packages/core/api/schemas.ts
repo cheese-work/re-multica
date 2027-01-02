@@ -1548,7 +1548,7 @@ const CodeBlockVerificationSchema = z.object({
 
 export type CodeBlockVerification = z.infer<typeof CodeBlockVerificationSchema>;
 
-const codeBlockVerifications = z.array(z.unknown()).optional().catch(undefined)
+const codeBlockVerifications = z.array(z.unknown()).optional().catch([])
   .transform((records) => records?.flatMap((record) => {
     const parsed = CodeBlockVerificationSchema.safeParse(record);
     return parsed.success ? [parsed.data] : [];
