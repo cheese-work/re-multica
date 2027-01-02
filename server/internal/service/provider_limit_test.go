@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -25,6 +26,37 @@ func TestProviderLimitMove(t *testing.T) {
 	for range 3 {
 		f.sweep(time.Minute)
 		f.wantAt(0, "priority work can run on the alternate saver without flapping")
+	}
+}
+
+func TestProviderLimitMoveArgsAndStart(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	f.exec(`UPDATE agent SET custom_args = '["--source"]' WHERE id = $1`, f.agentID)
+	id := f.queue("queued", nil)
+	f.limit("claude", "saver", f.now.Add(time.Hour))
+	f.sweep(time.Second)
+	f.wantAt(2, "provider limit")
+	task, err := f.svc.ClaimTaskForRuntime(t.Context(), util.MustParseUUID(f.runtimes[2]))
+	if err != nil || task == nil || util.UUIDToString(task.ID) != id {
+		t.Fatalf("destination did not claim the moved task: %v", err)
+	}
+	agent, err := f.svc.Queries.GetAgent(t.Context(), task.AgentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args []string
+	if json.Unmarshal(agent.CustomArgs, &args) != nil || len(args) != 1 || args[0] != "--entry=2" {
+		t.Fatal("provider move did not restore the destination arguments")
+	}
+	f.limit("codex", "stop", f.now.Add(time.Hour))
+	_, err = f.svc.StartTaskForClaim(t.Context(), db.LockAgentTaskStartClaimParams{ID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt})
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("start after destination stop: %v", err)
+	}
+	f.wantIdle(t)
+	f.limit("codex", "normal", f.now.Add(time.Hour))
+	if f.claimOn(2) != id || f.claimOn(2) != "" {
+		t.Fatal("expected a single retry on the destination")
 	}
 }
 

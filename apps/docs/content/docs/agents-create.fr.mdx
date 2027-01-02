@@ -146,6 +146,8 @@ Pour modifier plusieurs agents à la fois, par exemple pour renouveler une clé 
 
 ## Arguments personnalisés et MCP
 
+Chaque agent conserve ses arguments personnalisés par runtime, y compris pour les runtimes de secours. Le changement rétablit automatiquement les arguments du runtime choisi, ou une liste vide au premier usage. Si vous envoyez `custom_args` avec `runtime_id`, les arguments s’appliquent au runtime choisi.
+
 Les arguments personnalisés sont transmis à l'outil de codage IA sous forme de tableau, élément par élément, sans expansion par le shell. La validité d'un argument dépend de l'outil ; inutile de répéter ici une configuration de modèle qui dispose déjà d'un champ dédié.
 
 Les arguments réservés par l'adaptateur du runtime sont refusés lors de la création d'un agent, de la modification de ses arguments personnalisés ou d'un changement de runtime. L'erreur indique l'argument en conflit. Par exemple, Multica lance Claude Code avec `--permission-mode bypassPermissions` ; définir `--permission-mode dontAsk` dans les arguments personnalisés est refusé. Si les arguments enregistrés sont en conflit avec le runtime cible, videz-les avec `[]` pour permettre le changement.

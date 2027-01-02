@@ -101,7 +101,7 @@ describe("RuntimeOrderTab", () => {
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
       { runtime_id: "rt-1", model: "model-x", keep_settings: true },
       { runtime_id: "rt-2", keep_settings: true },
-      { runtime_id: "rt-3", keep_settings: false },
+      { runtime_id: "rt-3", keep_settings: true },
     ]);
   });
 

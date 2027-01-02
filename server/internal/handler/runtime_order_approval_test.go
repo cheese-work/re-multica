@@ -62,7 +62,8 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 			storedOrder := func() []string {
 				t.Helper()
 				var values []string
-				dbfx.QueryRow(t, `SELECT array_agg(runtime_id::text ORDER BY position) FROM agent_runtime_pool_member WHERE agent_id=$1`, f.targetID).Scan(&values)
+				dbfx.QueryRow(t, `SELECT array_agg(runtime_id::text ORDER BY position) FROM agent_runtime_pool_member
+                    WHERE agent_id=$1 AND (position IS NOT NULL OR authorized_by IS NOT NULL OR approval_id IS NOT NULL)`, f.targetID).Scan(&values)
 				return values
 			}
 			propose([]string{f.claudeRuntime, f.codexRuntime}, "unlisted", http.StatusBadRequest)
@@ -137,7 +138,7 @@ func TestRuntimeOrderPasskeyApproval(t *testing.T) {
 			cleared, _ := proposalChanges(t, propose([]string{}, "remove-order", http.StatusCreated))
 			call(testHandler.ApplyConfigApproval, http.MethodPost, cleared.ID, proof(cleared.ID)).Want(http.StatusOK)
 			if len(storedOrder()) != 0 {
-				t.Fatal("empty order did not remove the fallback entries")
+				t.Fatal("empty order retained a fallback position or authorization")
 			}
 		})
 	}
