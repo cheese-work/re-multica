@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // RecoveryAllowedSQL is shared by candidate selection and the write-side check.
@@ -14,7 +15,7 @@ func RecoveryAllowedSQL(issue, agent string) string {
 	return fmt.Sprintf(`NOT EXISTS (
 		SELECT 1 FROM agent_task_queue stopped
 		WHERE stopped.issue_id=%[1]s AND stopped.agent_id=%[2]s
-		  AND stopped.status='cancelled' AND stopped.cancelled_by_type='member'
+		  AND stopped.status='cancelled' AND stopped.cancelled_by_type='%[3]s'
 		  AND NOT EXISTS (
 			SELECT 1 FROM agent_task_queue resumed
 			WHERE resumed.issue_id=stopped.issue_id AND resumed.agent_id=stopped.agent_id
@@ -23,9 +24,9 @@ func RecoveryAllowedSQL(issue, agent string) string {
 			    OR (resumed.originator_source='direct_human' AND resumed.trigger_evidence_kind='rerun')
 			    OR (resumed.originator_source='direct_human' AND resumed.trigger_evidence_kind='comment'
 			      AND EXISTS (SELECT 1 FROM comment c WHERE c.id=resumed.trigger_evidence_ref_id
-			        AND c.issue_id=stopped.issue_id AND c.author_type='member' AND c.created_at>stopped.completed_at)))
+			        AND c.issue_id=stopped.issue_id AND c.author_type='%[3]s' AND c.created_at>stopped.completed_at)))
 		  )
-	)`, issue, agent)
+	)`, issue, agent, publicapiv1.ActorMember)
 }
 
 // RecoveryAllowed rechecks the actual enqueue target in the write transaction.

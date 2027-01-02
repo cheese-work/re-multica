@@ -3,6 +3,8 @@ package testutil
 import (
 	"testing"
 	"time"
+
+	"github.com/multica-ai/multica/server/pkg/publicapi/v1"
 )
 
 // ExerciseRecoveryStops applies the same history to every flow recovery path.
@@ -15,16 +17,16 @@ func (f *Fixture) ExerciseRecoveryStops(t *testing.T, issue, target, runtime str
 		allow             bool
 	}{
 		{name: "no Stop", allow: true},
-		{name: "member Stop", stop: "member"},
+		{name: "member Stop", stop: "human"},
 		{name: "bulk member Stop", stop: "bulk"},
-		{name: "another agent completes", stop: "member", later: "other"},
-		{name: "same agent automatic run", stop: "member", later: "automatic"},
-		{name: "same agent automatic retry of member run", stop: "member", later: "retry"},
-		{name: "member restarts the same agent", stop: "member", later: "member", allow: true},
-		{name: "member reruns the same agent", stop: "member", later: "rerun", allow: true},
-		{name: "member mentions the same agent", stop: "member", later: "comment", allow: true},
-		{name: "delayed mention predates Stop", stop: "member", later: "old comment"},
-		{name: "member starts another agent", stop: "member", later: "other member"},
+		{name: "another agent completes", stop: "human", later: "other"},
+		{name: "same agent automatic run", stop: "human", later: "automatic"},
+		{name: "same agent automatic retry of member run", stop: "human", later: "retry"},
+		{name: "member restarts the same agent", stop: "human", later: "human", allow: true},
+		{name: "member reruns the same agent", stop: "human", later: "rerun", allow: true},
+		{name: "member mentions the same agent", stop: "human", later: "comment", allow: true},
+		{name: "delayed mention predates Stop", stop: "human", later: "old comment"},
+		{name: "member starts another agent", stop: "human", later: "other human"},
 		{name: "system cancellation", stop: "system", allow: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
@@ -37,22 +39,22 @@ func (f *Fixture) ExerciseRecoveryStops(t *testing.T, issue, target, runtime str
 					bulk(t, stopped)
 				} else {
 					actor := scenario.stop
-					if actor == "bulk" {
-						actor = "member"
+					if actor == "bulk" || actor == "human" {
+						actor = string(publicapiv1.ActorMember)
 					}
 					f.Exec(t, "UPDATE agent_task_queue SET status='cancelled',completed_at=$2,cancelled_by_type=$3 WHERE id=$1", stopped, now, actor)
 				}
 			}
 			if scenario.later != "" {
 				agent := target
-				if scenario.later == "other" || scenario.later == "other member" {
+				if scenario.later == "other" || scenario.later == "other human" {
 					agent = other
 				}
 				start := now.Add(time.Second)
 				cols := Cols{"issue_id": issue, "runtime_id": runtime, "status": "completed", "created_at": start,
 					"started_at": start, "completed_at": start, "originator_source": "direct_human", "trigger_evidence_kind": "issue_assignment"}
 				switch scenario.later {
-				case "member", "other member":
+				case "human", "other human":
 					cols["context"] = `{"member_started":true}`
 				case "rerun":
 					cols["trigger_evidence_kind"] = "rerun"
