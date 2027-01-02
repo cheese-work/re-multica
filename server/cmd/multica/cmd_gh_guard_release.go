@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,7 +15,7 @@ import (
 )
 
 const tevoRepoPrefix = "https://github.com/tevo-studio/"
-const tevoBaseHelp = "choose --base release/X.Y.Z or a branch with an open pull request into a release branch"
+const tevoBaseHelp = "choose --base release/X.Y.Z or a branch with an open pull request into a release branch; only CI-only changes may target the default branch"
 
 var tevoReleaseBranch = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+$`)
 
@@ -27,6 +29,7 @@ func tevoSyncHeadCandidate(head, base string) bool {
 type tevoPRBranches struct {
 	BaseRefName       string
 	HeadRefName       string
+	HeadRefOid        string
 	IsCrossRepository bool
 }
 
@@ -93,9 +96,10 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 	}
 
 	repo := strings.TrimPrefix(spec, "https://github.com/")
-	var head string
+	var head, comparisonHead string
 	if call.Command == "create" {
 		head, _ = call.Flag("head")
+		comparisonHead = head
 		if tevoSyncHeadCandidate(head, base) && tevoDefaultBranch(repo, read) != head {
 			return errors.New("the PR head branch needs the tracking key unless it is the repository's default branch syncing into a release branch")
 		}
@@ -105,13 +109,13 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 		if explicitRepo || (len(call.Args) == 1 && !ghPRURLPattern.MatchString(call.Args[0])) {
 			view = append(view, "-R", repo)
 		}
-		view = append(view, "--json", "baseRefName,headRefName,isCrossRepository")
+		view = append(view, "--json", "baseRefName,headRefName,headRefOid,isCrossRepository")
 		raw, err := read(view)
 		var pr tevoPRBranches
 		if err != nil || json.Unmarshal(raw, &pr) != nil || pr.BaseRefName == "" || pr.HeadRefName == "" {
 			return errors.New("could not verify the pull request's branches on GitHub")
 		}
-		head = pr.HeadRefName
+		head, comparisonHead = pr.HeadRefName, pr.HeadRefOid
 		if call.Command == "merge" {
 			base = pr.BaseRefName
 		}
@@ -127,6 +131,11 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 		defaultBranch := tevoDefaultBranch(repo, read)
 		if tevoReleaseBranch.MatchString(head) && (base == "" || base == defaultBranch) {
 			return tevoBaseRefusal(repo, "a person must handle a release pull request into the default branch", read)
+		}
+		if base == defaultBranch && comparisonHead != "" {
+			if tevoCIOnly(repo, base, comparisonHead, read) {
+				return nil
+			}
 		}
 		if defaultBranch == "" || base == defaultBranch || base == head ||
 			(call.Command == "create" && tevoReleaseBranch.MatchString(head)) {
@@ -144,6 +153,53 @@ func checkTevoReleaseBase(args []string, getenv func(string) string, read func([
 		}
 	}
 	return tevoBaseRefusal(repo, tevoBaseHelp, read)
+}
+
+// Compare the actual PR head against the requested base. In particular, the
+// files listed on an existing PR still describe its old base before a retarget.
+func tevoCIOnly(repo, base, head string, read func([]string) ([]byte, error)) bool {
+	endpoint := "repos/" + repo + "/compare/" + url.PathEscape(base) + "..." + url.PathEscape(head) + "?per_page=1"
+	raw, err := read([]string{"api", "--hostname", "github.com", endpoint})
+	var comparison struct {
+		Files []struct {
+			Filename         string
+			PreviousFilename string `json:"previous_filename"`
+			Status           string
+		}
+	}
+	// GitHub returns at most 300 changed files, all on the first page.
+	if err != nil || json.Unmarshal(raw, &comparison) != nil || len(comparison.Files) >= 300 {
+		return false
+	}
+	hasCI := false
+	for _, file := range comparison.Files {
+		if !tevoCICompanion(file.Filename) ||
+			(file.Status == "renamed" && file.PreviousFilename == "") ||
+			(file.PreviousFilename != "" && !tevoCICompanion(file.PreviousFilename)) {
+			return false
+		}
+		hasCI = hasCI || strings.HasPrefix(file.Filename, ".github/") || strings.HasPrefix(file.PreviousFilename, ".github/")
+	}
+	return hasCI
+}
+
+func tevoCICompanion(name string) bool {
+	switch path.Base(name) {
+	case "gradlew", "gradlew.bat", "gradle.properties", "gradle-wrapper.properties", "libs.versions.toml":
+		return false
+	}
+	if strings.HasSuffix(name, ".gradle") || strings.HasSuffix(name, ".gradle.kts") {
+		return false
+	}
+	if name == "GITHUB_WORKFLOWS_README.md" {
+		return true
+	}
+	for _, dir := range []string{".github/", "tests/", "tools/", "evidence/", "scripts/", "docs/ci/"} {
+		if strings.HasPrefix(name, dir) {
+			return true
+		}
+	}
+	return false
 }
 
 func tevoBaseRefusal(repo, reason string, read func([]string) ([]byte, error)) error {
