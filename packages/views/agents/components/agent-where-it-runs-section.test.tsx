@@ -57,7 +57,7 @@ describe("AgentWhereItRunsSection", () => {
     await waitFor(() => expect(putOrder).toHaveBeenCalled());
     expect(putOrder.mock.calls[0]?.[1]).toMatchObject([
       { runtime_id: "one", model: "model-x", custom_args: ["--flag"] },
-      { runtime_id: "two", model: "model-x", custom_args: [] },
+      { runtime_id: "two", model: "model-x", custom_args: [], keep_settings: true },
     ]);
   });
 
