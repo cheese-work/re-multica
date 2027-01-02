@@ -52,17 +52,24 @@ func (h *Handler) queueMainCIIncident(ctx context.Context, body []byte) {
 	}()
 }
 
-func (h *Handler) reconcileMainCIIncident(ctx context.Context, event mainCIWebhook) error {
-	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, event.Installation.ID)
-	if err != nil || len(installs) != 1 {
-		return err
-	}
-	inst := installs[0]
-	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: parseUUID(mainCIProject), WorkspaceID: inst.WorkspaceID})
-	if errors.Is(err, pgx.ErrNoRows) || project.ArchivedAt.Valid {
-		return nil
-	}
+func (h *Handler) mainCIInstallation(ctx context.Context, installationID int64, projectID pgtype.UUID) (db.GithubInstallation, db.Project, error) {
+	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, installationID)
 	if err != nil {
+		return db.GithubInstallation{}, db.Project{}, err
+	}
+	for _, inst := range installs {
+		project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: inst.WorkspaceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			continue
+		}
+		return inst, project, err
+	}
+	return db.GithubInstallation{}, db.Project{}, nil
+}
+
+func (h *Handler) reconcileMainCIIncident(ctx context.Context, event mainCIWebhook) error {
+	inst, project, err := h.mainCIInstallation(ctx, event.Installation.ID, parseUUID(mainCIProject))
+	if err != nil || !project.ID.Valid || project.ArchivedAt.Valid {
 		return err
 	}
 	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})

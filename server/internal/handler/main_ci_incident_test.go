@@ -54,6 +54,18 @@ func TestMainCIIncidentReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	otherWS := base.Workspace(t, "Other CI workspace", "main-ci-other-workspace")
+	for _, boundWS := range []string{otherWS, ws} {
+		fixture.Insert(t, "github_installation", testutil.Cols{
+			"workspace_id": boundWS, "installation_id": 1082530617,
+			"account_login": "synthetic-ci", "account_type": "Organization",
+			"connected_by_id": testUserID,
+		})
+	}
+	installation, target, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
+	if err != nil || installation.WorkspaceID != project.WorkspaceID || target.ID != project.ID {
+		t.Fatalf("shared installation did not select the repair project: %v", err)
+	}
 	red := readMainCIReplay(t, 52882572260, 2483)
 	green := readMainCIReplay(t, 52989189401, 2698)
 	deferred := readMainCIReplay(t, 52890861328, 2496)
