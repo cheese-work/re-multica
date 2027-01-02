@@ -369,7 +369,7 @@ func (h *Handler) loadTaskEphemeralSkillCandidates(
 		if len(task.DeliveredCommentIds) == 0 {
 			return nil, nil
 		}
-		loaded, err := h.buildCoalescedCommentData(ctx, workspaceID, task.DeliveredCommentIds)
+		loaded, err := h.buildCoalescedCommentData(ctx, workspaceID, task.AgentID, task.DeliveredCommentIds)
 		if err != nil {
 			return nil, fmt.Errorf("load delivered comments for ephemeral skills: %w", err)
 		}

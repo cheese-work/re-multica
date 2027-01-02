@@ -806,7 +806,7 @@ func buildCommentPromptWithOptions(task Task, provider string, opts promptOpts) 
 		// requires addressing every one of them.
 		focus := "Focus on the comment below; earlier comments are context:"
 		if len(task.CoalescedComments) > 0 || len(task.CoalescedCommentIDs) > 0 {
-			focus = "Focus on the comment below and the earlier comments this run also covers (listed after it); other comments are context:"
+			focus = "Focus on the comment below and the earlier comments this run also covers (listed after it); treat other comments as context for those requests:"
 		}
 		if editedSinceResume {
 			fmt.Fprintf(&b, "[EDITED COMMENT] %s edited a comment after your previous run in this session started. %s\n\n", authorLabel, focus)

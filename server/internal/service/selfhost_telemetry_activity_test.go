@@ -13,7 +13,7 @@ import (
 
 // These cover the self-host telemetry "delegating member" ledger
 // (member_delegation_day): only a member's own action marks a day, on the day
-// the action happened, and a fold into a queued run keeps every human.
+// the action happened.
 
 func delegationDays(t *testing.T, f principalFixture, userID string) []string {
 	t.Helper()
@@ -131,7 +131,7 @@ func TestSelfHostTelemetryAutomaticRetryMustNotCountHumanActivity(t *testing.T) 
 
 // A replies to the agent yesterday; the run is still queued today when B's reply
 // folds into it and re-attributes it to B. Both humans keep their own day.
-func TestSelfHostTelemetryCoalescedHumanActionsMustRetainUsersAndDates(t *testing.T) {
+func TestSelfHostTelemetrySeparateHumanActionsRetainUsersAndDates(t *testing.T) {
 	f, s, issueID, agent := activityFixture(t)
 	ctx := context.Background()
 	userB := f.member(t, "second human")
@@ -140,35 +140,15 @@ func TestSelfHostTelemetryCoalescedHumanActionsMustRetainUsersAndDates(t *testin
 	yesterdayAt := time.Now().UTC().Add(-24 * time.Hour)
 
 	commentA := f.Comment(t, issueID.String(), "first human delegates", testutil.Cols{"created_at": yesterdayAt})
-	if _, err := s.Tasks.EnqueueTaskForIssue(ctx, issue, parseTestUUID(t, commentA)); err != nil {
+	first, err := s.Tasks.EnqueueTaskForIssue(ctx, issue, parseTestUUID(t, commentA))
+	if err != nil {
 		t.Fatal(err)
 	}
-
+	f.Exec(t, `UPDATE agent_task_queue SET status='completed' WHERE id=$1`, first.ID)
 	commentB := f.Comment(t, issueID.String(), "second human delegates", testutil.Cols{"author_id": userB, "parent_id": commentA})
-	agentRow, err := f.q.GetAgent(ctx, parseTestUUID(t, agent))
-	if err != nil {
+	if _, err := s.Tasks.EnqueueTaskForIssue(ctx, issue, parseTestUUID(t, commentB)); err != nil {
 		t.Fatal(err)
 	}
-	commentRow, err := f.q.GetComment(ctx, parseTestUUID(t, commentB))
-	if err != nil {
-		t.Fatal(err)
-	}
-	accepted := db.CommentDeliveryObligation{WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, AgentID: agentRow.ID, CommentID: commentRow.ID, ActorType: commentRow.AuthorType, ActorID: commentRow.AuthorID, InputUpdatedAt: commentRow.CreatedAt}
-	// The same steps handler.mergeCommentIntoPendingTask runs.
-	attr, err := s.Tasks.AttributionForMergedComment(ctx, issue, accepted, false, agentRow)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.q.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
-		IssueID: issueID, AgentID: agentRow.ID, NewTriggerCommentID: parseTestUUID(t, commentB),
-		NewOriginatorUserID: attr.UserID, NewAccountableUserID: attr.AccountableUserID,
-		NewOriginatorSource:     pgtype.Text{String: attr.Source.String(), Valid: true},
-		NewTriggerEvidenceKind:  pgtype.Text{String: string(attr.EvidenceKind), Valid: true},
-		NewTriggerEvidenceRefID: attr.EvidenceRefID,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s.Tasks.RecordHumanDelegation(ctx, attr)
 
 	if got := delegationDays(t, f, f.UserID); len(got) != 1 || got[0] != utcDate(yesterdayAt) {
 		t.Errorf("A's days = %v, want [%s] (the comment's day, not the enqueue day)", got, utcDate(yesterdayAt))

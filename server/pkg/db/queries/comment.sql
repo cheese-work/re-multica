@@ -1308,10 +1308,22 @@ WHERE c.id <> @comment_id
 -- edit check and resolve names and roots in the same workspace-scoped read.
 SELECT sqlc.embed(c),
        CASE WHEN c.parent_id IS NULL THEN c.id ELSE comment_thread_root_id(c.id) END::uuid AS thread_id,
-       COALESCE(u.name, a.name, '')::text AS author_name
+       COALESCE(u.name, a.name, '')::text AS author_name,
+       (CASE
+           WHEN o.actor_type = 'member' THEN o.actor_id
+           WHEN o.actor_type = 'agent' THEN o.originator_user_id
+           WHEN o.comment_id IS NOT NULL THEN NULL
+           WHEN c.revision = 1 AND c.author_type = 'member' THEN c.author_id
+           WHEN c.revision = 1 AND c.author_type = 'agent' THEN source.originator_user_id
+       END)::uuid AS originator_user_id
 FROM comment c
 LEFT JOIN "user" u ON c.author_type = 'member' AND u.id = c.author_id
 LEFT JOIN agent a ON c.author_type = 'agent' AND a.id = c.author_id AND a.workspace_id = c.workspace_id
+LEFT JOIN comment_delivery_obligation o ON o.workspace_id = c.workspace_id
+    AND o.issue_id = c.issue_id AND o.comment_id = c.id AND o.agent_id = @agent_id
+    AND o.comment_revision <= c.revision AND o.comment_content = c.content
+LEFT JOIN agent_task_queue source ON c.author_type = 'agent' AND source.id = c.source_task_id
+    AND source.agent_id = c.author_id
 WHERE c.workspace_id = @workspace_id AND c.id = ANY(@ids::uuid[]) AND c.deleted_at IS NULL;
 
 -- name: QuestionReleaseBlocked :one

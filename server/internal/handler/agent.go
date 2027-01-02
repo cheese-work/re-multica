@@ -976,7 +976,8 @@ type CoalescedCommentData struct {
 
 	// source is the row this entry was read from, kept so the claim can run
 	// the edit check once the resumed session is known. Never serialized.
-	source db.Comment
+	source           db.Comment
+	originatorUserID pgtype.UUID
 }
 
 // TaskPresetData is the run preset a task's latest claim actually ran on.

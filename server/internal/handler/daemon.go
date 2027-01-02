@@ -4537,7 +4537,7 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		if task.TriggerCommentID.Valid {
 			plannedCommentIDs = append(plannedCommentIDs, task.TriggerCommentID)
 		}
-		loadedComments, err := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, plannedCommentIDs)
+		loadedComments, err := h.buildCoalescedCommentData(r.Context(), runtime.WorkspaceID, task.AgentID, plannedCommentIDs)
 		if err != nil {
 			slog.Error("issue claim: load comment inputs failed", "task_id", uuidToString(task.ID), "error", err)
 			return resp, deliveredCommentIDs, issueSnapshot, agentSkillCount, builtinSkillCount, &claimBuildFailure{
@@ -4548,12 +4548,16 @@ func (h *Handler) buildClaimedTaskResponse(r *http.Request, task *db.AgentTaskQu
 		triggerCommentID := uuidToString(task.TriggerCommentID)
 		var deliveredComments []CoalescedCommentData
 		triggerLoaded := false
-		for _, comment := range loadedComments {
+		loadedComments = slices.DeleteFunc(loadedComments, func(comment CoalescedCommentData) bool {
 			if comment.ID == triggerCommentID {
 				triggerLoaded = true
-				break
+				return false
 			}
-		}
+			// Older queue rows can contain mixed inputs. Keep mismatches out
+			// of the payload and receipt so delivery can replay them separately.
+			return !service.IsDelegatedFailureRecoveryComment(comment.source) &&
+				(!task.OriginatorUserID.Valid || comment.originatorUserID != task.OriginatorUserID)
+		})
 		if task.TriggerCommentID.Valid && triggerLoaded {
 			deliveredComments = selectCommentDelivery(
 				loadedComments,
@@ -6905,7 +6909,7 @@ func keepReplayableAgentTriggers(triggers []commentAgentTrigger, planned bool) [
 // buildCoalescedCommentData reads the planned inputs together. Missing,
 // deleted and foreign comments have no delivery receipt. A failed read must
 // instead retry the claim, since it tells us nothing about which inputs exist.
-func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgtype.UUID, ids []pgtype.UUID) ([]CoalescedCommentData, error) {
+func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID, agentID pgtype.UUID, ids []pgtype.UUID) ([]CoalescedCommentData, error) {
 	valid := make([]pgtype.UUID, 0, len(ids))
 	for _, id := range ids {
 		if id.Valid {
@@ -6916,7 +6920,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 		return nil, nil
 	}
 	// ANY returns each matching comment once, even if the plan repeats it.
-	rows, err := h.Queries.ListClaimComments(ctx, db.ListClaimCommentsParams{WorkspaceID: workspaceID, Ids: valid})
+	rows, err := h.Queries.ListClaimComments(ctx, db.ListClaimCommentsParams{WorkspaceID: workspaceID, AgentID: agentID, Ids: valid})
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -6927,6 +6931,7 @@ func (h *Handler) buildCoalescedCommentData(ctx context.Context, workspaceID pgt
 			ID: uuidToString(comment.ID), ThreadID: uuidToString(row.ThreadID),
 			AuthorType: comment.AuthorType, AuthorName: row.AuthorName,
 			Content: comment.Content, CreatedAt: timestampToString(comment.CreatedAt), source: comment,
+			originatorUserID: row.OriginatorUserID,
 		}
 		if promptContent, replyOverride, replyParentID, ok := h.resolveDelegatedFailureClaimComment(ctx, comment); ok {
 			data.Content = promptContent
