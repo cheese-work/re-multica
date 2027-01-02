@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/multica-ai/multica/server/internal/cli"
 	"github.com/multica-ai/multica/server/internal/util"
@@ -785,10 +786,14 @@ func runProjectCreate(cmd *cobra.Command, _ []string) error {
 
 func runProjectUpdate(cmd *cobra.Command, args []string) error {
 	if cmd.Flags().Changed("folder") {
-		for _, name := range []string{"title", "description", "status", "icon", "lead", "lead-agent", "clear-lead-agent", "kickoff", "start-date", "due-date", "visibility", "member"} {
-			if cmd.Flags().Changed(name) {
-				return fmt.Errorf("use --folder separately from --%s", name)
+		var otherFlag string
+		cmd.LocalNonPersistentFlags().Visit(func(flag *pflag.Flag) {
+			if otherFlag == "" && flag.Name != "folder" && flag.Name != "output" {
+				otherFlag = flag.Name
 			}
+		})
+		if otherFlag != "" {
+			return fmt.Errorf("use --folder separately from --%s", otherFlag)
 		}
 		return runProjectFolderFile(cmd, args[0])
 	}
