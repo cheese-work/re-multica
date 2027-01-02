@@ -6,7 +6,7 @@ import { useActorName } from "@multica/core/workspace/hooks";
 import { StatusIcon } from "../../issues/components/status-icon";
 import { PriorityIcon } from "../../issues/components/priority-icon";
 import type { InboxItem, InboxItemType, IssueStatus, IssuePriority } from "@multica/core/types";
-import { getQuickCreateOutcomeDetail } from "./inbox-display";
+import { getInboxDisplayTitle, getQuickCreateOutcomeDetail } from "./inbox-display";
 import { useLocale, useT } from "../../i18n";
 import { useStatusLabel } from "../../issues/utils/status-label";
 import { priorityLabel } from "../../issues/utils/priority-label";
@@ -36,6 +36,8 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
   const details = item.details ?? {};
 
   switch (item.type) {
+    case "autopilot_report":
+      return <span>{getInboxDisplayTitle(item)}</span>;
     case "status_changed": {
       if (!details.to) return <span>{typeLabels[item.type]}</span>;
       return (
@@ -167,7 +169,6 @@ export function InboxDetailLabel({ item }: { item: InboxItem }) {
     case "stuck_work_digest":
     case "runtime_queue_notice":
     case "scheduled_autopilot_failed":
-    case "autopilot_report":
     case "read_volume_alert":
     case "blockers_done":
     case "project_owner_joined":
