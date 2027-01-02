@@ -12,16 +12,25 @@ import (
 
 // TaskQuerier is the subset of *db.Queries TaskProjects reads.
 type TaskQuerier interface {
+	ListCodeVerificationTaskProjects(context.Context, []pgtype.UUID) ([]db.ListCodeVerificationTaskProjectsRow, error)
 	ListDocProjectIDs(context.Context, []pgtype.UUID) ([]db.ListDocProjectIDsRow, error)
 	ListIssueProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListIssueProjectIDsRow, error)
 	ListAutopilotRunProjectIDs(ctx context.Context, ids []pgtype.UUID) ([]db.ListAutopilotRunProjectIDsRow, error)
 }
 
+// IsCodeVerificationTask reports whether the run reviews a comment's shell block.
+func IsCodeVerificationTask(task db.AgentTaskQueue) bool {
+	var qc quickCreateContext
+	return len(task.Context) > 0 && json.Unmarshal(task.Context, &qc) == nil &&
+		qc.Type == "quick_create" && qc.CodeVerification
+}
+
 // quickCreateContext mirrors the project references in service.QuickCreateContext.
 type quickCreateContext struct {
-	Type          string `json:"type"`
-	ProjectID     string `json:"project_id"`
-	ParentIssueID string `json:"parent_issue_id"`
+	CodeVerification bool   `json:"code_verification"`
+	Type             string `json:"type"`
+	ProjectID        string `json:"project_id"`
+	ParentIssueID    string `json:"parent_issue_id"`
 }
 
 // taskRefs names what decides a run's projects: its issue or, for a quick
@@ -63,8 +72,7 @@ func TaskProjects(ctx context.Context, q TaskQuerier, task db.AgentTaskQueue) ([
 	return projects[0], nil
 }
 
-// TasksProjects resolves a page of runs in at most two queries, including
-// quick-create parents and run-only autopilots. Results follow the input order.
+// TasksProjects resolves a page of runs in batches by source. Results follow the input order.
 // A run whose own issue no longer exists gets Unresolved: deleting an issue
 // deletes its runs, so such a run comes from a replica that has not caught up,
 // and the project it was in is unknown.
@@ -74,7 +82,13 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 	runs := make([]pgtype.UUID, len(tasks))
 	issueSet := map[pgtype.UUID]struct{}{}
 	runSet := map[pgtype.UUID]struct{}{}
+	var verificationIDs []pgtype.UUID
 	for i, task := range tasks {
+		if IsCodeVerificationTask(task) {
+			verificationIDs = append(verificationIDs, task.ID)
+			projects[i] = []pgtype.UUID{unavailableVerificationSource}
+			continue
+		}
 		refs := refsOf(task)
 		issues[i], runs[i] = refs.issueID, refs.autopilotRunID
 		if refs.projectID.Valid {
@@ -125,6 +139,21 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 			projects[i] = append(projects[i], projectID)
 		}
 	}
+	if len(verificationIDs) > 0 {
+		rows, err := q.ListCodeVerificationTaskProjects(ctx, verificationIDs)
+		if err != nil {
+			return nil, err
+		}
+		byTask := make(map[pgtype.UUID]pgtype.UUID, len(rows))
+		for _, row := range rows {
+			byTask[row.ID] = row.ProjectID
+		}
+		for i, task := range tasks {
+			if project, ok := byTask[task.ID]; ok {
+				projects[i] = []pgtype.UUID{project}
+			}
+		}
+	}
 	var docIDs []pgtype.UUID
 	for _, task := range tasks {
 		if task.DocID.Valid {
@@ -156,10 +185,14 @@ func TasksProjects(ctx context.Context, q TaskQuerier, tasks []db.AgentTaskQueue
 	return projects, nil
 }
 
+// unavailableVerificationSource denies a run whose source can no longer be read,
+// even to a viewer with access to every current project.
+var unavailableVerificationSource = pgtype.UUID{Bytes: [16]byte{0xff}, Valid: true}
+
 // CanSeeProjects reports whether every listed project is visible.
 func (h Hidden) CanSeeProjects(projectIDs []pgtype.UUID) bool {
 	for _, id := range projectIDs {
-		if !h.CanSeeProject(id) {
+		if id == unavailableVerificationSource || !h.CanSeeProject(id) {
 			return false
 		}
 	}

@@ -112,3 +112,7 @@ func TestTasksProjectsSkipsUnusedQueriesAndPropagatesErrors(t *testing.T) {
 func (q *taskBatchQuerier) ListDocProjectIDs(_ context.Context, _ []pgtype.UUID) ([]db.ListDocProjectIDsRow, error) {
 	return nil, nil
 }
+
+func (*taskBatchQuerier) ListCodeVerificationTaskProjects(context.Context, []pgtype.UUID) ([]db.ListCodeVerificationTaskProjectsRow, error) {
+	return nil, nil
+}

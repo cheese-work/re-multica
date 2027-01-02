@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -20,7 +21,7 @@ func (h *Handler) redactHiddenProjectTasks(r *http.Request, workspaceID string, 
 	if err != nil {
 		return err
 	}
-	if hidden.Empty() {
+	if hidden.Empty() && !slices.ContainsFunc(tasks, projectaccess.IsCodeVerificationTask) {
 		return nil
 	}
 	projects, err := projectaccess.TasksProjects(r.Context(), h.Queries, tasks)
@@ -29,10 +30,18 @@ func (h *Handler) redactHiddenProjectTasks(r *http.Request, workspaceID string, 
 	}
 	for i := range tasks {
 		if !hidden.CanSeeProjects(projects[i]) {
+			if projectaccess.IsCodeVerificationTask(tasks[i]) {
+				resp[i] = AgentTaskResponse{Restricted: true}
+				continue
+			}
 			resp[i] = restrictedTaskResponse(resp[i])
 		}
 	}
 	return nil
+}
+
+func visibleTaskResponses(resp []AgentTaskResponse) []AgentTaskResponse {
+	return slices.DeleteFunc(resp, func(task AgentTaskResponse) bool { return task.Restricted && task.ID == "" })
 }
 
 // restrictedTaskResponse keeps only what agent presence, workload and the

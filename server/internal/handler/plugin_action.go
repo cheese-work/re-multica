@@ -530,7 +530,7 @@ func (h *Handler) ListPluginTaskMessages(w http.ResponseWriter, r *http.Request)
 		} else {
 			hidden, err = projectaccess.ForPrincipals(r.Context(), h.Queries, caller.WorkspaceID)
 		}
-		if err == nil && !hidden.Empty() {
+		if err == nil && (!hidden.Empty() || projectaccess.IsCodeVerificationTask(task)) {
 			var projects []pgtype.UUID
 			projects, err = projectaccess.TaskProjects(r.Context(), h.Queries, task)
 			if err == nil && task.ChatSessionID.Valid {

@@ -1103,6 +1103,9 @@ func main() {
 	}
 	// MUL-12648: deletes verification code rows that are no longer used. Its
 	// deletes read rows of every address, so they run here and not in a request.
+	if err := schedulerMgr.Register(scheduler.CommentCodeVerificationJob(h.AdmitWaitingCodeVerifications)); err != nil {
+		slog.Error("scheduler: register shell verification admission", "error", err)
+	}
 	if err := schedulerMgr.Register(scheduler.VerificationCodeCleanupJob(queries)); err != nil {
 		slog.Error("scheduler: register verification code cleanup", "error", err)
 	}

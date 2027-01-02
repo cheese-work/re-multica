@@ -1,11 +1,21 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/multica-ai/multica/server/internal/auth"
 
 	"github.com/multica-ai/multica/server/internal/analytics"
 	"github.com/multica-ai/multica/server/internal/events"
@@ -352,5 +362,246 @@ func TestCommentCodeVerificationOpenerEdits(t *testing.T) {
 				t.Fatal("opener edit retained the original proof key")
 			}
 		})
+	}
+}
+
+func TestCommentCodeVerificationRunScope(t *testing.T) {
+	f := testutil.New(testPool, testWorkspaceID, testUserID)
+	f.WorkspaceID = f.Workspace(t, "Review run scope", "review-run-scope-"+uuid.NewString())
+	f.Member(t, f.WorkspaceID, f.UserID, "owner")
+	other := f.User(t, "Second reviewer", uuid.NewString()+"@example.test")
+	f.Member(t, f.WorkspaceID, other, "member")
+	oldProject := f.Project(t, "First project", testutil.Cols{"visibility": "private"})
+	newProject := f.Project(t, "Second project", testutil.Cols{"visibility": "private"})
+	for _, pair := range [][2]string{{oldProject, f.UserID}, {newProject, other}} {
+		f.InsertNoID(t, "project_member", testutil.Cols{
+			"workspace_id": f.WorkspaceID, "project_id": pair[0], "user_id": pair[1],
+		}, "project_id = $1 AND user_id = $2", pair[0], pair[1])
+	}
+	issue := f.Issue(t, "Shell review", testutil.Cols{"project_id": oldProject})
+	comment := f.Comment(t, issue, "Sample")
+	runtime := f.Runtime(t, "Review runtime")
+	agent := f.Agent(t, "Review agent", runtime, testutil.Cols{"visibility": "workspace", "permission_mode": "public_to"})
+	f.Insert(t, "agent_invocation_target", testutil.Cols{"agent_id": agent, "target_type": "workspace", "target_id": f.WorkspaceID})
+	run := f.Task(t, agent, testutil.Cols{"runtime_id": runtime, "status": "queued",
+		"context":            fmt.Sprintf(`{"type":"quick_create","workspace_id":%q,"code_verification":true}`, f.WorkspaceID),
+		"originator_user_id": f.UserID, "accountable_user_id": f.UserID,
+	})
+	f.Cleanup(t, "DELETE FROM comment_code_verification WHERE task_id=$1", run)
+	f.Exec(t, `INSERT INTO comment_code_verification (comment_id, sha256, language, host, run_user, author_lab, task_id)
+		VALUES ($1,'sample','bash','','','',$2)`, comment, run)
+
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil, RouterOptions{})
+	otherToken := mintScopedPATDirect(t, other, []string{auth.PATScopeFull}, f.WorkspaceID)
+	call := func(token, method, path string, status int) *testutil.Response {
+		t.Helper()
+		r := testutil.JSONRequest(method, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("X-Workspace-ID", f.WorkspaceID)
+		return testutil.Call(t, router.ServeHTTP, r).Want(status)
+	}
+	taskPath := "/api/tasks/" + run
+	check := func(token string, allowed bool) {
+		t.Helper()
+		want := http.StatusNotFound
+		if allowed {
+			want = http.StatusOK
+		}
+		call(token, http.MethodGet, taskPath+"/messages", want)
+		call(token, http.MethodGet, taskPath+"/usage", want)
+		for _, path := range []string{"/api/agents/" + agent + "/tasks", "/api/agent-task-snapshot"} {
+			var runs []struct{ ID string }
+			call(token, http.MethodGet, path, http.StatusOK).JSON(&runs)
+			found := slices.ContainsFunc(runs, func(row struct{ ID string }) bool { return row.ID == run })
+			if found != allowed {
+				t.Errorf("%s: run present = %t, want %t", path, found, allowed)
+			}
+		}
+	}
+	audience := newPrivateProjectAudience(db.New(testPool))
+	checkEvent := func(user string) {
+		t.Helper()
+		for _, kind := range []string{protocol.EventTaskMessage, protocol.EventTaskQueued} {
+			readers, scoped, err := audience.Audience(t.Context(), &outboundEvent{Event: events.Event{
+				Type: kind, WorkspaceID: f.WorkspaceID, TaskID: run,
+			}})
+			if err != nil || !scoped || !slices.Equal(readers, []string{user}) {
+				t.Errorf("%s: readers %v, scoped %t, error %v; want %s", kind, readers, scoped, err, user)
+			}
+		}
+	}
+
+	check(otherToken, false)
+	check(testToken, true)
+	checkEvent(f.UserID)
+	call(otherToken, http.MethodPost, taskPath+"/cancel", http.StatusNotFound)
+	call(testToken, http.MethodPost, taskPath+"/cancel", http.StatusOK)
+	f.Exec(t, "UPDATE agent_task_queue SET status='queued', completed_at=NULL WHERE id=$1", run)
+
+	f.Exec(t, "UPDATE issue SET project_id=$2 WHERE id=$1", issue, newProject)
+	check(testToken, false)
+	check(otherToken, true)
+	checkEvent(other)
+
+	f.InsertNoID(t, "project_member", testutil.Cols{
+		"workspace_id": f.WorkspaceID, "project_id": oldProject, "user_id": other,
+	}, "project_id = $1 AND user_id = $2", oldProject, other)
+	f.Exec(t, "UPDATE comment SET deleted_at=now() WHERE id=$1", comment)
+	check(otherToken, false)
+	readers, scoped, err := audience.Audience(t.Context(), &outboundEvent{Event: events.Event{
+		Type: protocol.EventTaskMessage, WorkspaceID: f.WorkspaceID, TaskID: run,
+	}})
+	if err != nil || !scoped || len(readers) != 0 {
+		t.Errorf("deleted source: readers %v, scoped %t, error %v", readers, scoped, err)
+	}
+}
+
+func TestCommentCodeVerificationAdmission(t *testing.T) {
+	f := testutil.New(testPool, testWorkspaceID, testUserID)
+	flags := featureflag.NewStaticProvider()
+	flags.Set("comment_code_verification", featureflag.Rule{Default: true})
+	router, _ := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{FeatureFlags: featureflag.NewService(flags)})
+	makeWorkspace := func() (string, string) {
+		t.Helper()
+		f.WorkspaceID = f.Workspace(t, "Admission test", "admission-"+uuid.NewString())
+		f.Member(t, f.WorkspaceID, f.UserID, "owner")
+		runtime := f.Runtime(t, "Reviewer runtime", testutil.Cols{"provider": "claude",
+			"metadata": testutil.Raw(`'{"capabilities":["code-verification-v1"]}'::jsonb`)})
+		agent := f.Agent(t, "Reviewer", runtime)
+		f.Cleanup(t, "DELETE FROM agent_task_queue WHERE agent_id=$1", agent)
+		return f.WorkspaceID, f.Issue(t, "Sample issue")
+	}
+	makeComment := func(issue string) string {
+		t.Helper()
+		id := f.Comment(t, issue, "```bash\npwd\n```")
+		f.Cleanup(t, "DELETE FROM comment_code_verification WHERE comment_id=$1", id)
+		return id
+	}
+	request := func(workspace, id string) *httptest.ResponseRecorder {
+		r := testutil.JSONRequest(http.MethodPost, "/api/comments/"+id+"/code-block-verifications", map[string]int{"block_index": 0})
+		r.Header.Set("Authorization", "Bearer "+testToken)
+		r.Header.Set("X-Workspace-ID", workspace)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	wantState := func(w *httptest.ResponseRecorder, want string) {
+		t.Helper()
+		var response struct{ State string }
+		if w.Code != http.StatusAccepted || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.State != want {
+			t.Errorf("verification response = %d %s; want %s", w.Code, w.Body.String(), want)
+		}
+	}
+	workspace, issue := makeWorkspace()
+	const limit = 10
+	const requests = limit + 4
+	var wg sync.WaitGroup
+	results := make(chan *httptest.ResponseRecorder, requests)
+	for range requests {
+		id := makeComment(issue)
+		wg.Go(func() { results <- request(workspace, id) })
+	}
+	wg.Wait()
+	close(results)
+	for response := range results {
+		var body struct{ State string }
+		if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &body) != nil ||
+			(body.State != "waiting" && body.State != "checking") {
+			t.Errorf("verification response = %d %s", response.Code, response.Body.String())
+		}
+	}
+	countRuns := func(ws string) int {
+		t.Helper()
+		return f.Count(t, `SELECT count(*) FROM agent_task_queue
+			WHERE context->>'workspace_id'=$1 AND context->>'code_verification'='true'`, ws)
+	}
+	if queued := countRuns(workspace); queued != limit {
+		t.Fatalf("%d runs queued concurrently, want %d", queued, limit)
+	}
+	oldest := func(offset int) string {
+		t.Helper()
+		var id string
+		f.QueryRow(t, `SELECT v.comment_id::text FROM comment_code_verification v JOIN comment c ON c.id=v.comment_id
+			WHERE c.workspace_id=$1 AND v.requested_at IS NOT NULL ORDER BY v.requested_at, v.comment_id OFFSET $2 LIMIT 1`,
+			workspace, offset).Scan(&id)
+		return id
+	}
+	first := oldest(0)
+	wantState(request(workspace, first), "waiting")
+	if oldest(0) != first {
+		t.Fatal("a repeat request lost its place in line")
+	}
+	edited, deleted := oldest(1), oldest(2)
+	f.Exec(t, "UPDATE comment SET revision=revision+1 WHERE id=$1", edited)
+	f.Exec(t, "UPDATE comment SET deleted_at=now() WHERE id=$1", deleted)
+
+	authorRuntime := f.Runtime(t, "Author runtime", testutil.Cols{"provider": "codex"})
+	author := f.Agent(t, "Verification author", authorRuntime)
+	authorTask := f.Task(t, author, testutil.Cols{
+		"runtime_id": authorRuntime, "issue_id": issue, "status": "running",
+		"originator_user_id": f.UserID, "accountable_user_id": f.UserID,
+	})
+	f.Cleanup(t, "DELETE FROM task_context_receipt WHERE task_id=$1", authorTask)
+	f.Exec(t, `INSERT INTO task_context_receipt (task_id, workspace_id, receipt)
+		VALUES ($1,$2,'{"runtime":"codex","schema_version":1}')`, authorTask, workspace)
+	authorToken := insertPilotTestToken(t, f, "mat_", "task_token", "", testutil.Cols{
+		"task_id": authorTask, "agent_id": author, "user_id": f.UserID,
+	})
+	post := testutil.JSONRequest(http.MethodPost, "/api/issues/"+issue+"/comments",
+		map[string]string{"type": "comment", "content": "```bash verify\npwd\n```"})
+	post.Header.Set("Authorization", "Bearer "+authorToken)
+	post.Header.Set("X-Workspace-ID", workspace)
+	var marked struct{ ID string }
+	testutil.Call(t, router.ServeHTTP, post).Want(http.StatusCreated).JSON(&marked)
+	f.Cleanup(t, "DELETE FROM comment_code_verification WHERE comment_id=$1", marked.ID)
+	f.Cleanup(t, "DELETE FROM comment WHERE id=$1", marked.ID)
+	if countRuns(workspace) != limit || f.Count(t, `SELECT count(*) FROM comment_code_verification
+		WHERE comment_id=$1 AND requested_at IS NOT NULL AND task_id IS NULL`, marked.ID) != 1 {
+		t.Fatal("an automatic request did not share the manual request limit")
+	}
+	remove := testutil.JSONRequest(http.MethodDelete, "/api/comments/"+marked.ID, nil)
+	remove.Header.Set("Authorization", "Bearer "+authorToken)
+	remove.Header.Set("X-Workspace-ID", workspace)
+	testutil.Call(t, router.ServeHTTP, remove).Want(http.StatusNoContent)
+
+	otherWorkspace, otherIssue := makeWorkspace()
+	wantState(request(otherWorkspace, makeComment(otherIssue)), "checking")
+	if countRuns(otherWorkspace) != 1 {
+		t.Fatal("the other workspace could not use its own capacity")
+	}
+
+	// An old queued run may still start now and must keep its reservation.
+	f.Exec(t, `UPDATE agent_task_queue SET created_at=$2
+		WHERE context->>'workspace_id'=$1 AND context->>'code_verification'='true'`, workspace, time.Now().Add(-2*time.Hour))
+	_, restarted := NewRouterWithOptions(testPool, realtime.NewHub(), events.New(), analytics.NoopClient{}, nil,
+		RouterOptions{FeatureFlags: featureflag.NewService(flags)})
+	sweep := func() {
+		t.Helper()
+		if _, err := restarted.AdmitWaitingCodeVerifications(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep()
+	if countRuns(workspace) != limit {
+		t.Fatal("a pending run lost its reservation")
+	}
+	// Free only one slot. A recent start counts even when it was queued long ago.
+	f.Exec(t, `UPDATE agent_task_queue SET status='completed',
+		started_at=CASE WHEN id=(SELECT min_task.id FROM agent_task_queue min_task
+			WHERE min_task.context->>'workspace_id'=$1 ORDER BY min_task.id LIMIT 1)
+			THEN created_at ELSE now() END
+		WHERE context->>'workspace_id'=$1 AND context->>'code_verification'='true'`, workspace)
+	sweep()
+	if countRuns(workspace) != limit+1 ||
+		f.Count(t, "SELECT count(*) FROM comment_code_verification WHERE comment_id=$1 AND task_id IS NOT NULL", first) != 1 {
+		t.Fatal("the oldest request did not start when one slot opened")
+	}
+	f.Exec(t, `UPDATE agent_task_queue SET started_at=created_at
+		WHERE context->>'workspace_id'=$1 AND status='completed'`, workspace)
+	sweep()
+	if countRuns(workspace) != limit+2 ||
+		f.Count(t, "SELECT count(*) FROM comment_code_verification WHERE comment_id IN ($1,$2) AND task_id IS NOT NULL", edited, deleted) != 0 {
+		t.Fatal("the sweep failed to preserve the live request and discard stale requests")
 	}
 }

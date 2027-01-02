@@ -3850,7 +3850,7 @@ func (h *Handler) ListAgentTasks(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(HeaderAgentTasksNextCursor, nextCursor)
 	}
 	h.taskRunAccessForRequest(r, workspaceID).projectRuns(resp)
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, visibleTaskResponses(resp))
 }
 
 // AgentActivityBucket is one day-bucketed throughput sample for the
@@ -4271,7 +4271,7 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 	h.hydrateSnapshotRequestTimes(r.Context(), h.privateViewerID(r), kept, resp)
 
 	taskRunAccessForRole(member.Role).projectRuns(resp)
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, visibleTaskResponses(resp))
 }
 
 // hydrateSnapshotRequestTimes sets Attribution.RequestedAt on the viewer's own

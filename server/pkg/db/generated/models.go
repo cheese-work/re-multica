@@ -1061,14 +1061,17 @@ type Comment struct {
 }
 
 type CommentCodeVerification struct {
-	CommentID pgtype.UUID `json:"comment_id"`
-	Sha256    string      `json:"sha256"`
-	Language  string      `json:"language"`
-	Host      string      `json:"host"`
-	RunUser   string      `json:"run_user"`
-	AuthorLab string      `json:"author_lab"`
-	TaskID    pgtype.UUID `json:"task_id"`
-	Verdict   []byte      `json:"verdict"`
+	CommentID         pgtype.UUID        `json:"comment_id"`
+	Sha256            string             `json:"sha256"`
+	Language          string             `json:"language"`
+	Host              string             `json:"host"`
+	RunUser           string             `json:"run_user"`
+	AuthorLab         string             `json:"author_lab"`
+	TaskID            pgtype.UUID        `json:"task_id"`
+	Verdict           []byte             `json:"verdict"`
+	RequestedAt       pgtype.Timestamptz `json:"requested_at"`
+	RequestedRevision pgtype.Int8        `json:"requested_revision"`
+	RequesterID       pgtype.UUID        `json:"requester_id"`
 }
 
 type CommentDeliveryObligation struct {

@@ -287,3 +287,14 @@ WHERE m.workspace_id = sqlc.arg('workspace_id') AND m.role <> 'guest'
       WHERE pm.workspace_id = m.workspace_id
         AND pm.project_id = sqlc.arg('project_id') AND pm.user_id = m.user_id
   );
+
+-- name: ListCodeVerificationTaskProjects :many
+-- Resolve the live source. The assignment join covers runs written by older servers.
+SELECT t.id, i.project_id
+FROM agent_task_queue t
+JOIN agent a ON a.id = t.agent_id
+LEFT JOIN comment_code_verification v ON v.task_id = t.id
+JOIN comment c ON c.id = COALESCE((t.context->>'code_verification_comment_id')::uuid, v.comment_id)
+              AND c.workspace_id = a.workspace_id AND c.deleted_at IS NULL
+JOIN issue i ON i.id = c.issue_id AND i.workspace_id = c.workspace_id
+WHERE t.id = ANY(sqlc.arg('ids')::uuid[]);
