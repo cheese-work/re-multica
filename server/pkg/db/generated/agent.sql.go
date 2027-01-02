@@ -5059,28 +5059,36 @@ func (q *Queries) FailExpiredRuntimeReconnectRetries(ctx context.Context, arg Fa
 
 const failStaleTasks = `-- name: FailStaleTasks :many
 UPDATE agent_task_queue
-SET status = 'failed', completed_at = now(), error = 'task timed out',
+SET status = 'failed', completed_at = now(),
+    -- SET reads the old row. A claim sets the lease to dispatched_at + the
+    -- prepare lease, and only the daemon moves it later (RC-1638).
+    error = CASE
+        WHEN status <> 'dispatched' THEN 'task timed out'
+        WHEN prepare_lease_expires_at > dispatched_at + make_interval(secs => $1::double precision)
+            THEN 'task timed out: dispatched but never started; the daemon stopped reporting while preparing it'
+        ELSE 'task timed out: dispatched but never started; the daemon never reported preparing it'
+    END,
     failure_reason = 'timeout',
     prepare_lease_expires_at = NULL
 WHERE (
     status = 'dispatched'
-    AND dispatched_at < now() - make_interval(secs => $1::double precision)
+    AND dispatched_at < now() - make_interval(secs => $2::double precision)
     AND (prepare_lease_expires_at IS NULL OR prepare_lease_expires_at < now())
     AND COALESCE((
       SELECT r.status = 'online'
         OR COALESCE(r.last_seen_at, r.updated_at) <
-           now() - make_interval(secs => $2::double precision)
+           now() - make_interval(secs => $3::double precision)
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
     ), true)
   )
    OR (
     status = 'running'
-    AND started_at < now() - make_interval(secs => $3::double precision)
+    AND started_at < now() - make_interval(secs => $4::double precision)
     AND NOT COALESCE((
       SELECT r.status = 'online'
            OR COALESCE(r.last_seen_at, r.updated_at) >=
-             now() - make_interval(secs => $2::double precision)
+             now() - make_interval(secs => $3::double precision)
       FROM agent_runtime r
       WHERE r.id = agent_task_queue.runtime_id
     ), false)
@@ -5089,6 +5097,7 @@ RETURNING id, agent_id, issue_id, status, priority, dispatched_at, started_at, c
 `
 
 type FailStaleTasksParams struct {
+	PrepareLeaseSecs          float64 `json:"prepare_lease_secs"`
 	DispatchTimeoutSecs       float64 `json:"dispatch_timeout_secs"`
 	RuntimeReconnectGraceSecs float64 `json:"runtime_reconnect_grace_secs"`
 	RunningTimeoutSecs        float64 `json:"running_timeout_secs"`
@@ -5138,7 +5147,12 @@ type FailStaleTasksParams struct {
 // "stuck". If the daemon dies, RecoverOrphanedTasksForRuntime reclaims
 // those rows at restart.
 func (q *Queries) FailStaleTasks(ctx context.Context, arg FailStaleTasksParams) ([]AgentTaskQueue, error) {
-	rows, err := q.db.Query(ctx, failStaleTasks, arg.DispatchTimeoutSecs, arg.RuntimeReconnectGraceSecs, arg.RunningTimeoutSecs)
+	rows, err := q.db.Query(ctx, failStaleTasks,
+		arg.PrepareLeaseSecs,
+		arg.DispatchTimeoutSecs,
+		arg.RuntimeReconnectGraceSecs,
+		arg.RunningTimeoutSecs,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -2099,7 +2099,15 @@ RETURNING *;
 -- "stuck". If the daemon dies, RecoverOrphanedTasksForRuntime reclaims
 -- those rows at restart.
 UPDATE agent_task_queue
-SET status = 'failed', completed_at = now(), error = 'task timed out',
+SET status = 'failed', completed_at = now(),
+    -- SET reads the old row. A claim sets the lease to dispatched_at + the
+    -- prepare lease, and only the daemon moves it later (RC-1638).
+    error = CASE
+        WHEN status <> 'dispatched' THEN 'task timed out'
+        WHEN prepare_lease_expires_at > dispatched_at + make_interval(secs => @prepare_lease_secs::double precision)
+            THEN 'task timed out: dispatched but never started; the daemon stopped reporting while preparing it'
+        ELSE 'task timed out: dispatched but never started; the daemon never reported preparing it'
+    END,
     failure_reason = 'timeout',
     prepare_lease_expires_at = NULL
 WHERE (

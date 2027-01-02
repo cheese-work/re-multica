@@ -7826,6 +7826,7 @@ func (s *TaskService) FailExpiredRuntimeReconnectRetries(ctx context.Context, ar
 
 // FailStaleTasks fails claimed work whose runtime stopped reporting.
 func (s *TaskService) FailStaleTasks(ctx context.Context, arg db.FailStaleTasksParams) ([]db.AgentTaskQueue, error) {
+	arg.PrepareLeaseSecs = prepareLeaseDuration.Seconds()
 	return s.terminateTasksInTx(ctx, func(qtx *db.Queries) ([]db.AgentTaskQueue, error) {
 		return qtx.FailStaleTasks(ctx, arg)
 	})
