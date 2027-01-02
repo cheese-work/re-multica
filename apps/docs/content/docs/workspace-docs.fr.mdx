@@ -35,6 +35,29 @@ Un document peut contenir jusqu’à 262 144 caractères Markdown. Au-delà de 6
 
 Dans une fenêtre assez large, un document qui compte au moins trois titres affiche son plan sur la droite. Cliquez sur un titre pour y accéder.
 
+## Cartes des composants
+
+Un document qui porte un identifiant de carte et un tableau de composants s'ouvre en carte. Le sélecteur **Carte** / **Texte** sous le titre passe du dessin à la page. Un lien vers une discussion s'ouvre sur **Texte**.
+
+```markdown
+Map id: `storefront/checkout`
+
+| Id | Name | Problem | Status | Step | Links |
+| --- | --- | --- | --- | --- | --- |
+| `storefront/cart` | Cart | Items vanish after sign-in | open | 1 | - |
+| `storefront/orders` | Orders | Cancelled orders stay open | partial | 2 | - |
+
+| From | To | Label | State |
+| --- | --- | --- | --- |
+| `storefront/cart` | `storefront/orders` | basket | works |
+```
+
+- L'état est l'un de `done`, `partial`, `open`, `unknown` ; une connexion est l'une de `works`, `missing`, `conflict`. Un problème compte au plus 60 caractères. Écrivez `-` en l'absence d'étape ou de lien.
+- Sélectionnez une case pour voir son problème, son état, ses liens et ses voisins. **Modifier dans Documents** mène à sa ligne.
+- Quand la carte a le focus, les flèches mènent à une case reliée, `Enter` l'ouvre (appuyez de nouveau pour suivre son premier lien), `/` cherche par nom et `Esc` revient en arrière. Sur un écran étroit, la carte commence en liste.
+- Si une ligne est illisible, la carte dessine le reste et indique la ligne.
+- Une ligne `%% layout: TB`, `LR` ou `rows` dans le bloc Mermaid du document fixe la disposition.
+
 ## Commenter un document
 
 Ouvrez le panneau **Commentaires** en haut à droite (ou appuyez sur `⌘⇧M` / `Ctrl+Shift+M`) pour commenter l'ensemble du document depuis la zone de saisie en bas du panneau. Pour discuter d'un passage précis, sélectionnez du texte (jusqu'à 4 000 caractères) et choisissez **Commenter** dans la barre d'outils de sélection : la citation s'attache au même champ et vous pouvez la retirer à tout moment pour revenir à un commentaire sur tout le document. Le bouton indique le nombre de discussions ouvertes et le panneau les répartit entre **Ouverts** et **Résolus**. Le texte commenté est surligné, et cliquer dessus ouvre sa discussion. Si le passage disparaît ensuite du document, la discussion reste et porte la mention **Texte modifié**.

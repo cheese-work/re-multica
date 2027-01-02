@@ -35,6 +35,29 @@ import { Callout } from "fumadocs-ui/components/callout";
 
 視窗夠寬時，有三個以上標題的文件會在右側顯示大綱，點擊標題即可跳轉。
 
+## 元件地圖
+
+包含地圖 ID 和元件表格的文件會以地圖形式開啟。標題下方的 **地圖** / **文字** 開關可在圖示和頁面本身之間切換。指向評論討論的連結會直接開啟 **文字**。
+
+```markdown
+Map id: `storefront/checkout`
+
+| Id | Name | Problem | Status | Step | Links |
+| --- | --- | --- | --- | --- | --- |
+| `storefront/cart` | Cart | Items vanish after sign-in | open | 1 | - |
+| `storefront/orders` | Orders | Cancelled orders stay open | partial | 2 | - |
+
+| From | To | Label | State |
+| --- | --- | --- | --- |
+| `storefront/cart` | `storefront/orders` | basket | works |
+```
+
+- 狀態值為 `done`, `partial`, `open`, `unknown`；連線值為 `works`, `missing`, `conflict`。問題描述最多 60 個字元。沒有步驟或連結時填 `-`。
+- 選擇一個方框即可查看它的問題、狀態、連結和相鄰元件。**在知識庫中編輯** 會帶你到對應的列。
+- 地圖取得焦點時，方向鍵移動到相連的方框，`Enter` 開啟它（再按一次開啟它的第一個連結），`/` 依名稱尋找，`Esc` 返回。窄螢幕上地圖預設以清單顯示。
+- 某一列無法讀取時，地圖仍會繪製其餘部分，並指出出錯的行號。
+- 在文件的 Mermaid 程式碼區塊中寫 `%% layout: TB`、`LR` 或 `rows` 可設定版面方向。
+
 ## 評論文件
 
 點擊右上角的評論按鈕（或按 `⌘⇧M` / `Ctrl+Shift+M`）開啟評論面板，即可在底部輸入框直接評論整份文件。如需針對特定片段討論，選取文字（每次最多 4,000 個字元）並在選取工具列裡點 **評論**，原文摘錄會附著到同一輸入框上方（也可隨時移除引用退回整份文件評論）。評論按鈕會顯示未解決討論的數量，面板分為 **未解決** 和 **已解決** 兩欄。被劃線的文字會醒目顯示，點擊即可開啟對應討論；若該段文字後來被改掉，討論仍會保留並標示為 **原文已修改**。

@@ -196,5 +196,41 @@
     "make_private_confirm": "移至仅自己",
     "published_toast": "已发布到工作区",
     "made_private_toast": "已转为仅自己可见"
+  },
+  "map": {
+    "view": "视图",
+    "view_map": "地图",
+    "view_text": "文本",
+    "label": "组件地图",
+    "loading": "正在绘制地图",
+    "error": "地图有错误",
+    "error_line": "第 {{line}} 行：{{message}}",
+    "open_line": "在知识库中打开第 {{line}} 行",
+    "duplicate_id": "两个组件使用了同一个 ID {{id}}",
+    "status": {
+      "done": "已完成",
+      "partial": "部分完成",
+      "open": "未完成",
+      "unknown": "未知"
+    },
+    "hint": "选择一个组件以查看详情。",
+    "close": "关闭",
+    "back": "返回",
+    "links": "相关工作",
+    "neighbours": "相邻组件",
+    "from": "来自 {{name}}",
+    "to": "去往 {{name}}",
+    "you_are_here": "当前位置：{{name}}",
+    "edge": {
+      "missing": "缺失",
+      "conflict": "冲突"
+    },
+    "other_map": "位于 {{title}}",
+    "no_map": "不在任何地图中",
+    "edit": "在知识库中编辑",
+    "find": "查找组件",
+    "find_placeholder": "按名称查找",
+    "show_drawing": "显示图示",
+    "show_list": "显示列表"
   }
 }

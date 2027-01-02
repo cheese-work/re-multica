@@ -196,5 +196,41 @@
     "make_private_confirm": "自分のみに移動",
     "published_toast": "ワークスペースに公開しました",
     "made_private_toast": "自分のみに移動しました"
+  },
+  "map": {
+    "view": "表示",
+    "view_map": "マップ",
+    "view_text": "テキスト",
+    "label": "コンポーネントマップ",
+    "loading": "マップを描画中",
+    "error": "マップに誤りがあります",
+    "error_line": "{{line}} 行目: {{message}}",
+    "open_line": "ドキュメントで {{line}} 行目を開く",
+    "duplicate_id": "2 つのコンポーネントが同じ ID {{id}} を使っています",
+    "status": {
+      "done": "完了",
+      "partial": "一部完了",
+      "open": "未対応",
+      "unknown": "不明"
+    },
+    "hint": "コンポーネントを選ぶと詳細が表示されます。",
+    "close": "閉じる",
+    "back": "戻る",
+    "links": "ここでの作業",
+    "neighbours": "隣接",
+    "from": "{{name}} から",
+    "to": "{{name}} へ",
+    "you_are_here": "現在地: {{name}}",
+    "edge": {
+      "missing": "未接続",
+      "conflict": "競合"
+    },
+    "other_map": "{{title}} 内",
+    "no_map": "どのマップにもありません",
+    "edit": "ドキュメントで編集",
+    "find": "コンポーネントを検索",
+    "find_placeholder": "名前で検索",
+    "show_drawing": "図を表示",
+    "show_list": "一覧を表示"
   }
 }

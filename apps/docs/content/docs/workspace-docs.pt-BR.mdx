@@ -35,6 +35,29 @@ Cada documento pode ter até 262.144 caracteres em Markdown. Acima de 65.536 car
 
 Em uma janela larga, um documento com três ou mais títulos mostra o sumário à direita. Clique em um título para ir até ele.
 
+## Mapas de componentes
+
+Um documento com um id de mapa e uma tabela de componentes abre como mapa. A alternância **Mapa** / **Texto** abaixo do título troca entre o desenho e a própria página. Um link para uma discussão de comentários abre em **Texto**.
+
+```markdown
+Map id: `storefront/checkout`
+
+| Id | Name | Problem | Status | Step | Links |
+| --- | --- | --- | --- | --- | --- |
+| `storefront/cart` | Cart | Items vanish after sign-in | open | 1 | - |
+| `storefront/orders` | Orders | Cancelled orders stay open | partial | 2 | - |
+
+| From | To | Label | State |
+| --- | --- | --- | --- |
+| `storefront/cart` | `storefront/orders` | basket | works |
+```
+
+- O status é um de `done`, `partial`, `open`, `unknown`; uma conexão é uma de `works`, `missing`, `conflict`. Um problema tem no máximo 60 caracteres. Escreva `-` quando não houver etapa ou link.
+- Selecione uma caixa para ver o problema, o status, os links e os vizinhos. **Editar em Documentos** leva até a linha dela.
+- Com o foco no mapa, as setas vão até uma caixa conectada, `Enter` abre (pressione de novo para seguir o primeiro link), `/` busca pelo nome e `Esc` volta. Em uma tela estreita o mapa começa como lista.
+- Quando uma linha não pode ser lida, o mapa desenha o restante e indica a linha.
+- Uma linha `%% layout: TB`, `LR` ou `rows` no bloco Mermaid do documento define a disposição.
+
 ## Comentar em um documento
 
 Abra o painel **Comentários** no canto superior direito (ou pressione `⌘⇧M` / `Ctrl+Shift+M`) para comentar sobre o documento inteiro pelo campo na parte inferior. Para discutir um trecho específico, selecione o texto (até 4.000 caracteres) e clique em **Comentar** na barra de seleção — a citação é anexada ao mesmo campo e pode ser removida a qualquer momento para voltar a um comentário do documento inteiro. O botão mostra quantas discussões estão abertas e o painel as organiza nas abas **Abertos** e **Resolvidos**. O texto comentado fica destacado, e clicar nele abre a discussão. Se o trecho for removido depois, a discussão continua e é marcada com **Texto alterado**.

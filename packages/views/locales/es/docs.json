@@ -197,5 +197,41 @@
     "make_private_confirm": "Mover a Solo yo",
     "published_toast": "Publicado en el espacio de trabajo",
     "made_private_toast": "Movido a Solo yo"
+  },
+  "map": {
+    "view": "Vista",
+    "view_map": "Mapa",
+    "view_text": "Texto",
+    "label": "Mapa de componentes",
+    "loading": "Dibujando el mapa",
+    "error": "El mapa tiene un error",
+    "error_line": "Línea {{line}}: {{message}}",
+    "open_line": "Abrir la línea {{line}} en Documentos",
+    "duplicate_id": "Dos componentes comparten el id {{id}}",
+    "status": {
+      "done": "Hecho",
+      "partial": "Parcial",
+      "open": "Pendiente",
+      "unknown": "Desconocido"
+    },
+    "hint": "Selecciona un componente para ver sus detalles.",
+    "close": "Cerrar",
+    "back": "Atrás",
+    "links": "Trabajo aquí",
+    "neighbours": "Vecinos",
+    "from": "Desde {{name}}",
+    "to": "Hacia {{name}}",
+    "you_are_here": "Estás aquí: {{name}}",
+    "edge": {
+      "missing": "falta",
+      "conflict": "conflicto"
+    },
+    "other_map": "en {{title}}",
+    "no_map": "no está en ningún mapa",
+    "edit": "Editar en Documentos",
+    "find": "Buscar un componente",
+    "find_placeholder": "Buscar por nombre",
+    "show_drawing": "Ver el dibujo",
+    "show_list": "Ver la lista"
   }
 }

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useReducedMotion } from "@multica/core/appearance";
 import { UI_EASE_IN, UI_EASE_OUT, UI_MOTION_DURATION } from "@multica/ui/lib/motion";
@@ -66,6 +67,8 @@ import {
   useEditorUpload,
   type ContentEditorRef,
 } from "../../editor";
+import { ComponentMap } from "../../component-map/component-map";
+import { DocViewSwitch, revealMapLine, useDocMap } from "../../component-map/doc-map";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ShortcutKeycaps } from "../../common/shortcut-keycaps";
 import { rendersAsPlainText } from "../../rich-content/markdown-limit";
@@ -496,6 +499,14 @@ function DocEditor({
     }
     return list;
   }, [threads, activeThread, newAnchor]);
+  // A component map doc also has a map view. The text stays mounted under it.
+  const { map, mapContent, view, setView, showMap } = useDocMap(
+    solo ? draft.content : doc.content,
+    linkedThread,
+    live?.synced ? live.collaboration.document : undefined,
+  );
+  // Whatever scrolls into the text needs it laid out first.
+  const openText = () => flushSync(() => setView("text"));
   const highlights = useDocCommentHighlights(
     bodyRef,
     anchored,
@@ -505,6 +516,7 @@ function DocEditor({
   const activateThread = (id: string) => {
     setActiveThread(id);
     setCommentsOpen(true);
+    openText();
     highlights.reveal(id);
   };
   const commentAction = useMemo(
@@ -851,8 +863,8 @@ function DocEditor({
         className="@container min-h-0 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable_both-edges]"
       >
         <div className="flex min-h-full">
-          <div className="min-w-0 flex-1">
-            <div className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]")}>
+          <div className={cn("min-w-0 flex-1", showMap && "flex flex-col")}>
+            <div className={cn(READING_COLUMN, DOC_READING_GUTTER, "py-[var(--detail-page-padding-y,2rem)]", showMap && "pb-0")}>
               {draft.backup && (
                 <details className="mb-5 rounded-md border p-3 text-body">
                   <summary className="cursor-pointer">
@@ -877,7 +889,12 @@ function DocEditor({
                 }
                 onBlur={solo ? undefined : liveTitle.blur}
               />
-              <div className="mt-3 mb-[var(--detail-section-gap,2rem)] flex items-center gap-2 text-caption text-muted-foreground">
+              <div
+                className={cn(
+                  "mt-3 flex items-center gap-2 text-caption text-muted-foreground",
+                  map ? "mb-3" : "mb-[var(--detail-section-gap,2rem)]",
+                )}
+              >
                 <ActorAvatar
                   actorType={doc.updatedByType}
                   actorId={doc.updatedById}
@@ -910,7 +927,18 @@ function DocEditor({
                   </>
                 )}
               </div>
+              {map && (
+                <DocViewSwitch
+                  view={view}
+                  onChange={(next) => {
+                    // The map reads the draft, so hand over what was just typed.
+                    if (next === "map") flushSoloEditor();
+                    setView(next);
+                  }}
+                />
+              )}
               <motion.div
+                hidden={showMap || undefined}
                 key={doc.id}
                 ref={bodyRef}
                 data-doc-body=""
@@ -969,14 +997,26 @@ function DocEditor({
                 )}
               </motion.div>
             </div>
+            {showMap && map && (
+              <ComponentMap
+                map={map}
+                onEdit={(line) => {
+                  openText();
+                  revealMapLine(bodyRef.current, mapContent, line);
+                }}
+              />
+            )}
           </div>
           {/* The discussions panel takes the right side; the outline yields. */}
           {showOutline && !commentsOpen && (
-            <aside className="hidden w-56 shrink-0 py-8 pr-6 @5xl:block">
+            <aside className={cn("hidden w-56 shrink-0 py-8 pr-6", showMap ? "@7xl:block" : "@5xl:block")}>
               <DocOutline
                 headings={outline.headings}
                 scrollRef={scrollRef}
-                onSelect={outline.scrollTo}
+                onSelect={(heading) => {
+                  openText();
+                  outline.scrollTo(heading);
+                }}
               />
             </aside>
           )}
