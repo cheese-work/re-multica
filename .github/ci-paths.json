@@ -52,6 +52,7 @@
   ],
   "backend": [
     "server/**",
+    "fork-features/**",
     ".github/workflows/role-guard.yml",
     "packages/core/agents/mcp-support.ts",
     "packages/core/api/schemas.ts",
