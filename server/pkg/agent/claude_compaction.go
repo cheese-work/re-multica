@@ -88,7 +88,8 @@ func (b *claudeBackend) preserveClaudeCompactionLimit(opts ExecOptions) []string
 			lower(settings.Env[windowEnv])
 		}
 	}
-	resolved := strconv.Itoa(limit)
+	// Claude rejects explicit windows below 100k, even when it accepts them in settings.
+	resolved := strconv.Itoa(max(limit, 100_000))
 	if args[index+1] == resolved {
 		return args
 	}

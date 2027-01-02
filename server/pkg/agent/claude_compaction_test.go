@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,5 +31,39 @@ func TestClaudePreservesLowerCompactionLimit(t *testing.T) {
 				t.Fatalf("got %q, saved args %q, want limit %s", got, args, tc.want)
 			}
 		})
+	}
+}
+
+func TestClaudeCompactionFlagMinimum(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, want string
+	}{
+		{name: "below minimum", value: "99999", want: "100000"},
+		{name: "at minimum", value: "100000", want: "100000"},
+		{name: "empty", want: "200000"},
+		{name: "text", value: "text", want: "200000"},
+	} {
+		for _, source := range []string{"environment", "settings"} {
+			t.Run(source+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				env := map[string]string{"CLAUDE_CONFIG_DIR": dir, "CLAUDE_CODE_AUTO_COMPACT_WINDOW": ""}
+				if source == "environment" {
+					env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = tc.value
+				} else {
+					settings, err := json.Marshal(map[string]string{"autoCompactWindow": tc.value})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(dir, "settings.json"), settings, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				backend := claudeBackend{cfg: Config{Env: env}}
+				got := backend.preserveClaudeCompactionLimit(ExecOptions{CustomArgs: []string{"--autocompact", "200000"}})
+				if !slices.Equal(got, []string{"--autocompact", tc.want}) {
+					t.Fatalf("got %q, want --autocompact %s", got, tc.want)
+				}
+			})
+		}
 	}
 }
