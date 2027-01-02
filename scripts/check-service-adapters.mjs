@@ -162,7 +162,18 @@ function inventory(path, source) {
       const list = catalogLists.has(word) ? listOpening(words, i) : -1;
       const literal = list === -1 ? compositeOpening(words, i) : list;
       if (literal !== -1) {
-        for (const entry of entries(words, literal, matchingEnd(words, literal))) {
+        const members = entries(words, literal, matchingEnd(words, literal));
+        const curatedSlug = word === "CuratedApp" && members.find((entry) => entry.startsWith("Slug : "));
+        for (const entry of curatedSlug ? [curatedSlug] : members) {
+          if (word === "curatedApps" || (word === "CuratedApp" && entry.startsWith("{"))) {
+            const fields = tokens(entry);
+            const opening = fields.indexOf("{");
+            const slug = entries(fields, opening, matchingEnd(fields, opening)).find((field) => field.startsWith("Slug : "));
+            if (slug) {
+              findings.push(["adapter registration", `${word} ${slug}`]);
+              continue;
+            }
+          }
           // Run visibility can change for an existing connector without a new registration.
           if (word === "Connector" && /^RunReadable : /.test(entry)) continue;
           // Typed runtime wiring with an already-configured connector.
@@ -204,6 +215,46 @@ function inventory(path, source) {
     }
   }
   return findings;
+}
+
+function manifestObject(value, field) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${field} must be an object`);
+  }
+  return value;
+}
+
+function manifestField(object, name, fallback) {
+  // The Go decoder also accepts case-insensitive struct field names.
+  const keys = Object.keys(object).filter((key) => key.toLowerCase() === name);
+  if (keys.length > 1) throw new Error(`ambiguous field ${name}`);
+  return keys.length ? object[keys[0]] : fallback;
+}
+
+function manifestLinks(source) {
+  if (source === null) return [];
+  const manifest = manifestObject(JSON.parse(source), "manifest");
+  const scopes = manifestField(manifest, "scopes", []);
+  if (!Array.isArray(scopes) || scopes.some((scope) => typeof scope !== "string")) {
+    throw new Error("scopes must be an array of strings");
+  }
+  const links = scopes.filter((scope) => scope.startsWith("net:")).map((scope) => ["plugin network scope", scope]);
+  const config = manifestObject(manifestField(manifest, "config", {}), "config");
+  for (const [key, value] of Object.entries(config)) {
+    const type = manifestField(manifestObject(value, "config field"), "type");
+    if (type === "secret") links.push(["plugin secret config field", key]);
+  }
+  const contributes = manifestObject(manifestField(manifest, "contributes", {}), "contributes");
+  const hooks = manifestField(contributes, "hooks", []);
+  if (!Array.isArray(hooks)) throw new Error("hooks must be an array");
+  for (const value of hooks) {
+    const hook = manifestObject(value, "hook");
+    const transport = manifestObject(manifestField(hook, "transport", {}), "hook transport");
+    const url = manifestField(transport, "url", "");
+    if (typeof url !== "string") throw new Error("hook transport URL must be a string");
+    if (url) links.push(["plugin hook transport URL", manifestField(hook, "key"), manifestField(transport, "type"), url]);
+  }
+  return links;
 }
 
 function additions(before, after) {
@@ -269,7 +320,15 @@ function check(baseRef, headRef, fetchUpstream) {
       continue;
     }
     const before = snapshot(base, path);
-    const found = manifest ? [["built-in plugin manifest"]] : additions(inventory(path, before ?? ""), inventory(path, after));
+    let found;
+    try {
+      found = manifest ? additions(manifestLinks(before), manifestLinks(after)) :
+        additions(inventory(path, before ?? ""), inventory(path, after));
+    } catch (error) {
+      if (!manifest) throw error;
+      errors.push(`${path}: invalid plugin manifest: ${error.message}`);
+      continue;
+    }
     const adapterPackage = path.match(/^(server\/internal\/integrations\/[^/]+)\//)?.[1];
     if (adapterPackage && before === null && !git("ls-tree", base, "--", adapterPackage)) {
       found.push(["new integration package"]);
