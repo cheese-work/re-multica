@@ -90,6 +90,33 @@ func TestBurnGovernorProviderSaver(t *testing.T) {
 	state = nextBurnState(state, nil, 3, now.Add(2*time.Minute), true)
 	tick(now.Add(3*time.Minute), 99, now.Add(3*time.Minute), 10)
 	check("claude", "normal", "confirm_low", false)
+	// A healthy short window or an earlier reset on another exhausted
+	// window cannot restore an account whose weekly quota is still low.
+	for _, shortUsed := range []float64{20, 100} {
+		weeklyReset := now.Add(72 * time.Hour)
+		state = BurnState{}
+		for _, at := range []time.Time{now, now.Add(time.Minute), now.Add(2 * time.Minute)} {
+			weekly := reading(3, "openai", "7d", 99, at)
+			weekly["resets_at"] = burnTimeString(weeklyReset)
+			state = NextBurnState(state, []map[string]any{
+				reading(3, "openai", "5h", shortUsed, at),
+				weekly,
+			}, 3, at)
+			if at.Equal(now.Add(time.Minute)) {
+				check("codex", "would_start_saver", "confirmed_low", true)
+			}
+			if got := state.Providers["codex"].SaverReset; at.After(now) && !got.Equal(weeklyReset) {
+				t.Fatalf("saver reset = %v, want %v", got, weeklyReset)
+			}
+			if got := state.Providers["codex"].EarliestReset; !got.Equal(reset) {
+				t.Fatalf("logged earliest reset = %v, want %v", got, reset)
+			}
+		}
+		state = nextBurnState(state, nil, 3, reset.Add(time.Minute), true)
+		check("codex", "unknown", "read_failed", true)
+		state = nextBurnState(state, nil, 3, weeklyReset, true)
+		check("codex", "would_end_saver", "reset_passed", false)
+	}
 }
 
 func decodeProvider[T any](t *testing.T, detail []byte, provider string, got T) T {

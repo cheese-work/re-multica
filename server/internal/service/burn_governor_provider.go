@@ -27,13 +27,16 @@ type providerSaverDecision struct {
 	Pending       bool      `json:"pending,omitempty"`
 	LastReadingAt time.Time `json:"last_reading_at,omitzero"`
 	SaverReset    time.Time `json:"saver_reset_at,omitzero"`
+
+	blockingReset time.Time // computed from this tick only
 }
 
 type saverAccountQuota struct {
-	tightest      *saverWindowQuota
-	earliestReset time.Time
-	observedAt    time.Time
-	nextReset     time.Time
+	tightest       *saverWindowQuota
+	earliestReset  time.Time
+	latestLowReset time.Time
+	observedAt     time.Time
+	nextReset      time.Time
 }
 
 type saverWindowQuota struct {
@@ -77,6 +80,9 @@ func (account *saverAccountQuota) read(row map[string]any, now time.Time) {
 	}
 	reading := saverWindowQuota{left: max(100-used, 0), observed: observed, reset: reset}
 	account.earliestReset = earliestSaverReset(account.earliestReset, reset)
+	if reading.left < saverEnterPercent && reset.After(account.latestLowReset) {
+		account.latestLowReset = reset
+	}
 	best := account.tightest
 	if best == nil || reading.left < best.left || (reading.left == best.left &&
 		(reset.Before(best.reset) || (reset.Equal(best.reset) && observed.After(best.observed)))) {
@@ -106,6 +112,13 @@ func summarizeSaverQuota(accounts map[int64]saverAccountQuota) providerSaverDeci
 		}
 		result.Known++
 		result.EarliestReset = earliestSaverReset(result.EarliestReset, account.earliestReset)
+		// An account cannot recover until all its low windows reset. The
+		// provider can recover as soon as any account does.
+		recovery := account.latestLowReset
+		if recovery.IsZero() {
+			recovery = window.reset
+		}
+		result.blockingReset = earliestSaverReset(result.blockingReset, recovery)
 		// For tied accounts, use the newest observation.
 		if result.PercentLeft == nil || window.left > *result.PercentLeft ||
 			(window.left == *result.PercentLeft && window.observed.After(result.ObservedAt)) {
@@ -151,7 +164,7 @@ func (next providerSaverDecision) advance(previous providerSaverDecision, now ti
 	}
 	if next.Saver && fresh && low {
 		// A new low reading can still support saver after an older window reset.
-		next.SaverReset = next.EarliestReset
+		next.SaverReset = next.blockingReset
 	}
 	qualifying := (!next.Saver && low) || (next.Saver && recovered)
 	if !qualifying {
@@ -174,7 +187,7 @@ func (next providerSaverDecision) advance(previous providerSaverDecision, now ti
 	}
 	next.Saver = !next.Saver
 	if next.Saver {
-		next.Decision, next.Reason, next.SaverReset = "would_start_saver", "confirmed_low", next.EarliestReset
+		next.Decision, next.Reason, next.SaverReset = "would_start_saver", "confirmed_low", next.blockingReset
 	} else {
 		next.Decision, next.Reason, next.SaverReset = "would_end_saver", "confirmed_recovery", time.Time{}
 	}
