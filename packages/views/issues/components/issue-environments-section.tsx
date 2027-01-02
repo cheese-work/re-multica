@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -21,6 +21,7 @@ import {
 } from "@multica/ui/icons";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
+import { isActiveTaskStatus } from "@multica/core/issues/agent-handoff-fold";
 import { useControlIssueEnvironment, type IssueEnvironmentControl } from "@multica/core/issues/environments";
 import { useCreateComment } from "@multica/core/issues/mutations";
 import { issueEnvironmentsOptions, issueKeys, issueTasksOptions } from "@multica/core/issues/queries";
@@ -172,6 +173,12 @@ export function IssueEnvironmentsSection({
   const runtimeOnline = useMemo(() => new Map(runtimes.map((runtime) => [runtime.id, runtime.status === "online"])), [runtimes]);
   const ordinals = useMemo(() => runOrdinals(tasks), [tasks]);
 
+  const [screenRunsEnded, setScreenRunsEnded] = useState<ReadonlySet<string>>(() => new Set());
+  const endScreenRun = useCallback((taskId: string) => {
+    setScreenRunsEnded((ended) => new Set([...ended, taskId]));
+    void qc.invalidateQueries({ queryKey: issueKeys.tasks(issueId) });
+  }, [issueId, qc]);
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
   const envs = data?.environments ?? [];
   const configs = data?.configs ?? [];
   const pendingStarts = data?.pending_starts ?? [];
@@ -344,17 +351,23 @@ export function IssueEnvironmentsSection({
     </div>
   );
 
-  const renderEnv = (env: IssueEnvironment, group: MachineGroup<unknown>) => (
-    <EnvironmentRow
-      key={env.id}
-      issueId={issueId}
-      env={env}
-      access={access(env, group)}
-      pinned={pinned.includes(env)}
-      actorName={actorName}
-      onControl={runControl}
-    />
-  );
+  const renderEnv = (env: IssueEnvironment, group: MachineGroup<unknown>) => {
+    const task = tasksById.get(env.task_id);
+    return (
+      <EnvironmentRow
+        key={env.id}
+        issueId={issueId}
+        env={env}
+        access={access(env, group)}
+        pinned={pinned.includes(env)}
+        actorName={actorName}
+        screenAgentName={getActorName("agent", task?.agent_id || env.agent_id || "")}
+        screenRunEnded={screenRunsEnded.has(env.task_id) || (!!task && !isActiveTaskStatus(task.status))}
+        onScreenRunEnd={endScreenRun}
+        onControl={runControl}
+      />
+    );
+  };
 
   const declaringConfig = (start: IssueEnvironmentActionRecord) => {
     for (const config of configs) {
@@ -558,6 +571,9 @@ function EnvironmentRow({
   access,
   pinned,
   actorName,
+  screenAgentName,
+  screenRunEnded,
+  onScreenRunEnd,
   onControl,
 }: {
   issueId: string;
@@ -565,17 +581,27 @@ function EnvironmentRow({
   access: RowAccess;
   pinned: boolean;
   actorName: (record: IssueEnvironmentActionRecord) => string;
+  screenAgentName: string;
+  screenRunEnded: boolean;
+  onScreenRunEnd: (taskId: string) => void;
   onControl: (control: IssueEnvironmentControl) => void;
 }) {
   const { t } = useT("issues");
   const timeAgo = useTimeAgo();
   const [logsOpen, setLogsOpen] = useState(false);
-  const [screenOpen, setScreenOpen] = useState(false);
+  const [screenOpenTaskId, setScreenOpenTaskId] = useState<string | null>(null);
+  const screenExpired = t(($) => $.environments.screen_expired);
+  const closeScreen = useCallback((reason?: "ended" | "expired") => {
+    setScreenOpenTaskId(null);
+    if (reason === "ended") onScreenRunEnd(env.task_id);
+    if (reason === "expired") toast.info(screenExpired);
+  }, [env.task_id, onScreenRunEnd, screenExpired]);
   const [confirmStop, setConfirmStop] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const live = isLive(env);
+  const showScreen = env.kind === "android_screen" && live && !screenRunEnded;
   const pending = pendingAction(env);
   const failure = pending ? null : recentFailure(env, Date.now());
   const declared = env.source === "config";
@@ -683,14 +709,16 @@ function EnvironmentRow({
           {t(($) => $.environments.screen_atd)}
         </p>
       )}
-      {env.kind === "android_screen" && live && (
+      {showScreen && (
         <div className="px-2 pb-2 pl-8">
-          <Button variant="outline" size="xs" onClick={() => setScreenOpen(true)} disabled={env.state !== "running" || access.offline}>
+          <Button variant="outline" size="xs" onClick={() => setScreenOpenTaskId(env.task_id)} disabled={env.state !== "running" || access.offline}>
             {t(($) => $.environments.view_screen)}
           </Button>
         </div>
       )}
-      {screenOpen && <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} onClose={() => setScreenOpen(false)} />}
+      {showScreen && env.task_id === screenOpenTaskId && (
+        <EnvironmentScreenDialog issueId={issueId} environmentId={env.id} title={title} agentName={screenAgentName} onClose={closeScreen} />
+      )}
       {pinned && (
         <div className="px-2 pb-2 pl-8">
           {env.excerpt && (

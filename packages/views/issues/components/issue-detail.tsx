@@ -85,8 +85,12 @@ import { useReducedMotion } from "@multica/core/appearance";
 import { PropRow } from "../../common/prop-row";
 import { useIsGuest } from "@multica/core/permissions";
 import { PropertyIcon } from "../../common/property-icon";
+import { TranscriptButton } from "../../common/task-transcript";
 import type { Attachment, InboxItem, Issue, IssueProperty, IssueSubscriber, TimelineEntry, UpdateIssueRequest } from "@multica/core/types";
 import { contentReferencesAttachment } from "@multica/core/types";
+import { attachmentDownloadPath } from "@multica/core/types/attachment-url";
+import { createIssueReferenceResolver } from "../../rich-content/issue-reference-links";
+import { IssueReferenceActivateContext } from "../../rich-content/link-context";
 import { commentLandingTarget, isDeletedComment } from "@multica/core/issues/comment-deletion";
 import { selectPinnedComments } from "@multica/core/issues/pinned-comments";
 import { issueTimelineIndex, type IssueTimelineIndex } from "./issue-timeline-index";
@@ -122,7 +126,7 @@ import { LocalDirectoryHint } from "../../projects/components/local-directory-hi
 import { revealElement, useNewRunIds } from "./use-run-comment-motion";
 import { AgentRunComment, CommentCard } from "./comment-card";
 import { COMMENT_HIGHLIGHT_DURATION_MS } from "./comment-highlight";
-import { isOpenQuestion } from "./agent-question-card";
+import { IssueCommentReferenceContext, isOpenQuestion } from "./agent-question-card";
 import {
   OpenQuestionVisibilityProvider,
   useOffscreenOpenQuestion,
@@ -151,6 +155,7 @@ import {
 } from "../utils/process-timeline";
 import {
   issueTasksOptions,
+  issueTimelineTruncationKey,
   useIssueRealtimeFallbackPolling,
 } from "@multica/core/issues/queries";
 import { SourceContextBadge } from "./source-context-viewer";
@@ -161,6 +166,7 @@ import { useCommentAnnotations } from "./use-comment-annotations";
 import { CurrentIssueRenderContextProvider } from "../current-issue-render-context";
 import { ResolvedThreadBar } from "./resolved-thread-bar";
 import { PinnedComments } from "./pinned-comments";
+import { descriptionPreview } from "./description-preview";
 import { ThreadMinimap, ThreadOutlineButton, type ThreadMinimapThread } from "./thread-minimap";
 import { collectThreadParticipants, deriveThreadResolution } from "./thread-utils";
 import { IssueAgentHeaderChip } from "./issue-agent-header-chip";
@@ -192,7 +198,7 @@ import {
   useDeliverableLinkSession,
   useFreshTimelineRead,
 } from "./deliverables/deliverable-link";
-import { CancelledError, useQuery } from "@tanstack/react-query";
+import { CancelledError, skipToken, useQuery } from "@tanstack/react-query";
 import { useIssueRouteRef } from "@multica/core/issues/canonical-id";
 import { useIssueReadState } from "@multica/core/issues/read-state";
 import { useAuthStore } from "@multica/core/auth";
@@ -2154,6 +2160,8 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   useIssueRealtimeFallbackPolling(wsId, id, !guest && !!issue);
   // A disabled observer can still return earlier member data from Query.
   const commentTasks = guest ? undefined : fetchedTasks;
+  const [referenceRunId, setReferenceRunId] = useState<string>();
+  const referenceRun = referenceRunId ? commentTasks?.find((task) => task.id === referenceRunId) : undefined;
   const handoffRound = useMemo(() => latestSquadHandoffRound(timeline), [timeline]);
   // Web needs the controls while the timeline loads. Desktop already has
   // them, so a pending request shouldn't expose the top before a deep jump.
@@ -3299,6 +3307,34 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
   // The same list is the issue's complete file inventory: it labels each
   // comment file with its comment, independent of the bounded timeline.
   const { data: issueAttachments, isLoading: issueAttachmentsLoading } = useQuery(issueAttachmentsOptions(id));
+  const { data: commentsTruncated } = useQuery<boolean>({
+    queryKey: issueTimelineTruncationKey(id), queryFn: skipToken,
+  });
+  const referenceIssuePath = paths.issueDetail(issueRouteRef({ id, identifier: issue?.identifier }));
+  const resolveReference = useMemo(() => {
+    // Never claim uniqueness against a partial comment history.
+    if (commentsTruncated !== false || !issueAttachments || timelineLoading || timelineError || (!guest && !commentTasks)) return undefined;
+    const jumpHref = (targetId: string) => `${referenceIssuePath}#comment-${encodeURIComponent(targetId)}`;
+    const agentNames = new Map(agents.map(({ id, name }) => [id, name]));
+    return createIssueReferenceResolver([
+      ...normalizedTimeline.filter((entry) => entry.type === "comment" && !isDeletedComment(entry)).map((entry) => {
+        const author = entry.actor_name || getActorName(entry.actor_type, entry.actor_id);
+        const snippet = descriptionPreview(entry.content ?? "");
+        return {
+          id: entry.id, kind: "comment" as const, href: jumpHref(entry.id),
+          label: snippet ? `${author} · ${snippet}` : entry.actor_name,
+        };
+      }),
+      ...(commentTasks ?? []).map((task) => ({
+        id: task.id, kind: "run" as const, href: jumpHref(task.id), label: agentNames.get(task.agent_id),
+      })),
+      // The issue attachment API returns files in ascending upload order.
+      ...issueAttachments.toReversed().map((file) => ({
+        id: file.id, sha256: file.sha256, kind: "file" as const, label: file.filename,
+        href: attachmentDownloadPath(file.id),
+      })),
+    ]);
+  }, [referenceIssuePath, guest, issueAttachments, normalizedTimeline, timelineLoading, timelineError, commentTasks, commentsTruncated, agents, getActorName]);
   const deliverableInventory = useMemo(
     () => deliverableInventoryFromAttachments(issueAttachments ?? []),
     [issueAttachments],
@@ -3761,24 +3797,33 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
     [deliverableSources],
   );
 
-  // File origins use the deep-link landing path: load missing thread context,
-  // unfold it and wait for virtual rows and their measured heights to settle.
-  const locateOrigin = useCallback(
-    (origin: DeliverableOrigin) => {
-      if (origin.kind === "description") {
-        scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
-        return;
-      }
-      setDeliverableJump((previous) => ({
-        issueId: id,
-        linkedCommentId,
-        linkedRequestToken,
-        commentId: origin.commentId,
-        token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
-      }));
-    },
-    [scrollContainerEl, id, linkedCommentId, linkedRequestToken],
-  );
+  // Use the existing landing effect to unfold and highlight a target in place.
+  const requestIssueHighlight = useCallback((targetId: string) => {
+    setDeliverableJump((previous) => ({
+      issueId: id,
+      linkedCommentId,
+      linkedRequestToken,
+      commentId: targetId,
+      token: Math.max(previous?.token ?? 0, linkedRequestToken ?? 0) + 1,
+    }));
+  }, [id, linkedCommentId, linkedRequestToken]);
+  const activateIssueReference = useCallback((href: string) => {
+    const anchor = `${referenceIssuePath}#comment-`;
+    if (!href.startsWith(anchor)) return false;
+    const targetId = decodeURIComponent(href.slice(anchor.length));
+    const run = commentTasks?.find((task) => task.id === targetId);
+    if (!run) requestIssueHighlight(targetId);
+    else if (run.status === "queued" || run.status === "dispatched" || run.status === "waiting_local_directory") jumpToRun(targetId);
+    else setReferenceRunId(targetId);
+    return true;
+  }, [referenceIssuePath, requestIssueHighlight, commentTasks, jumpToRun]);
+  const locateOrigin = useCallback((origin: DeliverableOrigin) => {
+    if (origin.kind === "description") {
+      scrollContainerEl?.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    requestIssueHighlight(origin.commentId);
+  }, [scrollContainerEl, requestIssueHighlight]);
 
   // Identifier form, like the issue's own copy link: a pasted link should say
   // which issue it points at.
@@ -5784,7 +5829,21 @@ export function IssueDetail({ issueId, onDelete, inbox, defaultSidebarOpen = tru
         onOpened={deliverableLink.onViewerOpened}
         onClosed={deliverableLink.onViewerClosed}
       >
-        <AttachmentVersionsProvider files={deliverableFiles}>{layout}</AttachmentVersionsProvider>
+        <AttachmentVersionsProvider files={deliverableFiles}>
+          <IssueReferenceActivateContext.Provider value={activateIssueReference}>
+            <IssueCommentReferenceContext.Provider value={resolveReference}>{layout}</IssueCommentReferenceContext.Provider>
+          </IssueReferenceActivateContext.Provider>
+        </AttachmentVersionsProvider>
+        {referenceRun && (
+          <TranscriptButton
+            task={referenceRun}
+            agentName=""
+            isLive={referenceRun.status === "running"}
+            renderButton={false}
+            open
+            onOpenChange={(open) => { if (!open) setReferenceRunId(undefined); }}
+          />
+        )}
         {outerPeekOpen && outerPeek && (
           <IssuePeekMentionPublisher
             issueId={id}

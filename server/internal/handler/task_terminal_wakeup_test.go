@@ -8,8 +8,16 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/multica-ai/multica/server/internal/events"
 	"github.com/multica-ai/multica/server/internal/testutil"
 )
+
+// newTaskTestHandler shares the database fixture but owns its task services
+// and event bus, so delayed work cannot observe another test's notifier.
+func newTaskTestHandler() *Handler {
+	return New(testHandler.Queries, testPool, testHandler.Hub, events.New(),
+		testHandler.EmailService, nil, nil, testHandler.Analytics, testHandler.cfg)
+}
 
 type terminalWakeupRecorder struct {
 	calls    []struct{ runtimeID, taskID string }
@@ -35,6 +43,11 @@ func (r *terminalWakeupRecorder) expectTerminalHint(t *testing.T, runtimeID, tas
 
 func failTaskViaHandler(t *testing.T, taskID string) *httptest.ResponseRecorder {
 	t.Helper()
+	return testHandler.failTaskViaHandler(t, taskID)
+}
+
+func (h *Handler) failTaskViaHandler(t *testing.T, taskID string) *httptest.ResponseRecorder {
+	t.Helper()
 	w := httptest.NewRecorder()
 	req := newOwnerDaemonRequest("POST", "/api/daemon/tasks/"+taskID+"/fail",
 		map[string]any{"error": "agent failed", "failure_reason": "agent_error"},
@@ -42,7 +55,7 @@ func failTaskViaHandler(t *testing.T, taskID string) *httptest.ResponseRecorder 
 	rctx := chi.NewRouteContext()
 	rctx.URLParams.Add("taskId", taskID)
 	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-	testHandler.FailTask(w, req)
+	h.FailTask(w, req)
 	return w
 }
 
@@ -83,16 +96,11 @@ func TestTerminalTransitionsNotifyRuntime(t *testing.T) {
 	}
 
 	recorder := &terminalWakeupRecorder{}
-	previous := testHandler.TaskService.Wakeup
-	previousTerminal := testHandler.TaskService.TerminalWakeup
-	testHandler.TaskService.Wakeup = recorder
-	testHandler.TaskService.TerminalWakeup = recorder
-	t.Cleanup(func() {
-		testHandler.TaskService.Wakeup = previous
-		testHandler.TaskService.TerminalWakeup = previousTerminal
-	})
+	h := newTaskTestHandler()
+	h.TaskService.Wakeup = recorder
+	h.TaskService.TerminalWakeup = recorder
 
-	if w := completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {
+	if w := h.completeTaskViaHandler(t, taskID, "done"); w.Code != http.StatusOK {
 		t.Fatalf("CompleteTask: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	if got := len(recorder.calls); got != 1 {
@@ -117,7 +125,7 @@ func TestTerminalTransitionsNotifyRuntime(t *testing.T) {
 	`, agentID, runtimeID, issueID).Scan(&failedTaskID); err != nil {
 		t.Fatalf("setup: failed task: %v", err)
 	}
-	if w := failTaskViaHandler(t, failedTaskID); w.Code != http.StatusOK {
+	if w := h.failTaskViaHandler(t, failedTaskID); w.Code != http.StatusOK {
 		t.Fatalf("FailTask: expected 200, got %d: %s", w.Code, w.Body.String())
 	}
 	if got := len(recorder.calls); got != 1 || recorder.calls[0].runtimeID != runtimeID || recorder.calls[0].taskID != "" {
@@ -136,7 +144,7 @@ func TestTerminalTransitionsNotifyRuntime(t *testing.T) {
 	`, agentID, runtimeID, issueID).Scan(&cancelledTaskID); err != nil {
 		t.Fatalf("setup: cancelled task: %v", err)
 	}
-	cancelled, err := testHandler.TaskService.CancelTask(ctx, parseUUID(cancelledTaskID))
+	cancelled, err := h.TaskService.CancelTask(ctx, parseUUID(cancelledTaskID))
 	if err != nil {
 		t.Fatalf("CancelTask: %v", err)
 	}

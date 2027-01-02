@@ -1517,8 +1517,17 @@ func (h *Handler) RevokeRuntimeWorkspaceAccess(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to revoke runtime access")
+		}
+		return
+	}
 	updated, result, readyChats, err := applyRuntimeAccessRevocation(r.Context(), qtx, next)
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		slog.Error("revoke runtime access failed", "error", err, "runtime_id", runtimeID)
 		writeError(w, http.StatusInternalServerError, "failed to revoke runtime access")
 		return
@@ -1786,6 +1795,12 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+		}
+		return
+	}
 
 	var target service.RuntimeTeardown
 	var locked db.AgentRuntime
@@ -1876,6 +1891,9 @@ func (h *Handler) DeleteAgentRuntime(w http.ResponseWriter, r *http.Request) {
 		KeepBuilderConversations: hasLiveProfile,
 	})
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			if hasLiveProfile {
 				writeProfileInstanceDeleteRefusal(w, r.Context(), qtx, locked, profile, false)
@@ -2051,6 +2069,12 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	}
 	defer tx.Rollback(r.Context())
 	qtx := h.Queries.WithTx(tx)
+	if err := service.SetPATCancellationCaller(r.Context(), qtx, pgtype.UUID{}); err != nil {
+		if !writePATCancelError(w, err) {
+			writeError(w, http.StatusInternalServerError, "failed to bind cancellation caller")
+		}
+		return
+	}
 
 	// Lock the runtime row first. PostgreSQL's FK validation on
 	// agent.runtime_id requires FOR KEY SHARE on the parent runtime row,
@@ -2091,6 +2115,9 @@ func (h *Handler) UnbindAgentsAndDeleteRuntime(w http.ResponseWriter, r *http.Re
 	// user configured is destroyed — the agents just need a new runtime.
 	teardown, err := service.TeardownRuntime(r.Context(), qtx, target, service.RuntimeTeardownOptions{CancelNonTerminalTasks: true})
 	if err != nil {
+		if writePATCancelError(w, err) {
+			return
+		}
 		if errors.Is(err, service.ErrRuntimeNotDrained) {
 			slog.Error("runtime delete aborted: tasks not drained",
 				"runtime_id", uuidToString(rt.ID), "error", err)
