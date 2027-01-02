@@ -184,9 +184,19 @@ func TestPilotClaimProjection(t *testing.T) {
 	call("POST", path+"messages", map[string]any{"messages": []any{}}, 200)
 	comment := f.Comment(t, issue, "approved supplement")
 	f.InsertNoID(t, "task_supplement", testutil.Cols{"task_id": task, "workspace_id": f.WorkspaceID, "issue_id": issue, "comment_id": comment, "author_id": f.UserID, "client_request_id": uuid.NewString(), "status": "pending"}, "comment_id=$1", comment)
-	if !strings.Contains(call("POST", path+"supplements/claim", map[string]any{}, 200), "approved supplement") {
-		t.Fatal("missing supplement")
+	attach := func(name string) string {
+		return f.Insert(t, "attachment", testutil.Cols{"workspace_id": f.WorkspaceID, "issue_id": issue, "comment_id": comment,
+			"uploader_type": "member", "uploader_id": f.UserID, "filename": name, "url": "/uploads/" + name, "content_type": "text/plain", "size_bytes": 1})
 	}
+	approvedFile := attach("before-claim.txt")
+	if body := call("POST", path+"supplements/claim", map[string]any{}, 200); !strings.Contains(body, "approved supplement") || !strings.Contains(body, approvedFile) {
+		t.Fatal("missing supplement or its attachment")
+	}
+	laterFile := attach("after-claim.txt")
+	if f.Count(t, "SELECT count(*) FROM pilot_claim_receipt WHERE task_id=$1 AND $2::uuid=ANY(attachment_ids) AND NOT ($3::uuid=ANY(attachment_ids))", task, approvedFile, laterFile) != 1 {
+		t.Fatal("supplement receipt did not pin the exact attachment set")
+	}
+
 	call("POST", path+"supplements/"+comment+"/ack", map[string]any{"delivered": true}, 200)
 	call("GET", path+"gc-check", nil, 200)
 	call("POST", "workspaces/"+f.WorkspaceID+"/gc-check", check, 403)
@@ -408,10 +418,32 @@ func TestPilotCommentCompletion(t *testing.T) {
 				if body := api("GET", "/api/attachments/"+attachment.ID+"/download", nil, 200); body != "pilot artifact" {
 					t.Error("pilot upload could not be downloaded by its run")
 				}
-				api("POST", base+"/comments", map[string]any{"content": "Report", "parent_id": trigger, "attachment_ids": []string{attachment.ID}}, 201)
+				var issueStatus string
+				f.QueryRow(t, "SELECT status FROM issue WHERE id=$1", issue).Scan(&issueStatus)
+				report := func(method, endpoint string, body any, want int) {
+					t.Helper()
+					req := testutil.JSONRequest(method, base+endpoint, body)
+					req.Header.Set("Authorization", "Bearer "+payload.Task.AuthToken)
+					req.Header.Set("Idempotency-Key", "report-retry")
+					res := httptest.NewRecorder()
+					router.ServeHTTP(res, req)
+					if res.Code != want {
+						t.Errorf("report %s %s = %d, want %d", method, endpoint, res.Code, want)
+					}
+				}
+				reportBody := map[string]any{"content": "Report", "parent_id": trigger, "attachment_ids": []string{attachment.ID}}
+				report("POST", "/comments", reportBody, 201)
+				report("GET", "/comments/idempotent?parent_id="+trigger, nil, 200)
+				report("POST", "/comments", reportBody, 200)
+
 				api("POST", base+"/comments", map[string]any{"content": "Report", "parent_id": trigger, "reply_actions": []map[string]string{{"kind": "status", "value": "done"}}}, 403)
 
 				api("POST", base+"/comments", map[string]any{"content": mention, "parent_id": trigger}, 403)
+				if f.Count(t, "SELECT count(*) FROM comment WHERE issue_id=$1 AND source_task_id=$2", issue, task) != 1 ||
+					f.Count(t, "SELECT count(*) FROM issue WHERE id=$1 AND status=$2", issue, issueStatus) != 1 {
+					t.Fatal("pilot report or retry changed status or duplicated the comment")
+				}
+
 				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=2 WHERE issue_id=$1", issue)
 				api("GET", base, nil, 403)
 				f.Exec(t, "UPDATE pilot_runtime_pin SET generation=1 WHERE issue_id=$1", issue)

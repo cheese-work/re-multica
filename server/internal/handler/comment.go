@@ -2294,15 +2294,6 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if pilot != nil {
-		for _, id := range attachmentIDs {
-			a, err := h.Queries.GetAttachmentByIDOnly(r.Context(), id)
-			if err != nil || !pilot.allowsAttachment(a) || a.TaskID != pilot.TaskID || a.CommentID.Valid {
-				denyPilot(w, r)
-				return
-			}
-		}
-	}
 	suppressAgentIDs, ok := parseUUIDSliceOrBadRequest(w, req.SuppressAgentIDs, "suppress_agent_ids")
 	if !ok {
 		return
@@ -2447,6 +2438,15 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
+	}
+	if pilot != nil {
+		for _, id := range attachmentIDs {
+			a, err := h.Queries.GetAttachmentByIDOnly(r.Context(), id)
+			if err != nil || !pilot.allowsAttachment(a) || a.TaskID != pilot.TaskID || a.CommentID.Valid {
+				denyPilot(w, r)
+				return
+			}
+		}
 	}
 
 	if req.Question != nil && req.Question.UIComparison != nil {

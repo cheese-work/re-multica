@@ -65,6 +65,7 @@ func (h *Handler) PilotTaskRoutes() http.Handler {
 	})
 	issueRoute.Get("/api/issues/{id}", h.getPilotIssue)
 	issueRoute.Get("/api/issues/{id}/comments", h.ListComments)
+	issueRoute.Get("/api/issues/{id}/comments/idempotent", h.LookupIdempotentComment)
 	issueRoute.Get("/api/issues/{id}/attachments", h.ListAttachments)
 	issueRoute.Post("/api/issues/{id}/comments", h.CreateComment)
 	scoped.Post("/api/upload-file", h.UploadFile)
