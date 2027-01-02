@@ -107,7 +107,9 @@ vi.mock("@tanstack/react-query", async () => ({
   useQueryClient: () => ({
     invalidateQueries: mockInvalidateQueries,
     setQueryData: (_key: unknown, update: (list: { id: string; settings: typeof data.settings }[]) => { settings: typeof data.settings }[]) => {
-      data.settings = update([{ id: "ws-1", settings: data.settings }])[0].settings;
+      const [workspace] = update([{ id: "ws-1", settings: data.settings }]);
+      if (!workspace) throw new Error("Expected the seeded workspace in the cache");
+      data.settings = workspace.settings;
     },
     fetchQuery: vi.fn(),
   }),
