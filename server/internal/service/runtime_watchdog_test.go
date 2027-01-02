@@ -286,7 +286,7 @@ func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 	}{
 		{name: "offline only", offline: true, want: 1},
 		{name: "both offline", offline: true, backup: true, backupOffline: true, want: 1},
-		{name: "different owner", offline: true, differentOwner: true, want: 1},
+		{name: "backup inaccessible to agent owner", offline: true, backup: true, differentOwner: true, want: 1},
 		{name: "online busy", busy: true},
 		{name: "offline with usable backup", offline: true, backup: true},
 	} {
@@ -338,6 +338,49 @@ func TestRuntimeWatchdogOfflineRuntimeAction(t *testing.T) {
 			f.watchdog(1)
 		})
 	}
+}
+
+func TestRuntimeWatchdogActionUsesFallbackEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		paused  bool
+		body    string
+	}{
+		{name: "fallback disabled with offline primary", body: "Reconnect%"},
+		{name: "fallback disabled with paused primary", paused: true, body: "Resume%"},
+		{name: "fallback enabled with usable backup", enabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFallbackFixture(t, tc.enabled)
+			if tc.paused {
+				f.exec("UPDATE agent_runtime SET paused_at=$2 WHERE id=$1", f.runtimes[0], f.now)
+			} else {
+				f.setOnline(0, false)
+			}
+			f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+			if tc.body == "" {
+				f.watchdog(0)
+				return
+			}
+			f.watchdog(1)
+			if n := f.fx.Count(t, `SELECT count(*) FROM inbox_item WHERE workspace_id=$1 AND NOT read
+				AND type='runtime_queue_notice' AND body LIKE $2 AND details->>'runtime_id'=$3`,
+				f.fx.WorkspaceID, tc.body, f.runtimes[0]); n != 1 {
+				t.Fatalf("notices matching %q = %d, want 1", tc.body, n)
+			}
+		})
+	}
+}
+
+func TestRuntimeWatchdogActionWaitsForOwner(t *testing.T) {
+	f := newFallbackFixture(t, false)
+	f.setOnline(0, false)
+	f.exec("UPDATE agent_runtime SET owner_id=NULL WHERE id=$1", f.runtimes[0])
+	f.queue("queued", testutil.Cols{"created_at": f.now.Add(-12 * time.Minute)})
+	f.queueIncident(true)
+	f.exec("UPDATE agent_runtime SET owner_id=$2 WHERE id=$1", f.runtimes[0], f.fx.UserID)
+	f.watchdog(1)
 }
 
 func TestRuntimeWatchdogQueueInboxRequiresAction(t *testing.T) {

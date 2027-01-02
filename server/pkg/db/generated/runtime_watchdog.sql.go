@@ -79,11 +79,7 @@ WITH queue_candidates AS (
            AND t.context->'review_ci_unavailable' = 'false'::jsonb
            AND t.created_at > $2::timestamptz - interval '30 minutes') IS NOT TRUE AS ci_eligible,
            r.paused_at IS NULL AS runtime_ready,
-           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id
-                AND NOT EXISTS (SELECT 1 FROM agent_runtime_pool_member p
-                    JOIN agent_runtime backup ON backup.id = p.runtime_id
-                        AND backup.status <> 'offline' AND backup.paused_at IS NULL
-                    WHERE p.agent_id = a.id AND p.position IS NOT NULL AND p.runtime_id <> r.id)) AS needs_action,
+           ((r.paused_at IS NOT NULL OR r.status = 'offline') AND a.runtime_id = r.id) AS primary_unavailable,
            CASE WHEN t.created_at <= $2::timestamptz - interval '10 minutes' THEN (
                 -- A dispatched candidate already owns its own slot.
                 (SELECT count(*) FROM agent_task_queue active
@@ -123,11 +119,11 @@ WITH queue_candidates AS (
           t.agent_id, t.runtime_id, t.issue_id, t.chat_session_id, t.autopilot_run_id))
       AND ($1::uuid IS NULL OR a.workspace_id = $1)
 ), waiting AS (
-    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)) AS queued_count,
-           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR needs_action)))::timestamptz AS oldest_queued_at,
+    SELECT workspace_id, agent_id, count(*) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR primary_unavailable)) AS queued_count,
+           (min(created_at) FILTER (WHERE retry_eligible AND ci_eligible AND (runtime_ready OR primary_unavailable)))::timestamptz AS oldest_queued_at,
            bool_or(can_open AND retry_eligible AND ci_eligible AND runtime_ready)::bool AS can_open,
-           bool_or(needs_action AND retry_eligible AND ci_eligible
-               AND created_at <= $2::timestamptz - interval '10 minutes')::bool AS needs_action
+           bool_or(primary_unavailable AND retry_eligible AND ci_eligible
+               AND created_at <= $2::timestamptz - interval '10 minutes')::bool AS primary_unavailable
     FROM queue_candidates
     GROUP BY workspace_id, agent_id
     HAVING min(created_at) <= $2::timestamptz - interval '10 minutes'
@@ -210,7 +206,7 @@ SELECT s.workspace_id, s.agent_id, s.issue_id, s.cause::text AS cause, s.inciden
        coalesce(w.issue_prefix || '-' || i.number::text, '')::text AS issue_key,
        coalesce(q.can_open, false)::bool AS can_open,
        coalesce(q.queued_count, 0)::bigint AS queued_count,
-       q.oldest_queued_at, coalesce(q.needs_action, false)::bool AS needs_action
+       q.oldest_queued_at, coalesce(q.primary_unavailable, false)::bool AS primary_unavailable
 FROM stalls s
 JOIN workspace w ON w.id = s.workspace_id
 LEFT JOIN waiting q ON s.cause = 'queue' AND q.workspace_id = s.workspace_id AND q.agent_id = s.agent_id
@@ -226,17 +222,17 @@ type ListRuntimeStallsParams struct {
 }
 
 type ListRuntimeStallsRow struct {
-	WorkspaceID    pgtype.UUID        `json:"workspace_id"`
-	AgentID        pgtype.UUID        `json:"agent_id"`
-	IssueID        pgtype.UUID        `json:"issue_id"`
-	Cause          string             `json:"cause"`
-	Incident       string             `json:"incident"`
-	AgentName      string             `json:"agent_name"`
-	IssueKey       string             `json:"issue_key"`
-	CanOpen        bool               `json:"can_open"`
-	QueuedCount    int64              `json:"queued_count"`
-	OldestQueuedAt pgtype.Timestamptz `json:"oldest_queued_at"`
-	NeedsAction    bool               `json:"needs_action"`
+	WorkspaceID        pgtype.UUID        `json:"workspace_id"`
+	AgentID            pgtype.UUID        `json:"agent_id"`
+	IssueID            pgtype.UUID        `json:"issue_id"`
+	Cause              string             `json:"cause"`
+	Incident           string             `json:"incident"`
+	AgentName          string             `json:"agent_name"`
+	IssueKey           string             `json:"issue_key"`
+	CanOpen            bool               `json:"can_open"`
+	QueuedCount        int64              `json:"queued_count"`
+	OldestQueuedAt     pgtype.Timestamptz `json:"oldest_queued_at"`
+	PrimaryUnavailable bool               `json:"primary_unavailable"`
 }
 
 // Open only when an overdue run could start and the agent is idle.
@@ -261,7 +257,7 @@ func (q *Queries) ListRuntimeStalls(ctx context.Context, arg ListRuntimeStallsPa
 			&i.CanOpen,
 			&i.QueuedCount,
 			&i.OldestQueuedAt,
-			&i.NeedsAction,
+			&i.PrimaryUnavailable,
 		); err != nil {
 			return nil, err
 		}
@@ -381,8 +377,11 @@ WITH workspaces AS MATERIALIZED (
     FOR KEY SHARE OF w
 ), opened AS (
     INSERT INTO agent_queue_stall (workspace_id, agent_id, incident_id, action_notified)
-    SELECT a.workspace_id, a.id, gen_random_uuid(), a.id = ANY($3::uuid[])
+    SELECT a.workspace_id, a.id, gen_random_uuid(),
+           a.id = ANY($3::uuid[]) AND r.owner_id IS NOT NULL
+               AND (r.paused_at IS NOT NULL OR r.status = 'offline')
     FROM agent a JOIN workspaces w ON w.id = a.workspace_id
+    LEFT JOIN agent_runtime r ON r.id = a.runtime_id AND r.workspace_id = a.workspace_id
     WHERE a.id = ANY($2::uuid[])
       AND a.archived_at IS NULL AND workspace_accepts_new_runs(w.id)
     FOR KEY SHARE OF a

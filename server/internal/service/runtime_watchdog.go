@@ -86,10 +86,25 @@ func (s *TaskService) syncQueueStalls(ctx context.Context, now time.Time, scope 
 				continue
 			}
 			waiting = append(waiting, row.AgentID)
-			if row.CanOpen || row.NeedsAction {
+			needsAction := false
+			if row.PrimaryUnavailable {
+				agent, err := q.GetAgent(ctx, row.AgentID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					return fmt.Errorf("get queue stall agent: %w", err)
+				}
+				backup, err := s.backupRuntime(ctx, q, agent, nil)
+				if err != nil {
+					return fmt.Errorf("select queue stall backup: %w", err)
+				}
+				needsAction = !backup.Valid
+			}
+			if row.CanOpen || needsAction {
 				stalled = append(stalled, row.AgentID)
 			}
-			if row.NeedsAction {
+			if needsAction {
 				action = append(action, row.AgentID)
 				actionStats[row.AgentID] = row
 			}
