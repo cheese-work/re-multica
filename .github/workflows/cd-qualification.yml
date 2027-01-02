@@ -1,16 +1,11 @@
 name: CD qualification build
 
 # Builds server and web images (by digest, into this repository's own packages) and
-# a checksummed Linux CLI from one main commit on a labelled amd64 runner. Never deploys.
-# Off until repository variables are set: CD_QUALIFY_REPOSITORY (owner/name),
-# CD_BUILD_RUNNER_LABEL and CD_QUALIFY_ACTORS (who may rerun or start manual runs).
+# a checksummed Linux CLI from one main commit on GitHub-hosted Linux amd64. Never deploys.
+# Set CD_QUALIFY_REPOSITORY (owner/name) and CD_QUALIFY_ACTORS (manual runs and reruns).
 # cd-deploy.yml calls this for the commit of a deployment slot; nothing builds on a push. A rerun of
 # such a slot that builds again needs an actor from CD_QUALIFY_ACTORS too.
-# A run from another ref executes that ref's copy of this file, so the runner group must also
-# allow only this workflow at refs/heads/main.
-# Each runner keeps one BuildKit builder whose cache outlives the job, so give
-# CD_BUILD_RUNNER_LABEL as few runners as possible. Once a warm run is proven to take under
-# five minutes, set CD_BUILD_TIMEOUT_MINUTES=5; unset, the job allows a cold build 100 minutes.
+# CD_BUILD_TIMEOUT_MINUTES can cap a build. The cold-build default is 100 minutes.
 on:
   workflow_call:
     inputs:
@@ -41,14 +36,13 @@ concurrency:
 
 env:
   TRUSTED_REPOSITORY: ${{ vars.CD_QUALIFY_REPOSITORY }}
-  RUNNER_LABEL: ${{ vars.CD_BUILD_RUNNER_LABEL }}
   ALLOWED_ACTORS: ${{ vars.CD_QUALIFY_ACTORS }}
   DISPATCH_SHA: ${{ inputs.sha }}
 
 jobs:
   build:
     if: ${{ vars.CD_QUALIFY_REPOSITORY != '' && vars.CD_QUALIFY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && github.ref_protected }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_BUILD_RUNNER_LABEL }}"]
+    runs-on: ubuntu-24.04
     timeout-minutes: ${{ fromJSON(vars.CD_BUILD_TIMEOUT_MINUTES || '100') }}
     steps:
       - name: Check out trusted tooling
@@ -73,7 +67,7 @@ jobs:
           set -euo pipefail
           node tools/scripts/cd-qualify.mjs gate
           MACHINE="$(uname -m)" DOCKER_ARCH="$(docker version --format '{{.Server.Arch}}' || true)" \
-            node tools/scripts/cd-qualify.mjs host
+            node tools/scripts/cd-qualify.mjs build-host
           sed -n 's/^sha=/TARGET_SHA=/p; s/^backend=/BACKEND_PACKAGE=/p; s/^web=/WEB_PACKAGE=/p' "$GITHUB_OUTPUT" >> "$GITHUB_ENV"
           TARGET_SHA="$(sed -n 's/^sha=//p' "$GITHUB_OUTPUT")" node tools/scripts/cd-qualify.mjs completed
 
@@ -96,9 +90,8 @@ jobs:
         run: node ../tools/scripts/fork-changelog-fetch.mjs --sha "$TARGET_SHA" --out apps/web/.fork-changelog/entries.json
 
       # A job-scoped Docker config keeps credentials out of the host's shared Docker state and
-      # the cleanup step removes it. The builder has one fixed name per runner: removing it with
-      # its state kept and creating it again reattaches the same BuildKit cache.
-      - name: Stamp, attach the runner's cached builder and log in
+      # the cleanup step removes it along with the job's BuildKit builder.
+      - name: Stamp, create a BuildKit builder and log in
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -109,17 +102,13 @@ jobs:
           date="$(git -C src show -s --format=%cI "$TARGET_SHA")"
           version="$(COMMIT_DATE="$date" node tools/scripts/cd-qualify.mjs stamp src/apps/web/package.json)"
           printf '%s\n' "BUILD_VERSION=${version}" "BUILD_DATE=${date}" "DOCKER_CONFIG=$RUNNER_TEMP/docker-config" >> "$GITHUB_ENV"
-          BUILDER="cd-qualify-${RUNNER_NAME}"
+          BUILDER=cd-qualify
           echo "BUILDER=${BUILDER}" >> "$GITHUB_ENV"
+          df -h "$RUNNER_TEMP" "$(docker info --format '{{.DockerRootDir}}')"
           export DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
           mkdir -p "$DOCKER_CONFIG"
           if [ -d "$HOME/.docker/cli-plugins" ]; then ln -s "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG/cli-plugins"; fi
-          if [ -n "${DOCKER_HOST:-}" ] && { [ -n "${DOCKER_TLS_VERIFY:-}" ] || [ -n "${DOCKER_CERT_PATH:-}" ]; }; then
-            docker context create "${BUILDER}-ctx" >/dev/null
-            docker buildx create --name "$BUILDER" --driver docker-container --bootstrap "${BUILDER}-ctx" >/dev/null
-          else
-            docker buildx create --name "$BUILDER" --driver docker-container --bootstrap >/dev/null
-          fi
+          docker buildx create --name "$BUILDER" --driver docker-container --bootstrap >/dev/null
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
       - name: Build or reuse immutable server and web images
@@ -200,14 +189,12 @@ jobs:
           overwrite: true
           retention-days: 90
 
-      - name: Detach the builder keeping its cache, and remove registry credentials and build outputs
+      - name: Remove the builder, registry credentials and build outputs
         if: ${{ always() }}
         env:
           DOCKER_CONFIG: ${{ runner.temp }}/docker-config
         run: |
           if [ -d "$DOCKER_CONFIG" ]; then
-            docker buildx prune --builder "$BUILDER" --force --keep-storage 20gb >/dev/null 2>&1 || true
-            docker buildx rm --keep-state "$BUILDER" >/dev/null 2>&1 || true
-            docker context rm -f "${BUILDER}-ctx" >/dev/null 2>&1 || true
+            docker buildx rm "$BUILDER" >/dev/null 2>&1 || true
           fi
           rm -rf "$DOCKER_CONFIG" "$RUNNER_TEMP/cli" out

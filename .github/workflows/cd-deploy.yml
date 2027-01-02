@@ -6,7 +6,7 @@ name: CD deploy to E5
 # and only confirmed pre-cutover stops permit another attempt. Slots are off until CD_SCHEDULE is `on`, and need
 # the variables of cd-qualification.yml. All runs are off until repository variables are set:
 # CD_DEPLOY_REPOSITORY (owner/name), CD_DEPLOY_OWNERS (owners), CD_DEPLOY_MERGERS (additional slot mergers only),
-# CD_DEPLOY_ACTORS (who else may start or rerun runs), CD_DEPLOY_RUNNER_LABEL
+# CD_DEPLOY_ACTORS (who else may start or rerun runs)
 # and CD_DEPLOY_HOST_CONFIG (path of the host's private config).
 # Slots stop before building on destructive or unknown migrations; an allowed actor may rerun.
 # Known additive migrations keep digest rollback; manual dispatch retains its existing policy.
@@ -108,7 +108,7 @@ jobs:
   plan:
     needs: authorize
     if: ${{ needs.authorize.outputs.deploy == 'true' && github.event_name != 'workflow_dispatch' }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     timeout-minutes: 5
     outputs:
       state: ${{ steps.plan.outputs.state }}
@@ -155,7 +155,7 @@ jobs:
     name: deploy ${{ needs.authorize.outputs.sha }}
     needs: [authorize, plan, build]
     if: ${{ !cancelled() && needs.authorize.outputs.deploy == 'true' && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.state == 'planned') && contains('success skipped', needs.build.result) }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     environment:
       name: e5-production
       # Keep environment access. The record job publishes the verified SHA.
@@ -222,7 +222,7 @@ jobs:
   verify:
     needs: [authorize, deploy]
     if: ${{ always() && needs.authorize.outputs.deploy == 'true' && needs.deploy.result != 'skipped' && !inputs.dry_run && (github.event_name == 'workflow_dispatch' || (needs.deploy.outputs.cutover_step != 'skipped' && needs.deploy.outputs.state != 'pull-failed' && needs.deploy.outputs.state != 'registry-failed')) }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     environment:
       name: e5-production
       # Keep environment access. The record job publishes the verified SHA.
@@ -337,7 +337,7 @@ jobs:
   renew-policy:
     needs: [authorize, deploy, verify]
     if: ${{ always() && github.event_name == 'schedule' && needs.authorize.result == 'success' && needs.authorize.outputs.stopped != 'true' && needs.deploy.result == 'skipped' && needs.verify.result == 'skipped' }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     concurrency:
       group: cd-deploy-e5
       cancel-in-progress: false
@@ -415,7 +415,7 @@ jobs:
   daemon-pin:
     needs: [verify, daemon-pin-grace]
     if: ${{ always() && needs.verify.result == 'success' && needs.daemon-pin-grace.result == 'success' }}
-    runs-on: [self-hosted, linux, x64, "${{ vars.CD_DEPLOY_RUNNER_LABEL }}"]
+    runs-on: [self-hosted, linux, x64, cheese-e5]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6.1.0
