@@ -51,3 +51,26 @@ func TestRelayModelResponseSettlesOnlyCompleteUsage(t *testing.T) {
 		t.Fatalf("interrupted relay settled %d, want original reservation", got)
 	}
 }
+
+func TestRelayModelResponseConfirmsCacheWriteCharge(t *testing.T) {
+	for _, tc := range []struct {
+		model, ttl, breakdown string
+		wantConfirmed         int
+	}{
+		{Sonnet, "5m", `,"cache_creation":{"ephemeral_5m_input_tokens":1000}`, 2800},
+		{Sonnet, "1h", `,"cache_creation":{"ephemeral_1h_input_tokens":1000}`, 4300},
+		{Sonnet, "missing TTL", "", -1},
+		{Opus, "5m", `,"cache_creation":{"ephemeral_5m_input_tokens":1000}`, 5600},
+		{Opus, "1h", `,"cache_creation":{"ephemeral_1h_input_tokens":1000}`, 8600},
+		{Opus, "missing TTL", "", -1},
+	} {
+		t.Run(tc.model+"/"+tc.ttl, func(t *testing.T) {
+			body := fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10,"cache_creation_input_tokens":1000%s}}`, tc.model, tc.breakdown)
+			confirmed := -1
+			relayModelResponse(strings.NewReader(body), false, models[tc.model], func([]byte) error { return nil }, &confirmed)
+			if confirmed != tc.wantConfirmed {
+				t.Fatalf("confirmed charge = %d microusd, want %d", confirmed, tc.wantConfirmed)
+			}
+		})
+	}
+}

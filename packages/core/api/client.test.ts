@@ -43,6 +43,20 @@ describe("ApiClient agent avatar suggestion", () => {
   });
 });
 
+describe("ApiClient getTaskModelSource", () => {
+  it("returns empty model source details for a wrong-shaped response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(["managed"])));
+    const client = new ApiClient("https://api.example.test");
+
+    await expect(client.getTaskModelSource("task-1")).resolves.toEqual({
+      source: "",
+      model: null,
+      requests: null,
+      charge_microusd: null,
+    });
+  });
+});
+
 describe("ApiClient workspace Stop", () => {
   it("keeps a valid status and ending runs, and falls back to unknown when runs are missing", async () => {
     const status = { stopped: true, revision: 5, runs: [{ id: "run", title: "Build", agent: "Ada" }] };
