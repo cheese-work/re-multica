@@ -19,10 +19,16 @@ type mainCIFailure struct {
 
 var mainCIVitestFailure = regexp.MustCompile(`^FAIL[[:space:]]+([A-Za-z0-9_./-]+\.(?:test|spec)\.[a-z]+)[[:space:]]+>[[:space:]]+(.+)$`)
 
-func mainCIFingerprints(log []byte) []string {
-	results := mainCIGoFailures(log)
+var mainCIANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
+func mainCIFingerprints(log []byte, job string) []string {
+	var fallbackPackage string
+	if strings.HasPrefix(job, "backend-handler-tests (") {
+		fallbackPackage = "github.com/multica-ai/multica/server/internal/handler"
+	}
+	results := mainCIGoFailures(log, fallbackPackage)
 	for line := range strings.SplitSeq(string(log), "\n") {
-		line = strings.TrimSpace(mainCILogTimestamp.ReplaceAllString(line, ""))
+		line = strings.TrimSpace(mainCIANSI.ReplaceAllString(mainCILogTimestamp.ReplaceAllString(line, ""), ""))
 		match := mainCIVitestFailure.FindStringSubmatch(line)
 		if match == nil || strings.IndexFunc(match[2], func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 			continue
@@ -52,7 +58,7 @@ func (g mainCIGitHub) mainCIFailure(ctx context.Context, gates map[string]mainCI
 			}
 			log, err := g.logs(ctx, job.ID)
 			if err == nil {
-				if fingerprints := mainCIFingerprints(log); len(fingerprints) > 0 {
+				if fingerprints := mainCIFingerprints(log, job.Name); len(fingerprints) > 0 {
 					slices.Sort(fingerprints)
 					return mainCIFailure{fingerprint: fingerprints[0], job: job.Name, jobID: job.ID}
 				}
@@ -162,7 +168,7 @@ func (g mainCIGitHub) mainCIPRMatches(ctx context.Context, pr mainCIPullRequest,
 					return false, nil
 				}
 				log, err := g.logs(ctx, job.ID)
-				return err == nil && slices.Contains(mainCIFingerprints(log), failure.fingerprint), err
+				return err == nil && slices.Contains(mainCIFingerprints(log, job.Name), failure.fingerprint), err
 			}
 		}
 		return false, nil

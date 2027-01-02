@@ -1555,6 +1555,8 @@
       "admin_required": "Seul un propriétaire ou un administrateur de l'espace de travail peut connecter GitHub. Demandez-lui de lancer la connexion depuis Paramètres → Code."
     },
     "feature_co_author_bot_description": "En mode Bot géré, ce réglage s'applique uniquement aux dépôts non gérés (non connectés ou Git auto-hébergé). Les dépôts GitHub connectés attribuent indépendamment le déclencheur depuis Paramètres → Profil.",
+    "main_ci_repair_project_missing": "La réparation de la CI de main est inactive, car aucun projet de réparation n’est configuré.",
+    "main_ci_repair_connected_user_ineligible": "La réparation de la CI de main est inactive, car la personne qui a connecté GitHub ne peut pas gérer les dépôts.",
     "permissions_update_needed": "Mise à jour des permissions requise",
     "permissions_update_action": "Mettre à jour",
     "permissions_missing_workflows": "Permission Workflows manquante ; approuvez-la sur GitHub pour modifier la configuration CI",

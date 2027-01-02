@@ -53,16 +53,17 @@ const githubAPIResponseLimit = 4 << 20
 // no per-recipient view (admins re-query the list endpoint on invalidation
 // to recover the management handle).
 type GitHubInstallationResponse struct {
-	ID                 string   `json:"id"`
-	WorkspaceID        string   `json:"workspace_id"`
-	InstallationID     *int64   `json:"installation_id,omitempty"`
-	AccountLogin       string   `json:"account_login"`
-	AccountType        string   `json:"account_type"`
-	AccountAvatarURL   *string  `json:"account_avatar_url"`
-	CreatedAt          string   `json:"created_at"`
-	ConnectedBy        string   `json:"connected_by,omitempty"`
-	MissingPermissions []string `json:"missing_permissions,omitempty"`
-	PermissionsURL     string   `json:"permissions_url,omitempty"`
+	ID                  string   `json:"id"`
+	WorkspaceID         string   `json:"workspace_id"`
+	InstallationID      *int64   `json:"installation_id,omitempty"`
+	AccountLogin        string   `json:"account_login"`
+	AccountType         string   `json:"account_type"`
+	AccountAvatarURL    *string  `json:"account_avatar_url"`
+	CreatedAt           string   `json:"created_at"`
+	ConnectedBy         string   `json:"connected_by,omitempty"`
+	MissingPermissions  []string `json:"missing_permissions,omitempty"`
+	PermissionsURL      string   `json:"permissions_url,omitempty"`
+	MainCIRepairBlocker string   `json:"main_ci_repair_blocker,omitempty"`
 }
 
 type GitHubPullRequestResponse struct {
@@ -811,12 +812,19 @@ func (h *Handler) ListGitHubInstallations(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, "failed to list installations")
 		return
 	}
+	mainCIOwnerLogin, _, _ := strings.Cut(mainCIRepo, "/")
 	out := make([]GitHubInstallationResponse, 0, len(rows))
 	for _, row := range rows {
 		resp := githubInstallationToResponse(row.GithubInstallation)
 		resp.ConnectedBy = row.ConnectedBy
 		if !canManage {
 			resp.InstallationID = nil
+		} else if strings.EqualFold(resp.AccountLogin, mainCIOwnerLogin) {
+			_, reason, err := h.mainCIRepairTarget(r.Context(), row.GithubInstallation, parseUUID(mainCIProject))
+			if err != nil {
+				slog.Warn("github: failed to read main CI repair eligibility", "err", err)
+			}
+			resp.MainCIRepairBlocker = reason
 		}
 		out = append(out, resp)
 	}

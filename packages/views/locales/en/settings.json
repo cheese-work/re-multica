@@ -1552,6 +1552,8 @@
       "admin_required": "Only a workspace owner or admin can connect GitHub. Ask one of them to start the connection from Settings → Code."
     },
     "feature_co_author_bot_description": "In Managed Bot mode, applies only to non-managed repositories.",
+    "main_ci_repair_project_missing": "Main CI repair is inactive because no repair project is configured.",
+    "main_ci_repair_connected_user_ineligible": "Main CI repair is inactive because the user who connected GitHub cannot manage repositories.",
     "permissions_update_needed": "Permissions update needed",
     "permissions_update_action": "Update permissions",
     "permissions_missing_workflows": "Missing CI workflow permission; approve on GitHub so agents can update CI config",

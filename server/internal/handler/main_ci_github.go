@@ -163,8 +163,17 @@ var (
 	mainCIGoPackage    = regexp.MustCompile(`^FAIL[[:space:]]+(github\.com/multica-ai/multica/server/[A-Za-z0-9_./-]+)[[:space:]]`)
 )
 
-func mainCIGoFailures(log []byte) []string {
+func mainCIGoFailures(log []byte, fallbackPackage string) []string {
 	var tests, failures []string
+	appendFailures := func(pkg string) {
+		for _, test := range tests {
+			fingerprint := "go:" + pkg + ":" + test
+			if len(fingerprint) <= 240 {
+				failures = append(failures, fingerprint)
+			}
+		}
+		tests = tests[:0]
+	}
 	for line := range strings.SplitSeq(string(log), "\n") {
 		line = strings.TrimSpace(mainCILogTimestamp.ReplaceAllString(line, ""))
 		if match := mainCIGoFailure.FindStringSubmatch(line); match != nil {
@@ -175,14 +184,11 @@ func mainCIGoFailures(log []byte) []string {
 			tests = append(tests, test)
 		}
 		if match := mainCIGoPackage.FindStringSubmatch(line); match != nil {
-			for _, test := range tests {
-				fingerprint := "go:" + match[1] + ":" + test
-				if len(fingerprint) <= 240 {
-					failures = append(failures, fingerprint)
-				}
-			}
-			tests = tests[:0]
+			appendFailures(match[1])
 		}
+	}
+	if fallbackPackage != "" {
+		appendFailures(fallbackPackage)
 	}
 	return failures
 }

@@ -1539,6 +1539,8 @@
       "admin_required": "只有工作区所有者或管理员可以连接 GitHub。请让他们从设置 → 代码发起连接。"
     },
     "feature_co_author_bot_description": "托管 Bot 模式下，仅作用于非托管仓库。",
+    "main_ci_repair_project_missing": "未配置修复项目，main 的 CI 修复未启用。",
+    "main_ci_repair_connected_user_ineligible": "连接 GitHub 的用户无权管理仓库，main 的 CI 修复未启用。",
     "permissions_update_needed": "待更新权限",
     "permissions_update_action": "前往授权",
     "permissions_missing_workflows": "暂缺 CI 工作流修改权限，授权后可直接更新 CI 配置",

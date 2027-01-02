@@ -1552,6 +1552,8 @@
       "admin_required": "Somente um proprietário ou administrador do espaço de trabalho pode conectar o GitHub. Peça a um deles para iniciar a conexão em Configurações → Código."
     },
     "feature_co_author_bot_description": "No modo Bot gerenciado, isso se aplica apenas a repositórios não gerenciados (não conectados ou Git auto-hospedado). Repositórios GitHub conectados atribuem o solicitante a partir de Configurações → Perfil de forma independente.",
+    "main_ci_repair_project_missing": "O reparo da CI da main está inativo porque nenhum projeto de reparo foi configurado.",
+    "main_ci_repair_connected_user_ineligible": "O reparo da CI da main está inativo porque o usuário que conectou o GitHub não pode gerenciar repositórios.",
     "permissions_update_needed": "Atualização de permissões necessária",
     "permissions_update_action": "Atualizar permissões",
     "permissions_missing_workflows": "Falta permissão de Workflows; aprove no GitHub para atualizar a configuração de CI",

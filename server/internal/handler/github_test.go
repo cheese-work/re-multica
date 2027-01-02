@@ -2165,10 +2165,11 @@ func TestListGitHubInstallations_RoleGating(t *testing.T) {
 	ctx := context.Background()
 
 	const installationID int64 = 42424242
+	accountLogin, _, _ := strings.Cut(mainCIRepo, "/")
 	if _, err := testHandler.Queries.CreateGitHubInstallation(ctx, db.CreateGitHubInstallationParams{
 		WorkspaceID:    parseUUID(testWorkspaceID),
 		InstallationID: installationID,
-		AccountLogin:   "role-gating-acct",
+		AccountLogin:   accountLogin,
 		AccountType:    "Organization",
 	}); err != nil {
 		t.Fatalf("CreateGitHubInstallation: %v", err)
@@ -2223,6 +2224,9 @@ func TestListGitHubInstallations_RoleGating(t *testing.T) {
 		if _, ok := row["installation_id"]; !ok {
 			t.Errorf("owner response missing installation_id: %v", row)
 		}
+		if got := row["main_ci_repair_blocker"]; got != mainCIProjectMissing {
+			t.Errorf("owner main_ci_repair_blocker = %v, want %s", got, mainCIProjectMissing)
+		}
 	})
 
 	t.Run("member sees row without installation_id and can_manage false", func(t *testing.T) {
@@ -2239,9 +2243,12 @@ func TestListGitHubInstallations_RoleGating(t *testing.T) {
 		if _, present := row["installation_id"]; present {
 			t.Errorf("installation_id must be omitted for non-admin members, row=%v", row)
 		}
+		if _, present := row["main_ci_repair_blocker"]; present {
+			t.Error("member response exposes repair eligibility")
+		}
 		// Display fields the read-only view still needs must round-trip.
-		if got, _ := row["account_login"].(string); got != "role-gating-acct" {
-			t.Errorf("account_login = %q, want role-gating-acct", got)
+		if got, _ := row["account_login"].(string); got != accountLogin {
+			t.Errorf("account_login = %q, want %q", got, accountLogin)
 		}
 	})
 

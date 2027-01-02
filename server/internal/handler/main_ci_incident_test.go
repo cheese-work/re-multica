@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,13 +21,32 @@ const mainCIReplayLog = `2026-12-31T02:39:29.5870310Z --- FAIL: TestConnectorCon
 const mainCIReplayFailure = "go:github.com/multica-ai/multica/server/internal/connectedapps:TestConnectorContract_ConnectRejectsInvalidKey/firebase-crashlytics"
 
 func TestMainCIFailureSignature(t *testing.T) {
-	got := mainCIFingerprints([]byte(mainCIReplayLog))
+	got := mainCIFingerprints([]byte(mainCIReplayLog), "backend-tests")
 	if len(got) != 1 || got[0] != mainCIReplayFailure {
 		t.Fatalf("fingerprints = %q, want only the failing subtest", got)
 	}
-	got = mainCIFingerprints([]byte("FAIL src/issue-view.test.tsx > issue view > displays an error\n"))
-	if len(got) != 1 || got[0] != "vitest:src/issue-view.test.tsx:issue view > displays an error" {
-		t.Fatalf("Vitest fingerprints = %q", got)
+	for _, sample := range []struct {
+		file, job string
+		want      []string
+	}{
+		{"job-164836823192.txt", "frontend-tests", []string{
+			"vitest:modals/create-issue.test.tsx:CreateIssueModal > picks relations in place and excludes both the parent and previously added children",
+		}},
+		{"job-164830551674.txt", "backend-handler-tests (1/2)", []string{
+			"go:github.com/multica-ai/multica/server/internal/handler:TestPreviewRejectionSurvivesOtherQuestionClosures/answer",
+			"go:github.com/multica-ai/multica/server/internal/handler:TestPreviewRejectionSurvivesOtherQuestionClosures/dismiss",
+			"go:github.com/multica-ai/multica/server/internal/handler:TestPreviewRejectionSurvivesOtherQuestionClosures/delete",
+		}},
+	} {
+		t.Run(sample.job, func(t *testing.T) {
+			log, err := os.ReadFile("testdata/main_ci/" + sample.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := mainCIFingerprints(log, sample.job); !slices.Equal(got, sample.want) {
+				t.Fatalf("fingerprints = %q, want %q", got, sample.want)
+			}
+		})
 	}
 }
 
@@ -63,16 +83,19 @@ func TestMainCIIncidentReplay(t *testing.T) {
 		})
 	}
 	memberID := fixture.Member(t, ws, testUserID, "member")
-	_, denied, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
-	if err != nil || denied.ID.Valid {
-		t.Fatalf("installation connected by a regular member was allowed: %v", err)
+	_, denied, blocker, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
+	if err != nil || denied.ID.Valid || blocker != mainCIConnectorDenied {
+		t.Fatalf("installation connected by a regular member was allowed: %s %v", blocker, err)
 	}
 	if _, err := testHandler.Queries.UpdateMemberRole(t.Context(), db.UpdateMemberRoleParams{ID: parseUUID(memberID), Role: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	installation, target, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
-	if err != nil || installation.WorkspaceID != project.WorkspaceID || target.ID != project.ID {
+	installation, target, blocker, err := testHandler.mainCIInstallation(t.Context(), 1082530617, project.ID)
+	if err != nil || installation.WorkspaceID != project.WorkspaceID || target.ID != project.ID || blocker != "" {
 		t.Fatalf("shared installation did not select the repair project: %v", err)
+	}
+	if _, _, blocker, err := testHandler.mainCIInstallation(t.Context(), 1082530617, parseUUID(otherWS)); err != nil || blocker != mainCIProjectMissing {
+		t.Fatalf("missing repair project: blocker = %q, err = %v", blocker, err)
 	}
 	red := readMainCIReplay(t, 52882572260, 2483)
 	green := readMainCIReplay(t, 52989189401, 2698)
@@ -84,7 +107,10 @@ func TestMainCIIncidentReplay(t *testing.T) {
 	cancelled.ID, cancelled.Number, cancelled.Conclusion = 101, 2497, "cancelled"
 	pr := red
 	pr.ID, pr.Event, pr.Branch, pr.Head = 102, "pull_request", "fix-sample", strings.Repeat("b", 40)
-	results := map[int64]mainCIRun{red.ID: red, green.ID: green, deferred.ID: deferred, baseline.ID: baseline, cancelled.ID: cancelled}
+	afterDone, afterCancel := red, red
+	afterDone.ID, afterDone.Number = 103, red.Number+1
+	afterCancel.ID, afterCancel.Number = 104, red.Number+2
+	results := map[int64]mainCIRun{red.ID: red, green.ID: green, deferred.ID: deferred, baseline.ID: baseline, cancelled.ID: cancelled, afterDone.ID: afterDone, afterCancel.ID: afterCancel}
 	validations := []mainCIRun{deferred, baseline}
 	github := mainCIGitHub{
 		get: func(ctx context.Context, path string, dest any) error {
@@ -112,7 +138,7 @@ func TestMainCIIncidentReplay(t *testing.T) {
 				}
 				jobs := []mainCIJob{job("backend", "success", 1), job("frontend", "success", 2)}
 				switch id {
-				case red.ID, pr.ID:
+				case red.ID, pr.ID, afterDone.ID, afterCancel.ID:
 					jobs[0].Conclusion = "failure"
 					if attempt == 2 {
 						jobs = jobs[:1]
@@ -137,7 +163,7 @@ func TestMainCIIncidentReplay(t *testing.T) {
 			return json.Unmarshal(body, dest)
 		},
 		logs: func(_ context.Context, id int64) ([]byte, error) {
-			if id != red.ID*10+3 && id != pr.ID*10+3 {
+			if !slices.Contains([]int64{red.ID*10 + 3, pr.ID*10 + 3, afterDone.ID*10 + 3, afterCancel.ID*10 + 3}, id) {
 				return nil, fmt.Errorf("unexpected job log %d", id)
 			}
 			return []byte(mainCIReplayLog), nil
@@ -174,6 +200,46 @@ func TestMainCIIncidentReplay(t *testing.T) {
 		!strings.Contains(description, "ecf0d5979..94262c15a") || !strings.Contains(description, "/pull/485") {
 		t.Fatalf("invalid repair issue (%s): %s", priority, description)
 	}
+	setStatus := func(status string) {
+		t.Helper()
+		if _, err := testHandler.Queries.UpdateIssueStatus(t.Context(), db.UpdateIssueStatusParams{
+			ID: parseUUID(issueID), WorkspaceID: project.WorkspaceID, Status: status,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertStatus := func(want string) {
+		t.Helper()
+		var status string
+		fixture.QueryRow(t, `SELECT status FROM issue WHERE id = $1`, issueID).Scan(&status)
+		if status != want {
+			t.Fatalf("original issue status = %s, want %s", status, want)
+		}
+	}
+	setStatus("done")
+	deliver(rerun)
+	assertStatus("done")
+	deliver(afterDone)
+	deliver(afterDone)
+	assertStatus("todo")
+	assertIssues(1)
+	setStatus("cancelled")
+	deliver(afterCancel)
+	deliver(afterCancel)
+	deliver(afterDone)
+	assertStatus("cancelled")
+	assertIssues(2)
+	var successorID, successorDescription, prefix string
+	var number int
+	fixture.QueryRow(t, `SELECT issue_prefix FROM workspace WHERE id = $1`, ws).Scan(&prefix)
+	fixture.QueryRow(t, `SELECT number FROM issue WHERE id = $1`, issueID).Scan(&number)
+	fixture.QueryRow(t, `SELECT id, description FROM issue WHERE workspace_id = $1 AND status = 'todo' AND priority = 'urgent'`, ws).Scan(&successorID, &successorDescription)
+	wantLink := fmt.Sprintf("/main-ci-incident-replay/issues/%s-%d", prefix, number)
+	if successorID == "" || !strings.Contains(successorDescription, wantLink) {
+		t.Fatalf("missing open successor with link %q: %s", wantLink, successorDescription)
+	}
+	issueID = successorID
+
 	otherProject := fixture.Project(t, "Moved CI repair")
 	if _, err := testPool.Exec(t.Context(), `UPDATE issue SET project_id = $1 WHERE id = $2`, otherProject, issueID); err != nil {
 		t.Fatal(err)
@@ -182,13 +248,13 @@ func TestMainCIIncidentReplay(t *testing.T) {
 	deliver(green)
 	deliver(green)
 	validations = []mainCIRun{deferred, baseline} // A stale workflow list cannot erase recorded recovery.
-	deliver(rerun)
-	assertIssues(1)
+	deliver(afterCancel)
+	assertIssues(2)
 	fixture.QueryRow(t, `SELECT count(*) FROM comment WHERE issue_id = $1 AND content LIKE 'Main CI recovered.%'`, issueID).Scan(&count)
 	if count != 1 {
 		t.Fatalf("recovery notices = %d", count)
 	}
-	fixture.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id = $1`, issueID).Scan(&count)
+	fixture.QueryRow(t, `SELECT count(*) FROM agent_task_queue WHERE issue_id IN (SELECT id FROM issue WHERE workspace_id = $1)`, ws).Scan(&count)
 	if count != 0 {
 		t.Fatalf("model tasks = %d", count)
 	}

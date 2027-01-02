@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/multica-ai/multica/server/internal/capability"
+	"github.com/multica-ai/multica/server/internal/integrations/channel"
+	"github.com/multica-ai/multica/server/internal/issuestatus"
 	"github.com/multica-ai/multica/server/internal/service"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
 	publicapiv1 "github.com/multica-ai/multica/server/pkg/publicapi/v1"
@@ -54,38 +57,49 @@ func (h *Handler) queueMainCIIncident(ctx context.Context, body []byte) {
 	}()
 }
 
-func (h *Handler) mainCIInstallation(ctx context.Context, installationID int64, projectID pgtype.UUID) (db.GithubInstallation, db.Project, error) {
+const (
+	mainCIProjectMissing  = "repair_project_missing"
+	mainCIConnectorDenied = "connected_user_ineligible"
+)
+
+func (h *Handler) mainCIRepairTarget(ctx context.Context, inst db.GithubInstallation, projectID pgtype.UUID) (db.Project, string, error) {
+	project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: inst.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && project.ArchivedAt.Valid) {
+		return db.Project{}, mainCIProjectMissing, nil
+	}
+	if err != nil {
+		return db.Project{}, "", err
+	}
+	member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !capability.Can(member.Role, capability.RepositoryManage, capability.Resource{Visible: true})) {
+		return db.Project{}, mainCIConnectorDenied, nil
+	}
+	return project, "", err
+}
+
+func (h *Handler) mainCIInstallation(ctx context.Context, installationID int64, projectID pgtype.UUID) (db.GithubInstallation, db.Project, string, error) {
 	installs, err := h.Queries.ListGitHubInstallationsByInstallationID(ctx, installationID)
 	if err != nil {
-		return db.GithubInstallation{}, db.Project{}, err
+		return db.GithubInstallation{}, db.Project{}, "", err
 	}
 	for _, inst := range installs {
-		project, err := h.Queries.GetProjectInWorkspace(ctx, db.GetProjectInWorkspaceParams{ID: projectID, WorkspaceID: inst.WorkspaceID})
-		if errors.Is(err, pgx.ErrNoRows) {
+		project, reason, err := h.mainCIRepairTarget(ctx, inst, projectID)
+		if reason == mainCIProjectMissing {
 			continue
 		}
-		if err != nil || project.ArchivedAt.Valid {
-			return db.GithubInstallation{}, db.Project{}, err
-		}
-		member, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: inst.ConnectedByID, WorkspaceID: inst.WorkspaceID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return db.GithubInstallation{}, db.Project{}, nil
-		}
-		if err != nil {
-			return db.GithubInstallation{}, db.Project{}, err
-		}
-		if !capability.Can(member.Role, capability.RepositoryManage, capability.Resource{Visible: true}) {
-			return db.GithubInstallation{}, db.Project{}, nil
-		}
-		return inst, project, nil
+		return inst, project, reason, err
 	}
-	return db.GithubInstallation{}, db.Project{}, nil
+	return db.GithubInstallation{}, db.Project{}, mainCIProjectMissing, nil
 }
 
 func (h *Handler) reconcileMainCIIncident(ctx context.Context, event mainCIWebhook) error {
-	inst, project, err := h.mainCIInstallation(ctx, event.Installation.ID, parseUUID(mainCIProject))
-	if err != nil || !project.ID.Valid {
+	inst, project, reason, err := h.mainCIInstallation(ctx, event.Installation.ID, parseUUID(mainCIProject))
+	if err != nil {
 		return err
+	}
+	if reason != "" {
+		slog.Warn("github: main CI repair is inactive", "reason", reason, "installation_id", event.Installation.ID, "run_id", event.Run.ID)
+		return nil
 	}
 	github := newMainCIGitHub(h.PRRefresh.Client(), inst.InstallationID)
 	owner, err := h.Queries.GetAgent(ctx, parseUUID(mainCIOwner))
@@ -190,11 +204,23 @@ func (h *Handler) openMainCIIncident(ctx context.Context, github mainCIGitHub, p
 	}
 	var issue db.Issue
 	if pending.id.Valid {
-		issue, err = h.Queries.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: pending.id, WorkspaceID: project.WorkspaceID})
+		var cancelled bool
+		issue, cancelled, err = h.mainCIRepairIssue(ctx, project.WorkspaceID, pending.id)
 		if err != nil {
 			return err
 		}
-	} else {
+		if cancelled {
+			workspace, err := h.Queries.GetWorkspace(ctx, project.WorkspaceID)
+			if err != nil {
+				return err
+			}
+			identifier := service.IssueIdentifier(workspace.IssuePrefix, issue.Number)
+			link := channel.IssueWebLink(cmp.Or(h.cfg.AppURL, "/"), workspace.Slug, identifier)
+			fmt.Fprintf(&description, "Continues the cancelled repair issue [%s](%s).\n", identifier, link)
+			issue = db.Issue{}
+		}
+	}
+	if !issue.ID.Valid {
 		result, err := h.IssueService.Create(ctx, service.IssueCreateParams{
 			WorkspaceID: project.WorkspaceID, ProjectID: project.ID, Title: mainCIIssueTitle(failure.fingerprint),
 			Description: pgtype.Text{String: description.String(), Valid: true},
@@ -222,6 +248,36 @@ func (h *Handler) openMainCIIncident(ctx context.Context, github mainCIGitHub, p
 		return err
 	}
 	return h.setMainCIRun(ctx, issue, run.Number)
+}
+
+func (h *Handler) mainCIRepairIssue(ctx context.Context, workspaceID, issueID pgtype.UUID) (db.Issue, bool, error) {
+	tx, err := h.TxStarter.Begin(ctx)
+	if err != nil {
+		return db.Issue{}, false, err
+	}
+	defer tx.Rollback(context.WithoutCancel(ctx))
+	q := h.Queries.WithTx(tx)
+	if _, err := q.LockIssueForWrite(ctx, db.LockIssueForWriteParams{ID: issueID, WorkspaceID: workspaceID}); err != nil {
+		return db.Issue{}, false, err
+	}
+	issue, err := q.GetIssueInWorkspace(ctx, db.GetIssueInWorkspaceParams{ID: issueID, WorkspaceID: workspaceID})
+	if err != nil {
+		return db.Issue{}, false, err
+	}
+	category, err := issuestatus.CategoryWithError(ctx, q, workspaceID, issue.Status)
+	if err != nil {
+		return db.Issue{}, false, err
+	}
+	if category == issuestatus.CategoryDone {
+		issue, err = q.UpdateIssueStatus(ctx, db.UpdateIssueStatusParams{ID: issueID, WorkspaceID: workspaceID, Status: issuestatus.Todo})
+		if err != nil {
+			return db.Issue{}, false, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return db.Issue{}, false, err
+		}
+	}
+	return issue, category == issuestatus.CategoryClosed, nil
 }
 
 func (h *Handler) setMainCIRun(ctx context.Context, issue db.Issue, run int64) error {
