@@ -179,6 +179,8 @@ import sys
 
 event = json.load(sys.stdin)
 command = event["tool_input"]["command"]
+if "tevo-studio/example" not in command:
+    sys.exit(0)
 if "Fixture error" in command:
     raise RuntimeError("private policy diagnostics")
 sys.exit(2 if "SAMPLE-42" in command else 0)

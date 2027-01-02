@@ -28,18 +28,32 @@ const textGuardUnavailable = "GitHub text guard unavailable; retry when the daem
 // command is passed as data, and policy output is discarded to avoid echoing
 // rejected text, local paths, or credentials into the conversation.
 func CheckGitHubText(command, cwd string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	if !guardedTextWrite(ctx, command, cwd, os.Getenv("GH_REPO"), 0) {
+	// This is a coarse hint, not a shell parser. A configured policy decides
+	// which commands it inspects. Quoting and expansion may assemble a tool
+	// name without any literal executable name in the input.
+	if !strings.ContainsAny(command, "$`\\\"'") &&
+		!slices.ContainsFunc([]string{"git", "gh", "curl", "wget", "multica"}, func(tool string) bool {
+			return strings.Contains(command, tool)
+		}) {
+		return ""
+	}
+	unavailable := func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if guardedTextWrite(ctx, command, cwd, os.Getenv("GH_REPO"), 0) {
+			return textGuardUnavailable
+		}
 		return ""
 	}
 	path := os.Getenv(GitHubTextGuardPathEnv)
 	if !filepath.IsAbs(path) {
-		return textGuardUnavailable
+		return unavailable()
 	}
 	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return textGuardUnavailable
+		return unavailable()
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
 	event, _ := json.Marshal(map[string]any{
 		"hook_event_name": "PreToolUse",
 		"tool_name":       "Bash",
@@ -55,7 +69,7 @@ func CheckGitHubText(command, cwd string) string {
 		if errors.As(err, &exit) && exit.ExitCode() == 2 {
 			return "GitHub text guard refused this write. Use clean, explicit text and keep the tracking key in the head branch."
 		}
-		return textGuardUnavailable
+		return unavailable()
 	}
 	return ""
 }
@@ -70,8 +84,18 @@ var textGraphQLOwner = regexp.MustCompile(`(?i)\bowner["']?\s*[:=]\s*["']?([a-z0
 
 var textRESTPath = regexp.MustCompile(`(?i)^(?:/api/v3)?/?repos/([^/]+/[^/]+)/(?:issues|pulls|releases|git/commits)(?:/|$)`)
 
+// Inspect substitutions within double quotes on the unavailable-policy path.
+var textSubstitution = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*?(?:\$\(([^()]*)\)|` + "`([^`]+)`" + `)`)
+
 func guardedTextWrite(ctx context.Context, command, cwd, ghRepo string, depth int) bool {
 	for _, segment := range segments(strings.ReplaceAll(command, "\\\n", "")) {
+		if depth < 3 {
+			for _, m := range textSubstitution.FindAllStringSubmatch(segment, -1) {
+				if script := cmp.Or(m[1], m[2]); script != "" && guardedTextWrite(ctx, script, cwd, ghRepo, depth+1) {
+					return true
+				}
+			}
+		}
 		_, words := gradleShellWords(segment)
 		repo := ghRepo
 		for _, word := range words {
@@ -87,6 +111,16 @@ func guardedTextWrite(ctx context.Context, command, cwd, ghRepo string, depth in
 			continue
 		}
 		base, args := filepath.Base(words[0]), words[1:]
+		// Wrapper options can precede the executable after common command
+		// prefixes (for example env -u NAME or sudo -E) have been removed.
+		if strings.HasPrefix(base, "-") || slices.Contains([]string{"nice", "stdbuf", "xargs", "find", "setsid", "caffeinate"}, base) {
+			i := slices.IndexFunc(args, func(word string) bool {
+				return slices.Contains([]string{"gh", "git", "curl", "wget", "$MULTICA_GH_PATH", "${MULTICA_GH_PATH}"}, filepath.Base(word))
+			})
+			if i >= 0 {
+				base, args = filepath.Base(args[i]), args[i+1:]
+			}
+		}
 		if base == "cd" && len(args) == 1 {
 			cwd = gradlePath(args[0], cwd, os.Getenv("HOME"), "")
 			continue
@@ -125,7 +159,13 @@ func guardedTextWrite(ctx context.Context, command, cwd, ghRepo string, depth in
 				args = args[1:]
 			}
 		default:
-			continue
+			if base == "pr" {
+				// After the segmenter split a command substitution in the
+				// executable position, the remaining segment starts at pr.
+				args = words
+			} else if !strings.HasPrefix(base, "$") || !slices.Contains(args, "pr") {
+				continue
+			}
 		}
 		if guardedGHText(ctx, cwd, repo, args) {
 			return true
@@ -198,12 +238,23 @@ func guardedGHText(ctx context.Context, cwd, repo string, args []string) bool {
 	call, _ := prtitle.ParseGH(args)
 	target, _ := call.Flag("repo")
 	for i := 0; i+1 < len(args); i++ {
-		if !slices.Contains(textWriteVerbs[args[i]], args[i+1]) {
+		verb := i + 1
+		for verb < len(args) {
+			flag := args[verb]
+			if flag == "-R" || flag == "--repo" {
+				verb += 2
+			} else if strings.HasPrefix(flag, "--repo=") || strings.HasPrefix(flag, "-R") {
+				verb++
+			} else {
+				break
+			}
+		}
+		if verb >= len(args) || !slices.Contains(textWriteVerbs[args[i]], args[verb]) {
 			continue
 		}
 		// A PR or issue URL can be the first positional target. Never treat
 		// a URL in a title or body as the repository selector.
-		pos := args[i+2:]
+		pos := args[verb+1:]
 		if args[i] == "pr" {
 			pos = call.Args
 		}
