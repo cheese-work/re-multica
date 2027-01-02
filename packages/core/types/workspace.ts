@@ -126,6 +126,8 @@ export interface User {
 }
 
 export interface MemberWithUser {
+  can_approve_workspace_config?: boolean;
+  can_edit_team_app_access?: boolean;
   id: string;
   workspace_id: string;
   user_id: string;

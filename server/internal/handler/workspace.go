@@ -763,6 +763,9 @@ func (h *Handler) ListMembers(w http.ResponseWriter, r *http.Request) {
 }
 
 type MemberWithUserResponse struct {
+	CanApproveWorkspaceConfig bool `json:"can_approve_workspace_config,omitempty"`
+	CanEditTeamAppAccess      bool `json:"can_edit_team_app_access,omitempty"`
+
 	ID          string  `json:"id"`
 	WorkspaceID string  `json:"workspace_id"`
 	UserID      string  `json:"user_id"`
@@ -828,6 +831,9 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	visible := capability.Resource{Visible: true}
+	canEditApps := hasRequester && middleware.IsPrimaryLoginSession(r.Context()) &&
+		capability.Can(requester.Role, capability.WorkspaceConfigApprove, visible)
 	resp := make([]MemberWithUserResponse, 0, len(members))
 	for _, m := range members {
 		guest := projectaccess.IsGuestRole(m.Role)
@@ -838,6 +844,8 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		item := MemberWithUserResponse{
+			CanApproveWorkspaceConfig: capability.Can(m.Role, capability.WorkspaceConfigApprove, visible),
+
 			ID:          uuidToString(m.ID),
 			WorkspaceID: uuidToString(m.WorkspaceID),
 			UserID:      uuidToString(m.UserID),
@@ -847,6 +855,9 @@ func (h *Handler) ListMembersWithUser(w http.ResponseWriter, r *http.Request) {
 			Email:       m.UserEmail,
 			AvatarURL:   h.resolveAvatarURLPtr(textToPtr(m.UserAvatarUrl)),
 		}
+		item.CanEditTeamAppAccess = canEditApps &&
+			!capability.Can(m.Role, capability.AppConnectionManage, visible) &&
+			capability.Can(m.Role, capability.AppConnectionManage, capability.Resource{Visible: true, TeamConnectionGranted: true})
 		if guest && !requesterIsGuest {
 			item.ProjectIDs = visibleProjectIDs(requesterHidden, guestProjects[m.UserID.Bytes])
 		}

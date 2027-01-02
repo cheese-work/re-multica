@@ -8,7 +8,7 @@ import { Button } from "@multica/ui/components/ui/button";
 import { Skeleton } from "@multica/ui/components/ui/skeleton";
 import { useAuthStore } from "@multica/core/auth";
 import { useWorkspaceId } from "@multica/core/hooks";
-import { useCurrentWorkspace } from "@multica/core/paths";
+import { useCurrentWorkspace, useWorkspacePaths } from "@multica/core/paths";
 import {
   appCatalogOptions,
   appsOverviewOptions,
@@ -35,8 +35,10 @@ import { useAppConnectReturn } from "../hooks/use-app-connect-return";
 import { groupAppsByCategory } from "../lib/categories";
 import { buildAppDirectory, matchesAppSearch, type DirectoryApp } from "../lib/directory";
 import { AccountsList, useAccountRows } from "./accounts-list";
-import { AppCardSkeleton } from "./app-card";
+import { AppCard, AppCardSkeleton } from "./app-card";
 import { DirectoryCard, SetUpCard, type DirectoryCardHandlers } from "./directory-card";
+
+import { GA4_NAME, GA4_SLUG } from "./ga4-setup";
 
 const TABS = ["in_use", "attention", "accounts", "all"] as const;
 type DirectoryTab = (typeof TABS)[number];
@@ -87,6 +89,7 @@ function AppsDirectory() {
   const { t } = useT("settings");
   const { t: tl } = useT("layout");
   const wsId = useWorkspaceId();
+  const paths = useWorkspacePaths();
   const workspaceName = useCurrentWorkspace()?.name ?? t(($) => $.page.workspace_fallback);
   const viewerId = useAuthStore((s) => s.user?.id ?? null);
   const overview = useQuery(appsOverviewOptions(wsId));
@@ -226,8 +229,10 @@ function AppsDirectory() {
     },
     { key: "accounts", tab: "accounts", category: null, label: t(($) => $.connected_apps.hub.tabs.accounts), icon: User, count: <PanelCount value={accountCount} /> },
   ];
+  const ga4Matches = GA4_NAME.toLowerCase().includes(needle);
+  const showGA4 = tab === "all" && !category && ga4Matches;
   const catalogViews: typeof views = [
-    { key: "all", tab: "all", category: null, label: t(($) => $.connected_apps.hub.tabs.all), icon: LayoutGrid, count: catalogCount(all.length) },
+    { key: "all", tab: "all", category: null, label: t(($) => $.connected_apps.hub.tabs.all), icon: LayoutGrid, count: catalogCount(all.length + Number(ga4Matches)) },
     { key: CURATED, tab: "all", category: CURATED, label: t(($) => $.connected_apps.hub.category_curated), icon: Star, count: catalogCount(curatedCount) },
   ];
   const categoryViews: typeof views = categories.groups.flatMap((group) => {
@@ -252,7 +257,7 @@ function AppsDirectory() {
     !loaded || tab === "accounts" ? null : tab === "all" && !catalogReady ? (
       catalogPending ? <Skeleton aria-hidden="true" className="h-3 w-6" /> : null
     ) : (
-      <span className="text-caption text-muted-foreground tabular-nums">{list.length}</span>
+      <span className="text-caption text-muted-foreground tabular-nums">{list.length + Number(showGA4)}</span>
     );
 
   const navRow = (view: (typeof views)[number]) => {
@@ -294,6 +299,7 @@ function AppsDirectory() {
         limit={limit}
         onShowMore={() => setPage({ key: pageKey, limit: limit + PAGE_SIZE })}
         emptyText={emptyText}
+        first={showGA4 ? <AppCard slug={GA4_SLUG} name={GA4_NAME} href={paths.appDetail(GA4_SLUG)} /> : undefined}
         render={(app) => (
           <DirectoryCard
             key={app.slug}
@@ -459,15 +465,18 @@ function AppGrid({
   limit,
   onShowMore,
   emptyText,
+  first,
   render,
 }: {
   apps: DirectoryApp[];
   limit: number;
   onShowMore: () => void;
   emptyText: string;
+  first?: ReactNode;
   render: (app: DirectoryApp) => ReactNode;
 }) {
-  if (apps.length === 0) {
+  const appLimit = limit - Number(!!first);
+  if (apps.length === 0 && !first) {
     return (
       <p className="rounded-lg border border-dashed px-4 py-6 text-center text-caption text-muted-foreground">
         {emptyText}
@@ -476,8 +485,8 @@ function AppGrid({
   }
   return (
     <>
-      <ul className={GRID_CLASS}>{apps.slice(0, limit).map(render)}</ul>
-      {apps.length > limit && <InfiniteScrollSentinel onVisible={onShowMore} loading={false} rootMargin="400px" />}
+      <ul className={GRID_CLASS}>{first}{apps.slice(0, appLimit).map(render)}</ul>
+      {apps.length > appLimit && <InfiniteScrollSentinel onVisible={onShowMore} loading={false} rootMargin="400px" />}
     </>
   );
 }

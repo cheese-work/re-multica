@@ -1180,6 +1180,7 @@ function secondFactorHeader(proof: TwoFactorVerification): Record<string, string
  */
 export type SecondFactorPrompt = <T>(
   attempt: (proof: TwoFactorVerification) => Promise<T>,
+  beginPasskey?: () => Promise<PasskeyCeremony>,
 ) => Promise<T>;
 
 // The body that authorizes adding a two-step verification method: the
@@ -7909,6 +7910,31 @@ export class ApiClient {
 
   // Connected Apps (MUL-8516). Workspace-scoped: team accounts belong to the
   // workspace, personal accounts to the caller.
+
+  async getTeamAppAccess(workspaceId: string, memberId: string) {
+    return z.object({ enabled: z.boolean() }).parse(await this.fetch(
+      `/api/apps/team/access/${encodeURIComponent(memberId)}`,
+      { headers: { "X-Workspace-ID": workspaceId } },
+    )).enabled;
+  }
+
+  async setTeamAppAccess(workspaceId: string, memberId: string, enabled: boolean) {
+    const prompt = this.secondFactorPrompt;
+    if (!prompt) throw new Error("Passkey prompt unavailable");
+    const put = (proof?: TwoFactorVerification) => this.fetch(
+      `/api/apps/team/access/${encodeURIComponent(memberId)}`,
+      { method: "PUT", headers: { "X-Workspace-ID": workspaceId }, body: JSON.stringify({ enabled, proof }) },
+    );
+    return prompt(async (proof) => z.object({ enabled: z.boolean() }).parse(await put(proof)).enabled,
+      async () => this.parsePasskeyCeremony(await put()));
+  }
+
+  async checkGA4Access(workspaceId: string, signal?: AbortSignal) {
+    return z.object({
+      partial: z.boolean().default(false),
+      properties: z.array(z.object({ property: z.string(), display_name: z.string() })),
+    }).parse(await this.fetch("/api/apps/team/ga4/access", { headers: { "X-Workspace-ID": workspaceId }, signal }));
+  }
 
   async getAppsOverview(): Promise<AppsOverview> {
     const raw = await this.fetch<unknown>(`/api/apps`);

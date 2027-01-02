@@ -1,5 +1,6 @@
 "use client";
 
+import { TeamAppAccessDialog } from "./team-app-access-dialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -265,6 +266,7 @@ function MemberRow({
   member,
   canManage,
   canManageOwners,
+  onTeamAppAccess,
   guestsEnabled,
   projectNames,
   ownerCount,
@@ -277,6 +279,7 @@ function MemberRow({
   member: MemberWithUser;
   canManage: boolean;
   canManageOwners: boolean;
+  onTeamAppAccess?: () => void;
   /** Whether a member can be turned into a guest. */
   guestsEnabled: boolean;
   /** A guest's projects, shown beside its name. */
@@ -396,6 +399,11 @@ function MemberRow({
               </>
             )}
             <DropdownMenuSeparator />
+            {onTeamAppAccess && (
+              <DropdownMenuItem className="min-h-11" onClick={onTeamAppAccess}>
+                {t(($) => $.ga4.team_access)}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem variant="destructive" onClick={onRemove}>
               <UserMinus className="h-3.5 w-3.5" />
               {t(($) => $.members.remove_action)}
@@ -619,6 +627,7 @@ export function MembersTab() {
   const workspace = useCurrentWorkspace();
   const qc = useQueryClient();
   const wsId = useWorkspaceId();
+  const [accessMemberId, setAccessMemberId] = useState<string | null>(null);
   const navigation = useOptionalNavigation();
   const memberListQuery = useQuery(memberListOptions(wsId));
   const invitationListQuery = useQuery(invitationListOptions(wsId));
@@ -772,6 +781,7 @@ export function MembersTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- consume the intent once the role is known
   }, [inviteRequest, heldInviteToken, currentMember?.role, workspace?.slug]);
   const isOwner = currentMember?.role === "owner";
+  const accessMember = memberListQuery.data?.find((m) => m.id === accessMemberId && m.can_edit_team_app_access === true);
   const ownerCount = members.filter((m) => m.role === "owner").length;
   // Only owners/admins may list share links; skip the request for plain
   // members (the server would 403) once the current member's role is known.
@@ -1727,6 +1737,7 @@ export function MembersTab() {
                         member={m}
                         canManage={canManageWorkspace}
                         canManageOwners={isOwner}
+                        onTeamAppAccess={m.can_edit_team_app_access === true ? () => setAccessMemberId(m.id) : undefined}
                         guestsEnabled={canAddGuests}
                         projectNames={(m.project_ids ?? []).flatMap((id) => projectTitles.get(id) ?? [])}
                         ownerCount={ownerCount}
@@ -2304,6 +2315,9 @@ export function MembersTab() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {accessMember && <TeamAppAccessDialog key={accessMember.id} wsId={wsId} member={accessMember}
+        close={() => setAccessMemberId(null)} />}
 
       <GuestProjectsDialog
         open={projectsDialog !== null}
