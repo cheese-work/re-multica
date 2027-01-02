@@ -43,6 +43,29 @@ class GraphifyIndexTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 index_commit(repo / ".git", "HEAD")
 
+    def test_missing_partial_clone_blob_cannot_fetch_from_origin(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / "origin"
+            repo.mkdir()
+            self.git(repo, "init", "-q")
+            self.git(repo, "config", "uploadpack.allowFilter", "true")
+            (repo / "orders.py").write_text("def checkout():\n    return 1\n")
+            self.git(repo, "add", ".")
+            self.commit(repo, "fixture")
+            sha = self.git(repo, "rev-parse", "HEAD")
+            subprocess.run(
+                ["git", "clone", "-q", "--bare", "--filter=blob:none", repo.as_uri(), root / "cache"],
+                check=True,
+            )
+            for _ in range(2):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    index_commit(root / "cache", sha)
+            # A caller that has separately hydrated the exact commit can retry.
+            self.git(root / "cache", "show", f"{sha}:orders.py")
+            result = index_commit(root / "cache", sha)
+            self.assertIn("orders.py", result["files"])
+
     @staticmethod
     def git(repo, *args):
         return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()

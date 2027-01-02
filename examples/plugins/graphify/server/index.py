@@ -1,6 +1,7 @@
 """Build a source-free index for one commit in a daemon-owned Git cache."""
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -19,9 +20,19 @@ MENTION_FIELDS = ("kind", "id", "path", "symbol", "key", "status", "linked_pr")
 
 
 def git(git_dir, *args, input=None):
+    # A blobless cache can fetch on cat-file, including on Git versions that
+    # do not recognize GIT_NO_LAZY_FETCH. Disable all Git transports here.
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ALLOW_PROTOCOL": "",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
     return subprocess.run(
         ["git", "--no-replace-objects", "--git-dir", git_dir, *args],
-        input=input, capture_output=True, check=True, timeout=120,
+        input=input, capture_output=True, check=True, timeout=120, env=env,
     ).stdout
 
 
