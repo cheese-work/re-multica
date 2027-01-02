@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, errorCode } from "@multica/core/api";
 import { useAuthStore } from "@multica/core/auth";
@@ -14,6 +14,7 @@ import { useLocale, useT } from "../i18n";
 import { GitHubMark } from "../settings/components/github-mark";
 
 type Props = { workspaceId: string; proposalId: string };
+type ApprovalData = Awaited<ReturnType<typeof api.configApproval>>;
 type Preview = Extract<Awaited<ReturnType<typeof api.configApproval>>, { operation: string }>;
 
 function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.profile.update.v1" }> }) {
@@ -169,7 +170,9 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   }
 
   if (query.isError && !isBrake) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
-  if (!data?.operation) return null;
+  if (!data) return null;
+  if (!data.operation) return <WaitingApproval data={data} workspaceId={workspaceId} proposalId={proposalId}
+    onConflict={() => void query.refetch()} />;
   const status = result?.status ?? data.status;
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !data.can_decide);
   const pending = status === "pending" && !stale;
@@ -230,5 +233,60 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       <Button type="button" className="min-h-11" disabled={!!step || approvalLocked} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>
       <Button type="button" className="min-h-11" variant="outline" disabled={!!step || checkingRoutes} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
     </div>}
+  </section>;
+}
+
+function WaitingApproval({ data, workspaceId, proposalId, onConflict }: Props & { data: ApprovalData; onConflict: () => void }) {
+  const { t } = useT("common");
+  const locale = useLocale();
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof api.remindConfigApproval>>>();
+  const busy = useRef(false);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (result) confirmation.current?.focus();
+  }, [result]);
+  if (data.status === "applied" || data.status === "declined" || data.status === "stale") return (
+    <p className="mt-3 rounded-lg border bg-card p-4" role="status">
+      {data.status === "stale" ? t(($) => $.config_approval.stale)
+        : data.status === "applied" ? t(($) => $.config_approval.verified) : t(($) => $.config_approval.declined)}
+    </p>
+  );
+  const waiting = data.waiting;
+  if (data.status !== "pending" || !waiting) return null;
+  const next = result?.next_at ?? waiting.next_at;
+  const cooldown = next && Date.parse(next) > Date.now() ? next : undefined;
+  async function remind() {
+    if (busy.current || cooldown) return;
+    busy.current = true;
+    setSending(true);
+    setFailed(false);
+    try {
+      setResult(await api.remindConfigApproval(workspaceId, proposalId));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) onConflict();
+      setFailed(true);
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }
+  return <section className="mt-3 space-y-2 rounded-lg border bg-card p-4 text-body">
+    <h3 className="font-semibold">{waiting.ask_in_issue
+      ? t(($) => $.config_approval.ask_shared_issue) : t(($) => $.config_approval.waiting_title)}</h3>
+    <p className="break-words">{t(($) => $.config_approval.waiting_owner, { name: waiting.owner_name })}</p>
+    {waiting.ask_in_issue && <p>{t(($) => $.config_approval.ask_shared_issue_hint)}</p>}
+    {waiting.can_remind && !cooldown && <Button type="button" className="min-h-11" variant="outline"
+      aria-disabled={sending} onClick={() => void remind()}>
+      {sending ? t(($) => $.config_approval.remind_sending) : failed ? t(($) => $.config_approval.remind_retry) : t(($) => $.config_approval.remind)}
+    </Button>}
+    <div aria-live="polite">
+      {failed && <p>{t(($) => $.config_approval.remind_failed)}</p>}
+      {cooldown && <p ref={confirmation} tabIndex={-1}>
+        {result?.sent ? t(($) => $.config_approval.remind_sent) : t(($) => $.config_approval.remind_already)}{" "}
+        {t(($) => $.config_approval.remind_next, { time: new Date(cooldown).toLocaleString(locale) })}
+      </p>}
+    </div>
   </section>;
 }
