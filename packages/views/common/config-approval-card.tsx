@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { diffArrays, diffWordsWithSpace, type Change } from "diff";
 import { api, ApiError, errorCode } from "@multica/core/api";
@@ -15,7 +15,14 @@ import { useLocale, useT } from "../i18n";
 import { GitHubMark } from "../settings/components/github-mark";
 
 type Props = { workspaceId: string; proposalId: string };
+type ApprovalData = Awaited<ReturnType<typeof api.configApproval>>;
 type Preview = Extract<Awaited<ReturnType<typeof api.configApproval>>, { operation: string }>;
+
+function visibleApprovalText(value: string) {
+  return value.replace(/[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/gu, (character) =>
+    character === "\n" ? character : `⟦U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}⟧`,
+  );
+}
 
 function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.profile.update.v1" }> }) {
   const { t } = useT("common");
@@ -24,16 +31,16 @@ function ProfilePreview({ data }: { data: Extract<Preview, { operation: "agent.p
       <section key={side} className="min-w-0 rounded-md border p-3">
         <h4 className="mb-2 font-semibold">{side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after)}</h4>
         <div className="text-caption font-medium">{t(($) => $.config_approval.description)}</div>
-        <p className="mt-1 break-words whitespace-pre-wrap">{data.changes[side].description || t(($) => $.config_approval.no_description)}</p>
+        <p className="mt-1 break-words whitespace-pre-wrap">{visibleApprovalText(data.changes[side].description) || t(($) => $.config_approval.no_description)}</p>
         <div className="mt-3 text-caption font-medium">{t(($) => $.config_approval.conversation_starters)}</div>
         {data.changes[side].conversation_starters.length ? <ol className="mt-1 list-decimal space-y-2 ps-5">
           {data.changes[side].conversation_starters.map(({ label, prompt }, index) => (
             <li key={index} className="break-words">
-              <span className="font-medium">{label}</span>
+              <span className="font-medium">{visibleApprovalText(label)}</span>
               {prompt.length > 240 ? <details>
                 <summary className="cursor-pointer text-muted-foreground">{t(($) => $.config_approval.show_prompt)}</summary>
-                <p className="whitespace-pre-wrap">{prompt}</p>
-              </details> : <p className="whitespace-pre-wrap">{prompt}</p>}
+                <p className="whitespace-pre-wrap">{visibleApprovalText(prompt)}</p>
+              </details> : <p className="whitespace-pre-wrap">{visibleApprovalText(prompt)}</p>}
             </li>
           ))}
         </ol> : <p>{t(($) => $.config_approval.no_starters)}</p>}
@@ -50,11 +57,11 @@ function RepositoryPreview({ data }: { data: Extract<Preview, { operation: "work
   const github = path && !/\/(?:\.{0,2})$/.test(path) ? `https://github.com/${path}` : null;
   return <div className="mt-3 space-y-2">
     {github ? <a href={github} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 underline">
-      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{repo.url}</span>
-    </a> : <p className="break-all">{repo.url}</p>}
-    {repo.description && <p className="break-words whitespace-pre-wrap">{repo.description}</p>}
+      <GitHubMark className="size-4 shrink-0" /> <span className="min-w-0 break-all">{visibleApprovalText(repo.url)}</span>
+    </a> : <p className="break-all">{visibleApprovalText(repo.url)}</p>}
+    {repo.description && <p className="break-words whitespace-pre-wrap">{visibleApprovalText(repo.description)}</p>}
     {!!repo.sparse_paths?.length && <ul className="list-disc break-all ps-5" aria-label={t(($) => $.config_approval.sparse_paths)}>
-      {repo.sparse_paths.map((path) => <li key={path}>{path}</li>)}
+      {repo.sparse_paths.map((path) => <li key={path}>{visibleApprovalText(path)}</li>)}
     </ul>}
   </div>;
 }
@@ -63,63 +70,92 @@ const MAX_CONTEXT_DIFF_LENGTH = 24_000;
 const MAX_CONTEXT_DIFF_EDITS = 256;
 
 const contextSentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+const contextHeading = /^ {0,3}#{1,6}[ \t]+\S/;
 
 function contextUnits(context: string) {
-  return context.split(/\r?\n/).flatMap((line) => {
-    if (line.length > MAX_CONTEXT_DIFF_LENGTH || /^\s*(?:[-+*•]|\d+[.)])\s/.test(line)) return [line.trimEnd()];
-    return Array.from(contextSentences.segment(line), ({ segment }) => segment.trim()).filter(Boolean);
+  return context.split(/(\r\n|\r|\n)/).flatMap((line) => {
+    if (line.length > MAX_CONTEXT_DIFF_LENGTH || contextHeading.test(line) || /^\s*(?:[-+*•]|\d+[.)])\s/.test(line)) return [line];
+    return Array.from(contextSentences.segment(line), ({ segment }) => segment);
   });
 }
 
-type ContextPreview = { before: Change[][]; after: Change[][] };
+function contextHeadings(units: string[]) {
+  let heading: string | undefined;
+  return units.map((unit) => {
+    if (contextHeading.test(unit)) heading = unit;
+    return heading;
+  });
+}
+
+type ContextRow = { heading?: string; parts: Change[] };
+type ContextPreview = { before: ContextRow[]; after: ContextRow[]; count: number };
 
 function previewContextChange(before: string, after: string | undefined): ContextPreview {
-  const preview: ContextPreview = { before: [], after: [] };
+  const preview: ContextPreview = { before: [], after: [], count: 0 };
   if (after === undefined || before === after) return preview;
 
   const oldUnits = contextUnits(before);
   const newUnits = contextUnits(after);
+  const oldHeadings = contextHeadings(oldUnits);
+  const newHeadings = contextHeadings(newUnits);
   const units = diffArrays(oldUnits, newUnits, { maxEditLength: MAX_CONTEXT_DIFF_EDITS });
-  if (units) {
-    let wordBudget = MAX_CONTEXT_DIFF_LENGTH;
-    for (const [index, unit] of units.entries()) {
-      if (!unit.added && !unit.removed) continue;
-      if (unit.added && units[index - 1]?.removed) continue;
+  let oldOffset = 0;
+  let newOffset = 0;
+  let wordBudget = MAX_CONTEXT_DIFF_LENGTH;
 
-      // Pair neighboring removal and insertion runs before comparing their words.
-      const following = units[index + 1];
-      const removed = unit.removed ? unit.value : [];
-      const added = unit.added ? unit.value : following?.added ? following.value : [];
-      for (let row = 0; row < Math.max(removed.length, added.length); row++) {
-        const previous = removed[row] ?? "";
-        const next = added[row] ?? "";
-        const length = previous.length + next.length;
-        const words = length <= wordBudget
-          ? diffWordsWithSpace(previous, next, { maxEditLength: MAX_CONTEXT_DIFF_EDITS })
-          : undefined;
-        if (length <= wordBudget) wordBudget -= length;
-        if (previous) preview.before.push(words?.filter((word) => !word.added) ?? [
-          { removed: true, added: false, count: 0, value: previous },
-        ]);
-        if (next) preview.after.push(words?.filter((word) => !word.removed) ?? [
-          { removed: false, added: true, count: 0, value: next },
-        ]);
-      }
+  function addChanges(removed: string[], added: string[]) {
+    for (let index = 0; index < Math.max(removed.length, added.length); index++) {
+      const previous = removed[index] ?? "";
+      const next = added[index] ?? "";
+      const length = previous.length + next.length;
+      const words = length <= wordBudget
+        ? diffWordsWithSpace(previous, next, { maxEditLength: MAX_CONTEXT_DIFF_EDITS })
+        : undefined;
+      if (length <= wordBudget) wordBudget -= length;
+      if (previous) preview.before.push({
+        heading: oldHeadings[oldOffset + index],
+        parts: words?.filter((word) => !word.added) ?? [{ removed: true, added: false, count: 0, value: previous }],
+      });
+      if (next) preview.after.push({
+        heading: newHeadings[newOffset + index],
+        parts: words?.filter((word) => !word.removed) ?? [{ removed: false, added: true, count: 0, value: next }],
+      });
+      preview.count++;
     }
-    return preview;
+    oldOffset += removed.length;
+    newOffset += added.length;
   }
 
-  // Keep the remaining change together when the sentence diff exceeds its edit budget.
-  const sharedLength = Math.min(oldUnits.length, newUnits.length);
-  let start = 0;
-  while (start < sharedLength && oldUnits[start] === newUnits[start]) start++;
-  let suffix = 0;
-  while (suffix < sharedLength - start && oldUnits.at(-1 - suffix) === newUnits.at(-1 - suffix)) suffix++;
-  const previous = oldUnits.slice(start, oldUnits.length - suffix).join("\n");
-  const next = newUnits.slice(start, newUnits.length - suffix).join("\n");
-  if (previous) preview.before.push([{ removed: true, added: false, count: 0, value: previous }]);
-  if (next) preview.after.push([{ removed: false, added: true, count: 0, value: next }]);
+  if (units) {
+    for (let index = 0; index < units.length; index++) {
+      const unit = units[index]!;
+      if (unit.removed) {
+        const following = units[index + 1];
+        addChanges(unit.value, following?.added ? following.value : []);
+        if (following?.added) index++;
+      } else if (unit.added) {
+        addChanges([], unit.value);
+      } else {
+        oldOffset += unit.value.length;
+        newOffset += unit.value.length;
+      }
+    }
+  } else {
+    // Keep all text in the changed block when the diff exceeds its edit budget.
+    const sharedLength = Math.min(oldUnits.length, newUnits.length);
+    while (oldOffset < sharedLength && oldUnits[oldOffset] === newUnits[oldOffset]) oldOffset++;
+    newOffset = oldOffset;
+    let suffix = 0;
+    while (suffix < sharedLength - oldOffset && oldUnits.at(-1 - suffix) === newUnits.at(-1 - suffix)) suffix++;
+    addChanges(oldUnits.slice(oldOffset, oldUnits.length - suffix), newUnits.slice(newOffset, newUnits.length - suffix));
+  }
   return preview;
+}
+
+function visibleContextText(value: string, changed: boolean) {
+  const text = visibleApprovalText(value);
+  if (!changed) return text;
+  return text.replaceAll("\n", "↵\n").replace(/^ +$|^ +(?=\S)/g, (spaces) => "·".repeat(spaces.length));
 }
 
 function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation: "workspace.settings.patch.v1" }> }) {
@@ -129,7 +165,12 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
   const newContext = after.context;
   const contextPreview = useMemo(() => previewContextChange(oldContext, newContext), [oldContext, newContext]);
   return <div className="mt-3">
-    {filing && <p>{t(($) => $.config_approval.filed_via, { channel: filing.channel, name: filing.name })}</p>}
+    {filing && <p>{t(($) => $.config_approval.filed_via, { channel: visibleApprovalText(filing.channel), name: visibleApprovalText(filing.name) })}</p>}
+    {data.reason && <div className="mt-2">
+      <div className="text-caption font-medium">{t(($) => $.config_approval.request_reason)}</div>
+      <p className="break-words whitespace-pre-wrap">{visibleApprovalText(data.reason)}</p>
+    </div>}
+    {newContext !== undefined && <p className="mt-2 font-medium">{t(($) => $.config_approval.context_change_count, { count: contextPreview.count })}</p>}
     <div className="mt-2 grid gap-3 @sm:grid-cols-2">
       {(["before", "after"] as const).map((side) => {
         const heading = side === "before" ? t(($) => $.config_approval.before) : t(($) => $.config_approval.after);
@@ -141,23 +182,46 @@ function WorkspaceSettingsPreview({ data }: { data: Extract<Preview, { operation
               <div className="text-caption font-medium">{field === "context" ? t(($) => $.config_approval.agent_context) : field}</div>
               {field === "context" ? (
                 <div role="region" aria-label={heading} tabIndex={0} className="max-h-48 space-y-1 overflow-auto">
-                  {contextPreview[side].length ? contextPreview[side].map((sentence, index) => (
-                    <p key={index} className="break-words whitespace-pre-wrap">
-                      {sentence.map(({ value, removed, added }, part) => removed
-                        ? <del key={part} className="rounded-sm bg-destructive/10 text-destructive">{value}</del>
+                  {contextPreview[side].length ? contextPreview[side].map(({ heading: sectionHeading, parts }, index, rows) => (
+                    <div key={index}>
+                      {sectionHeading && sectionHeading !== rows[index - 1]?.heading && <div className="break-words font-medium">{visibleApprovalText(sectionHeading)}</div>}
+                    <p className="break-words whitespace-pre-wrap">
+                      {parts.map(({ value, removed, added }, part) => removed
+                        ? <del key={part} className="rounded-sm bg-destructive/10 text-destructive">{visibleContextText(value, true)}</del>
                         : added
-                          ? <ins key={part} className="rounded-sm bg-success/12 text-success">{value}</ins>
-                          : <span key={part}>{value}</span>)}
+                          ? <ins key={part} className="rounded-sm bg-success/12 text-success">{visibleContextText(value, true)}</ins>
+                          : <span key={part}>{visibleContextText(value, false)}</span>)}
                     </p>
+                    </div>
                   )) : <p>—</p>}
                 </div>
-              ) : <p className="break-words whitespace-pre-wrap">{typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—"}</p>}
+              ) : <p className="break-words whitespace-pre-wrap">{visibleApprovalText(typeof value === "string" ? value || "—" : JSON.stringify(value) ?? "—")}</p>}
             </div>;
           })}
         </section>;
       })}
     </div>
   </div>;
+}
+
+function MachinePausePreview({ data }: { data: Extract<Preview, { operation: "machine.pause.update.v1" }> }) {
+  const { t } = useT("common");
+  const { changes, reason } = data;
+  return <dl className="mt-3 space-y-2 break-words">
+    <div>{changes.paused ? t(($) => $.config_approval.pause_effect) : t(($) => $.config_approval.resume_effect)}</div>
+    {changes.paused && <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.pause_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{visibleApprovalText(changes.pause_reason)}</dd>
+    </div>}
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.request_reason)}</dt>
+      <dd className="whitespace-pre-wrap">{visibleApprovalText(reason)}</dd>
+    </div>
+    <div>
+      <dt className="text-caption font-medium">{t(($) => $.config_approval.active_runs)}</dt>
+      <dd>{changes.active_runs}</dd>
+    </div>
+  </dl>;
 }
 
 type BrakePreview = Extract<Preview, { operation: "workspace.settings.patch.v1" }>;
@@ -182,7 +246,7 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
       const destination = provider === "claude" ? "codex" : "claude";
       return limit && <li key={provider} className="break-words">
         <strong>{brakeProviders[provider]}</strong>{": "}{limit.mode === "stop" ? t(($) => $.config_approval.provider_stop_new_runs) : limit.mode} · <time dateTime={limit.until}>{new Date(limit.until).toLocaleString(locale)}</time>
-        <p>{limit.reason}</p>
+        <p>{visibleApprovalText(limit.reason)}</p>
         {limit.mode !== "normal" && <p>{t(($) => $.config_approval.provider_route_destination, { provider: brakeProviders[destination] })}</p>}
       </li>;
     })}
@@ -192,6 +256,7 @@ function ProviderBrakePreview({ data }: { data: BrakePreview }) {
 const renderers = {
   "workspace.settings.patch.v1": (data) => data.operation === "workspace.settings.patch.v1" &&
     (isProviderBrake(data) ? <ProviderBrakePreview data={data} /> : <WorkspaceSettingsPreview data={data} />),
+  "machine.pause.update.v1": (data) => data.operation === "machine.pause.update.v1" && <MachinePausePreview data={data} />,
   "agent.profile.update.v1": (data) => data.operation === "agent.profile.update.v1" && <ProfilePreview data={data} />,
   "workspace.repo.add.v1": (data) => data.operation === "workspace.repo.add.v1" && <RepositoryPreview data={data} />,
 } satisfies Record<Preview["operation"], (data: Preview) => React.ReactNode>;
@@ -281,17 +346,32 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
   }
 
   if (query.isError && !isBrake) return <p role="status">{t(($) => $.config_approval.unavailable)}</p>;
-  if (!data?.operation) return null;
+  if (!data) return null;
+  if (!data.operation) return <WaitingApproval data={data} workspaceId={workspaceId} proposalId={proposalId}
+    onConflict={() => void query.refetch()} />;
   const status = result?.status ?? data.status;
   const stale = status === "expired" || status === "stale" || failure === "stale" || (status === "pending" && !canDecline);
   const pending = status === "pending" && !stale;
   const time = result?.applied_at ?? data.applied_at;
+  let title;
+  switch (data.operation) {
+    case "workspace.settings.patch.v1":
+      title = isBrake ? t(($) => $.config_approval.provider_limits) : t(($) => $.config_approval.workspace_settings);
+      break;
+    case "machine.pause.update.v1": {
+      const values = { machine: visibleApprovalText(data.changes.machine_name) };
+      title = data.changes.paused ? t(($) => $.config_approval.pause_machine, values) : t(($) => $.config_approval.resume_machine, values);
+      break;
+    }
+    case "workspace.repo.add.v1":
+      title = t(($) => $.config_approval.add_repo);
+      break;
+    case "agent.profile.update.v1":
+      title = t(($) => $.config_approval.update_profile, { agent: visibleApprovalText(data.target_name ?? "") || t(($) => $.config_approval.agent) });
+      break;
+  }
   return <section className="mt-3 @container rounded-lg border bg-card p-4 text-body">
-    <h3 className="font-semibold">{data.operation === "workspace.repo.add.v1"
-      ? t(($) => $.config_approval.add_repo)
-      : isBrake ? t(($) => $.config_approval.provider_limits)
-      : workspaceSettings ? t(($) => $.config_approval.workspace_settings)
-      : t(($) => $.config_approval.update_profile, { agent: data.target_name || t(($) => $.config_approval.agent) })}</h3>
+    <h3 className="break-words font-semibold">{title}</h3>
     {pending && renderers[data.operation](data)}
     {pending && impacts.length > 0 && <fieldset className="mt-3 space-y-2" disabled={!!step || checkingRoutes || routesLocked}>
       <legend className="font-semibold">{t(($) => $.config_approval.no_provider_route)}</legend>
@@ -333,6 +413,7 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {pending && !checkingRoutes && !routeCheckFailed && routesNeedCheck && <p>{t(($) => $.config_approval.provider_routes_changed)}</p>}
       {failure === "setup" && <p>{t(($) => $.config_approval.setup)}{" "}
         <a className="underline" href={`${settingsPath}?tab=profile&section=two-step-verification`}>{t(($) => $.config_approval.settings)}</a>.</p>}
+      {workspaceSettings?.another_pending && <p>{t(($) => $.config_approval.another_context_pending)}</p>}
       {pending && workspaceSettings?.waiting_for_review && <p>{t(($) => $.config_approval.waiting_for_review)}</p>}
       {pending && data.expires_at && <p>{t(($) => $.config_approval.expires, { time: new Date(data.expires_at).toLocaleString(locale) })}</p>}
     </div>
@@ -344,5 +425,60 @@ function Approval({ workspaceId, proposalId, userId }: Props & { userId: string 
       {canApprove && <Button type="button" className="min-h-11" disabled={!!step || approvalLocked} onClick={() => void decide("apply")}><KeyRound /> {t(($) => $.config_approval.approve)}</Button>}
       <Button type="button" className="min-h-11" variant="outline" disabled={!!step || checkingRoutes} onClick={() => void decide("decline")}>{t(($) => $.config_approval.decline)}</Button>
     </div>}
+  </section>;
+}
+
+function WaitingApproval({ data, workspaceId, proposalId, onConflict }: Props & { data: ApprovalData; onConflict: () => void }) {
+  const { t } = useT("common");
+  const locale = useLocale();
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof api.remindConfigApproval>>>();
+  const busy = useRef(false);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (result) confirmation.current?.focus();
+  }, [result]);
+  if (data.status === "applied" || data.status === "declined" || data.status === "stale") return (
+    <p className="mt-3 rounded-lg border bg-card p-4" role="status">
+      {data.status === "stale" ? t(($) => $.config_approval.stale)
+        : data.status === "applied" ? t(($) => $.config_approval.verified) : t(($) => $.config_approval.declined)}
+    </p>
+  );
+  const waiting = data.waiting;
+  if (data.status !== "pending" || !waiting) return null;
+  const next = result?.next_at ?? waiting.next_at;
+  const cooldown = next && Date.parse(next) > Date.now() ? next : undefined;
+  async function remind() {
+    if (busy.current || cooldown) return;
+    busy.current = true;
+    setSending(true);
+    setFailed(false);
+    try {
+      setResult(await api.remindConfigApproval(workspaceId, proposalId));
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) onConflict();
+      setFailed(true);
+    } finally {
+      busy.current = false;
+      setSending(false);
+    }
+  }
+  return <section className="mt-3 space-y-2 rounded-lg border bg-card p-4 text-body">
+    <h3 className="font-semibold">{waiting.ask_in_issue
+      ? t(($) => $.config_approval.ask_shared_issue) : t(($) => $.config_approval.waiting_title)}</h3>
+    <p className="break-words">{t(($) => $.config_approval.waiting_owner, { name: waiting.owner_name })}</p>
+    {waiting.ask_in_issue && <p>{t(($) => $.config_approval.ask_shared_issue_hint)}</p>}
+    {waiting.can_remind && !cooldown && <Button type="button" className="min-h-11" variant="outline"
+      aria-disabled={sending} onClick={() => void remind()}>
+      {sending ? t(($) => $.config_approval.remind_sending) : failed ? t(($) => $.config_approval.remind_retry) : t(($) => $.config_approval.remind)}
+    </Button>}
+    <div aria-live="polite">
+      {failed && <p>{t(($) => $.config_approval.remind_failed)}</p>}
+      {cooldown && <p ref={confirmation} tabIndex={-1}>
+        {result?.sent ? t(($) => $.config_approval.remind_sent) : t(($) => $.config_approval.remind_already)}{" "}
+        {t(($) => $.config_approval.remind_next, { time: new Date(cooldown).toLocaleString(locale) })}
+      </p>}
+    </div>
   </section>;
 }

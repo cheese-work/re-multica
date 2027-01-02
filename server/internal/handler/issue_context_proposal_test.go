@@ -78,13 +78,23 @@ func TestIssueContextProposalOwnerToken(t *testing.T) {
 			middleware.Principal{CredentialType: middleware.CredentialSessionBearer, UserID: user, Client: auth.SessionClientLogin}))
 	}
 	public := testutil.Call(t, testHandler.GetConfigApproval, request(member, http.MethodGet, "/")).Want(http.StatusOK).Map()
-	if _, exists := public["changes"]; exists {
+	if public["changes"] != nil || public["reason"] != nil || public["another_pending"] != nil {
 		t.Fatal("non-owner received a proposal diff")
 	}
 	preview := testutil.Call(t, testHandler.GetConfigApproval, request(owner, http.MethodGet, "/")).Want(http.StatusOK).Map()
-	if preview["can_decide"] != false || preview["can_decline"] != true || preview["waiting_for_review"] != true {
+	if preview["can_decide"] != false || preview["can_decline"] != true || preview["waiting_for_review"] != true ||
+		preview["reason"] != "Add context" || preview["another_pending"] != true {
 		t.Fatalf("unexpected waiting card: %v", preview)
 	}
+	dbfx.Exec(t, "UPDATE agent_config_proposal SET status = 'applied' WHERE id = $1", created["id"])
+	if latest := testutil.Call(t, testHandler.GetConfigApproval, request(owner, http.MethodGet, "/")).Want(http.StatusOK).Map(); latest["another_pending"] != false {
+		t.Fatalf("an applied sibling should not count as pending: %v", latest)
+	}
+	id = created["id"].(string)
+	if applied := testutil.Call(t, testHandler.GetConfigApproval, request(owner, http.MethodGet, "/")).Want(http.StatusOK).Map(); applied["another_pending"] != true {
+		t.Fatalf("the applied card should disclose the pending sibling: %v", applied)
+	}
+	id = mcp["id"].(string)
 	filing := preview["changes"].(map[string]any)["filing"].(map[string]any)
 	if filing["channel"] != "MCP OAuth" || filing["name"] != "Local MCP" {
 		t.Fatalf("unexpected attribution: %v", filing)

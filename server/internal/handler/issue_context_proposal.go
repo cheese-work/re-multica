@@ -2,6 +2,7 @@ package handler
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/auth"
 	"github.com/multica-ai/multica/server/internal/capability"
 	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
 )
 
 type settingsFiling struct {
@@ -161,4 +163,19 @@ RETURNING id::text, status`, ws.ID, issue.ID, key, digest, preview, reason,
 	}
 	link := fmt.Sprintf("/%s/issues/%s#config-approval-%s", url.PathEscape(ws.Slug), url.PathEscape(issueRef), id)
 	writeJSON(w, code, map[string]string{"id": id, "status": status, "url": link})
+}
+
+func (h *Handler) hasOtherPendingIssueContext(ctx context.Context, p db.AgentConfigProposal, generation string) (bool, error) {
+	workspace, err := h.Queries.GetWorkspace(ctx, p.WorkspaceID)
+	if err != nil {
+		return false, err
+	}
+	var exists bool
+	err = h.DB.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM agent_config_proposal
+		WHERE workspace_id = $1 AND source_kind = 'issue' AND source_id = $2 AND id <> $3
+		  AND operation = $4 AND changes->'after' ? 'context' AND status = 'pending'
+		  AND approval_generation = $5 AND before_hash = $6 AND expires_at > clock_timestamp()
+	)`, p.WorkspaceID, p.SourceID, p.ID, workspaceSettingsOperation, generation, workspaceConfigRevision(workspace)).Scan(&exists)
+	return exists, err
 }

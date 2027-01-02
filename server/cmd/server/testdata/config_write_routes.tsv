@@ -419,6 +419,7 @@ http	POST	/api/workspaces/{id}/config-proposals	non-config	CreateWorkspaceConfig
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/apply	non-config	ApplyConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/decline	non-config	DeclineWorkspaceConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/passkey-begin	non-config	BeginConfigApproval
+http	POST	/api/workspaces/{id}/confirmations/{proposalId}/remind	non-config	RemindConfigApproval
 http	POST	/api/workspaces/{id}/confirmations/{proposalId}/resend	non-config	ResendAgentSecretApproval
 http	POST	/api/workspaces/{id}/delivery/reconcile	gated	ReconcileDelivery
 http	POST	/api/workspaces/{id}/dingtalk/install/byo	gated	RegisterDingTalkBYO
@@ -427,6 +428,7 @@ http	POST	/api/workspaces/{id}/github/installations	gated	BindGitHubInstallation
 http	POST	/api/workspaces/{id}/issues/{issueRef}/context-proposals	non-config	CreateIssueContextProposal
 http	POST	/api/workspaces/{id}/lark/install/begin	gated	BeginLarkInstall
 http	POST	/api/workspaces/{id}/leave	gated	LeaveWorkspace
+http	POST	/api/workspaces/{id}/machine-pause-proposals	non-config	CreateMachinePauseProposal
 http	POST	/api/workspaces/{id}/mcp-servers	gated	CreateWorkspaceMcpServer
 http	POST	/api/workspaces/{id}/members	gated	CreateInvitation
 http	POST	/api/workspaces/{id}/model-connection/test	gated	TestModelConnection

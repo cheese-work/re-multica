@@ -47,7 +47,7 @@ func (h *Handler) DeclineWorkspaceConfigApproval(w http.ResponseWriter, r *http.
 	const missing = "workspace proposal not found"
 	proposal, err := q.GetConfigApproval(ctx, db.GetConfigApprovalParams{WorkspaceID: member.WorkspaceID, ID: id})
 	if isNotFound(err) || (err == nil && proposal.Operation.String != workspaceRepoAddOperation &&
-		proposal.Operation.String != workspaceSettingsOperation && proposal.Operation.String != agentProfileOperation) {
+		proposal.Operation.String != machinePauseOperation && proposal.Operation.String != workspaceSettingsOperation && proposal.Operation.String != agentProfileOperation) {
 		writeError(w, http.StatusNotFound, missing)
 		return
 	}

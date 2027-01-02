@@ -6716,6 +6716,7 @@ export const WorkspaceListItemSchema = z.object({
     create_token: z.boolean().optional().catch(undefined),
     import_hosted_skill: z.boolean().optional().catch(undefined),
     approve_config: z.boolean().optional().catch(undefined),
+    view_config_approvals: z.boolean().optional().catch(undefined),
   }).optional().catch(undefined),
 }).loose();
 

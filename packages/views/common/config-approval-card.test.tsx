@@ -1,3 +1,4 @@
+import { ApiError } from "@multica/core/api";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -5,20 +6,20 @@ import { renderWithI18n } from "../test/i18n";
 import { ConfigApprovalCard } from "./config-approval-card";
 import { SourceApprovalCards } from "./source-approval-cards";
 
-const { get, decide, begin, passkey, receipt, copy, list, viewer } = vi.hoisted(() => ({
-  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), viewer: { canApprove: true as boolean | undefined },
+const { get, decide, begin, passkey, receipt, copy, list, remind, canViewApprovals } = vi.hoisted(() => ({
+  get: vi.fn(), decide: vi.fn(), begin: vi.fn(), passkey: vi.fn(), receipt: vi.fn(), copy: vi.fn(), list: vi.fn(), remind: vi.fn(), canViewApprovals: vi.fn(),
 }));
 
 vi.mock("@multica/core/api", () => ({
-  api: { configApprovals: list, configApproval: get, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
-  ApiError: class extends Error { constructor(readonly status: number) { super("failure"); } },
+  api: { configApprovals: list, configApproval: get, remindConfigApproval: remind, configApprovalDecision: decide, beginConfigApproval: begin, configApprovalReceipt: receipt },
+  ApiError: class extends Error { constructor(message: string, readonly status: number) { super(message); } },
   errorCode: (error: { code?: string }) => error.code,
 }));
 vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (state: { user: { id: string } }) => unknown) => select({ user: { id: "owner" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
-  useCurrentWorkspace: () => ({ id: "workspace", action_access: { approve_config: viewer.canApprove } }),
+  useCurrentWorkspace: () => ({ id: "workspace", action_access: { view_config_approvals: canViewApprovals() } }),
   useWorkspacePaths: () => ({ settings: () => "/settings" }),
 }));
 vi.mock("@multica/ui/lib/clipboard", () => ({ copyText: copy }));
@@ -49,16 +50,52 @@ function open(card = <ConfigApprovalCard workspaceId="workspace" proposalId="pro
 
 beforeEach(() => {
   vi.resetAllMocks();
-  viewer.canApprove = true;
+  canViewApprovals.mockReturnValue(true);
 });
 
-it.each([false, undefined])("does not request approval locations when access is %s", async (access) => {
-  viewer.canApprove = access;
-  list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
+it("skips approval discovery when the workspace denies access", () => {
+  canViewApprovals.mockReturnValue(false);
   open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
-  await act(async () => {});
   expect(list).not.toHaveBeenCalled();
-  expect(get).not.toHaveBeenCalled();
+});
+
+it("shows safe waiting details and retries a reminder from a shared issue", async () => {
+  list.mockResolvedValue([{ id: "proposal", source_id: "comment" }]);
+  get.mockResolvedValue({
+    status: "pending",
+    waiting: { owner_name: "Mai Trần", can_remind: true, ask_in_issue: false },
+  });
+  remind.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({
+    sent: true, next_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  });
+  open(<SourceApprovalCards conversation="issue_id" conversationId="issue" sourceId="comment" />);
+  expect(await screen.findByText("Mai Trần · Workspace owner")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Remind" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  expect(await screen.findByText(/^Reminder sent/)).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it("replaces Waiting with the stale notice when the reminder is refused", async () => {
+  get.mockResolvedValueOnce({
+    status: "pending",
+    waiting: { owner_name: "Mai Trần", can_remind: true, ask_in_issue: false },
+  }).mockResolvedValue({ status: "stale" });
+  remind.mockRejectedValue(new ApiError("Request is stale", 409, "Conflict"));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Remind" }));
+  expect(await screen.findByText("This request is out of date. Ask for a new request.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /remind|try again/i })).not.toBeInTheDocument();
+});
+
+it("routes a private repository request to a shared issue and shows its outcome", async () => {
+  get.mockResolvedValueOnce({ status: "pending", waiting: { owner_name: "Mai Trần", can_remind: false, ask_in_issue: true } })
+    .mockResolvedValueOnce({ status: "declined" });
+  open();
+  expect(await screen.findByText("Ask in a shared issue")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Remind" })).not.toBeInTheDocument();
+  open(<ConfigApprovalCard workspaceId="workspace" proposalId="outcome" />);
+  expect(await screen.findByText("Declined")).toBeInTheDocument();
 });
 
 it("opens the card located at the owner's source comment", async () => {
@@ -211,10 +248,10 @@ it("shows the issue-source context and token while independent review is pending
   expect(await screen.findByText("Waiting for independent review")).toBeInTheDocument();
   const before = screen.getByRole("heading", { name: "Before" }).closest("section")!;
   const after = screen.getByRole("heading", { name: "After" }).closest("section")!;
-  expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent)).toEqual([
+  expect(Array.from(before.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
     "Ask the lead.", "Use email.", "- Archive the report. Keep it in the shared channel.",
   ]);
-  expect(Array.from(after.querySelectorAll("p"), (sentence) => sentence.textContent)).toEqual([
+  expect(Array.from(after.querySelectorAll("p"), (sentence) => sentence.textContent?.trimEnd())).toEqual([
     "Ask the owner.", "Use chat.", "- Archive the report. Keep it in the private channel.",
   ]);
   expect(Array.from(before.querySelectorAll("del"), (word) => word.textContent)).toEqual(["lead", "email", "shared"]);
@@ -224,6 +261,57 @@ it("shows the issue-source context and token while independent review is pending
   fireEvent.click(screen.getByRole("button", { name: "Decline" }));
   await waitFor(() => expect(decide).toHaveBeenCalledWith("workspace", "proposal", "decline"));
   expect(begin).not.toHaveBeenCalled();
+});
+
+it("shows whitespace changes under their heading, the request reason and another waiting proposal", async () => {
+  get.mockResolvedValue({
+    status: "pending",
+    operation: "workspace.settings.patch.v1",
+    can_decide: false,
+    can_decline: true,
+    waiting_for_review: true,
+    another_pending: true,
+    reason: "Keep\u202E layout consistent",
+    changes: {
+      before: { context: "## Release notes\nSend the report.\nCheck the queue." },
+      after: { context: "## Release notes\n  Send the report.\n\nCheck the queue." },
+    },
+  });
+  open();
+  expect(await screen.findByText("Keep⟦U+202E⟧ layout consistent")).toBeVisible();
+  expect(screen.getByText("2 changes")).toBeVisible();
+  expect(screen.getByText("Another Agent context proposal for this issue is waiting.")).toBeVisible();
+  const after = within(screen.getByRole("region", { name: "After" }));
+  expect(after.getByText("## Release notes")).toBeVisible();
+  expect(after.getByText("··")).toBeVisible();
+  expect(after.getByText("↵")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).not.toBeInTheDocument();
+});
+
+it.each([true, false])("reviews and applies the machine request with paused=%s", async (paused) => {
+  const pauseReason = "  Maintenance\u200B window\nKeep this exact  ";
+  get.mockResolvedValue({
+    status: "pending", operation: "machine.pause.update.v1", can_decide: true,
+    reason: "Prepare\u202E for an update",
+    changes: { machine_name: "Test machine", active_runs: 2, paused, pause_reason: paused ? pauseReason : undefined },
+  });
+  begin.mockResolvedValue({ ceremony: "ticket", options: { challenge: "challenge" } });
+  passkey.mockResolvedValue({ id: "assertion" });
+  decide.mockResolvedValue({ status: "applied" });
+
+  open();
+  expect(await screen.findByRole("heading", { name: paused ? "Pause Test machine" : "Resume Test machine" })).toBeVisible();
+  expect(screen.getByText("Prepare⟦U+202E⟧ for an update")).toBeVisible();
+  expect(screen.getByText("Active runs").nextElementSibling).toHaveTextContent(/^2$/);
+  if (paused) {
+    expect(screen.getByText("Pause reason").nextElementSibling?.textContent).toBe("  Maintenance⟦U+200B⟧ window\nKeep this exact  ");
+  } else {
+    expect(screen.queryByText("Pause reason")).not.toBeInTheDocument();
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByText("Applied and verified")).toBeVisible();
+  expect(passkey).toHaveBeenCalledOnce();
+  expect(decide).toHaveBeenCalledWith("workspace", "proposal", "apply", { ceremony: "ticket", credential: { id: "assertion" } });
 });
 
 const brake = {

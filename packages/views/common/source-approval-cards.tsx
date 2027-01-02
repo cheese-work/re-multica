@@ -14,7 +14,9 @@ type Props = {
 
 export function SourceApprovalCards(props: Props) {
   const workspace = useCurrentWorkspace();
-  return workspace?.action_access?.approve_config ? <WorkspaceApprovalCards {...props} workspaceId={workspace.id} /> : null;
+  return workspace?.action_access?.view_config_approvals
+    ? <WorkspaceApprovalCards {...props} workspaceId={workspace.id} />
+    : null;
 }
 
 function WorkspaceApprovalCards({ conversation, conversationId, sourceId, className, workspaceId }: Props & { workspaceId: string }) {

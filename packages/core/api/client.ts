@@ -1249,7 +1249,16 @@ async function answerOrTimeout(request: Promise<Response>): Promise<Response> {
   }
 }
 
-const configApprovalStatus = z.object({ status: z.string() });
+const configApprovalStatus = z.object({
+  status: z.string(),
+  waiting: z.object({
+    owner_name: z.string(),
+    can_remind: z.boolean(),
+    ask_in_issue: z.boolean(),
+    next_at: z.string().optional(),
+  }).optional(),
+});
+const configApprovalReminder = z.object({ sent: z.boolean(), next_at: z.string() });
 const profileStarter = z.object({ label: z.string(), prompt: z.string() });
 const configApprovalProfile = z.object({ description: z.string(), conversation_starters: z.array(profileStarter) });
 const configApprovalOwnerFields = configApprovalStatus.extend({
@@ -1272,6 +1281,8 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
     operation: z.literal("workspace.settings.patch.v1"),
     can_decline: z.boolean().optional(),
     waiting_for_review: z.boolean().optional(),
+    another_pending: z.boolean().optional().catch(undefined),
+    reason: z.string().optional().catch(undefined),
     provider_brake_impacts: z.array(z.object({
       agent_id: z.uuid(), name: z.string(), provider: z.enum(["claude", "codex"]), autopilots: z.array(z.string()), private_autopilots: z.number().int().nonnegative(),
     })).optional(),
@@ -1290,6 +1301,17 @@ const configApprovalOwner = z.discriminatedUnion("operation", [
     changes: z.tuple([z.object({
       url: z.string(), description: z.string().optional(), sparse_paths: z.array(z.string()).optional(),
     })]),
+  }),
+  configApprovalOwnerFields.extend({
+    operation: z.literal("machine.pause.update.v1"),
+    reason: z.string(),
+    changes: z.object({
+      machine_name: z.string(),
+      active_runs: z.number().int().nonnegative(),
+    }).and(z.discriminatedUnion("paused", [
+      z.object({ paused: z.literal(true), pause_reason: z.string().min(1) }),
+      z.object({ paused: z.literal(false) }),
+    ])),
   }),
 ]);
 const configApprovalResult = z.object({ status: z.enum(["applied", "declined"]), applied_at: z.string().optional() });
@@ -2427,6 +2449,10 @@ export class ApiClient {
     const raw = await this.fetch<unknown>(configApprovalPath(workspaceId, proposalId));
     const owner = configApprovalOwner.safeParse(raw);
     return owner.success ? owner.data : { ...configApprovalStatus.parse(raw), operation: undefined };
+  }
+
+  async remindConfigApproval(workspaceId: string, proposalId: string) {
+    return configApprovalReminder.parse(await this.fetch(`${configApprovalPath(workspaceId, proposalId)}/remind`, { method: "POST" }));
   }
 
   async beginConfigApproval(workspaceId: string, proposalId: string) {
