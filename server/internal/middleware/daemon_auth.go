@@ -91,6 +91,12 @@ func WithDaemonTokenHash(ctx context.Context, tokenHash string) context.Context 
 	return context.WithValue(ctx, ctxKeyDaemonTokenHash, tokenHash)
 }
 
+// WithDaemonPrincipal marks authenticated daemon requests, including WebSocket RPC.
+func WithDaemonPrincipal(ctx context.Context, principal Principal) context.Context {
+	principal.DaemonRequest = true
+	return WithPrincipal(ctx, principal)
+}
+
 func WithDaemonContext(ctx context.Context, workspaceID, daemonID string) context.Context {
 	ctx = context.WithValue(ctx, ctxKeyDaemonWorkspaceID, workspaceID)
 	ctx = context.WithValue(ctx, ctxKeyDaemonID, daemonID)
@@ -176,7 +182,7 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 					ctx = context.WithValue(ctx, ctxKeyDaemonAuthPath, DaemonAuthPathDaemonToken)
 					ctx = context.WithValue(ctx, ctxKeyDaemonTokenHash, hash)
 					ctx = WithDaemonTokenOwnerID(ctx, id.OwnerID)
-					ctx = WithPrincipal(ctx, daemonTokenPrincipal(id))
+					ctx = WithDaemonPrincipal(ctx, daemonTokenPrincipal(id))
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -200,6 +206,9 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 					}
 					ctx := WithDaemonContext(r.Context(), uuidToString(dt.WorkspaceID), dt.DaemonID)
 					ctx = WithDaemonTokenOwnerID(WithDaemonTokenHash(ctx, hash), owner)
+					ctx = WithDaemonPrincipal(ctx, Principal{
+						CredentialType: CredentialDaemonToken, CredentialRef: dt.DaemonID, DaemonID: dt.DaemonID,
+					})
 					scope := &db.LockPilotAccessParams{RuntimeID: dt.PilotRuntimeID, Generation: dt.PilotGeneration, TokenHash: hash}
 					pilot[0].ServeHTTP(w, r.WithContext(WithPilot(ctx, scope)))
 					return
@@ -248,7 +257,7 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				ctx = context.WithValue(ctx, ctxKeyDaemonAuthPath, DaemonAuthPathDaemonToken)
 				ctx = context.WithValue(ctx, ctxKeyDaemonTokenHash, hash)
 				ctx = WithDaemonTokenOwnerID(ctx, identity.OwnerID)
-				ctx = WithPrincipal(ctx, daemonTokenPrincipal(identity))
+				ctx = WithDaemonPrincipal(ctx, daemonTokenPrincipal(identity))
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -269,12 +278,14 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 					ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
 					patAuth := PATAuth{
 						UserID:      entry.UserID,
+						TokenID:     entry.TokenID,
+						TokenName:   entry.TokenName,
 						TokenPrefix: entry.TokenPrefix,
 						Scopes:      entry.Scopes,
 						WorkspaceID: entry.WorkspaceID,
 					}
 					ctx = WithPersonalAccessToken(ctx, patAuth)
-					ctx = WithPrincipal(ctx, patPrincipal(patAuth))
+					ctx = WithDaemonPrincipal(ctx, patPrincipal(patAuth))
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -304,6 +315,8 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				}
 				entry := auth.CachedPAT{
 					UserID:      userID,
+					TokenID:     uuidToString(pat.ID),
+					TokenName:   pat.Name,
 					TokenPrefix: pat.TokenPrefix,
 					Scopes:      pat.Scopes,
 					WorkspaceID: wsID,
@@ -327,12 +340,14 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 				ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathPAT)
 				patAuth := PATAuth{
 					UserID:      userID,
+					TokenID:     uuidToString(pat.ID),
+					TokenName:   pat.Name,
 					TokenPrefix: pat.TokenPrefix,
 					Scopes:      pat.Scopes,
 					WorkspaceID: wsID,
 				}
 				ctx = WithPersonalAccessToken(ctx, patAuth)
-				ctx = WithPrincipal(ctx, patPrincipal(patAuth))
+				ctx = WithDaemonPrincipal(ctx, patPrincipal(patAuth))
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
@@ -366,7 +381,7 @@ func DaemonAuth(queries *db.Queries, patCache *auth.PATCache, daemonCache *auth.
 			}
 			r.Header.Set("X-User-ID", sub)
 			ctx := context.WithValue(r.Context(), ctxKeyDaemonAuthPath, DaemonAuthPathJWT)
-			ctx = WithPrincipal(ctx, sessionPrincipal(claims, false))
+			ctx = WithDaemonPrincipal(ctx, sessionPrincipal(claims, false))
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}

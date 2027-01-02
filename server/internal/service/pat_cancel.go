@@ -28,7 +28,7 @@ func withCancellationChat(ctx context.Context, chatID pgtype.UUID) context.Conte
 // that changes run state. The database uses the binding for every update path.
 func SetPATCancellationCaller(ctx context.Context, qtx *db.Queries, chatID pgtype.UUID) error {
 	principal, _ := middleware.PrincipalFromContext(ctx)
-	if principal.CredentialType != middleware.CredentialPAT {
+	if principal.DaemonRequest || principal.CredentialType != middleware.CredentialPAT {
 		return nil
 	}
 	pat, _ := middleware.PersonalAccessTokenFromContext(ctx)

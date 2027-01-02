@@ -81,7 +81,10 @@ func (h *Handler) DaemonRPCHandler(ctx context.Context, identity daemonws.Client
 // newDaemonRPCRequest builds the in-process request an RPC runs as: the WS
 // connection's identity, in the form the HTTP auth middleware leaves it.
 func newDaemonRPCRequest(ctx context.Context, identity daemonws.ClientIdentity, path string, body json.RawMessage) (*http.Request, error) {
-	reqCtx := ctx
+	principal, _ := middleware.PrincipalFromContext(ctx)
+	principal.DaemonID = identity.DaemonID
+	principal.UserID = identity.UserID
+	reqCtx := middleware.WithDaemonPrincipal(ctx, principal)
 	// A daemon-token connection is workspace-scoped: pin the daemon context so
 	// the reused handler's daemon_id + workspace checks behave exactly like the
 	// HTTP path. A PAT/cloud connection (no daemon id) authorizes per-workspace

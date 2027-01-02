@@ -1,12 +1,16 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/go-redis/redismock/v9"
 	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/multica-ai/multica/server/internal/auth"
 
 	"github.com/multica-ai/multica/server/internal/middleware"
 	"github.com/multica-ai/multica/server/internal/service"
@@ -433,4 +437,87 @@ func TestPATWorkflowRemapCancellationRefusesWholeWrite(t *testing.T) {
 	testutil.Call(t, testHandler.SetProjectWorkflow, request()).Want(http.StatusOK)
 	wantRunStatus(t, "browser workflow remap", run, "cancelled")
 	assertPATCancellationCount(t, token, 3)
+}
+
+func TestPATDaemonCleanupAndCLIStopShareCache(t *testing.T) {
+	rawToken := "mul_" + newCancelTestPAT(t)
+	hash := auth.HashToken(rawToken)
+	token := dbfx.Insert(t, "personal_access_token", testutil.Cols{
+		"user_id": testUserID, "name": "shared daemon and CLI", "token_hash": hash,
+		"token_prefix": "mul_test", "scopes": []string{auth.PATScopeFull},
+	})
+	redisClient, cacheMock := redismock.NewClientMock()
+	t.Cleanup(func() { _ = redisClient.Close() })
+	cache := auth.NewPATCache(redisClient)
+	cacheKey := "mul:auth:pat:v4:" + hash
+	cacheValue, err := json.Marshal(auth.CachedPAT{
+		UserID: testUserID, TokenID: token, TokenName: "shared daemon and CLI",
+		TokenPrefix: "mul_test", Scopes: []string{auth.PATScopeFull},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheMock.ExpectGet(cacheKey).RedisNil()
+	cacheMock.ExpectSetNX(cacheKey, string(cacheValue), auth.AuthCacheTTL).SetVal(true)
+
+	runtimeID := dbfx.Runtime(t, "daemon PAT runtime")
+	agentID := dbfx.Agent(t, "daemon PAT agent", runtimeID)
+	chatID := createHandlerTestChatSession(t, agentID)
+	for _, id := range []string{"", chatID} {
+		cols := testutil.Cols{"runtime_id": runtimeID}
+		if id != "" {
+			cols["chat_session_id"] = id
+		}
+		run := dbfx.Task(t, agentID, cols)
+		task, err := testHandler.Queries.GetAgentTask(t.Context(), parseUUID(run))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := newRequest(http.MethodPost, "/api/daemon/tasks/claim", nil)
+		req.Header.Set("Authorization", "Bearer "+rawToken)
+		endpoint := middleware.DaemonAuth(testHandler.Queries, cache, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			failure := testHandler.rejectClaimOnWorkspaceMismatch(r.Context(), &task, "", runtimeID, testWorkspaceID, false)
+			w.WriteHeader(failure.status)
+		}))
+		testutil.Call(t, endpoint.ServeHTTP, req).Want(http.StatusInternalServerError)
+		wantRunStatus(t, "daemon cleanup", run, "cancelled")
+		if dbfx.Count(t, `SELECT count(*) FROM agent_task_queue WHERE id=$1 AND cancelled_by_type='system' AND cancelled_by_id IS NULL`, run) != 1 {
+			t.Fatal("daemon cleanup must be recorded as system")
+		}
+		cacheMock.ExpectGet(cacheKey).SetVal(string(cacheValue))
+	}
+	assertPATCancellationCount(t, token, 0)
+
+	run := createAutopilotRunOnlyTask(t, agentID)
+	req := cancelTaskByUserRequest(t, testUserID, run)
+	req.Header.Set("Authorization", "Bearer "+rawToken)
+	endpoint := middleware.Auth(testHandler.Queries, cache, nil)(http.HandlerFunc(testHandler.CancelTaskByUser))
+	testutil.Call(t, endpoint.ServeHTTP, req).Want(http.StatusOK)
+	wantRunStatus(t, "CLI stop", run, "cancelled")
+	assertPATCancellationCount(t, token, 1)
+	if err := cacheMock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPATRuntimeProfileDeleteRefusesImplicitChat(t *testing.T) {
+	ctx := t.Context()
+	profile := insertRuntimeProfileFixture(t, ctx, "PAT profile", "codex", "pat-profile")
+	runtimeID := insertProfileRuntimeFixture(t, ctx, profile, "PAT profile runtime", "codex")
+	agentID := createCascadeFixtureAgent(t, ctx, runtimeID, "PAT profile agent")
+	dbfx.Exec(t, `UPDATE agent SET archived_at=now() WHERE id=$1`, agentID)
+	chatID := createHandlerTestChatSession(t, agentID)
+	run := dbfx.Task(t, agentID, testutil.Cols{"runtime_id": runtimeID, "chat_session_id": chatID})
+	req := withURLParams(newRequest(http.MethodDelete, "/runtime-profiles/"+profile, nil), "id", testWorkspaceID, "profileId", profile)
+	token := newCancelTestPAT(t)
+	var response struct{ Code string }
+	testutil.Call(t, testHandler.DeleteRuntimeProfile, cancelWithPAT(req, token)).Want(http.StatusForbidden).JSON(&response)
+	if response.Code != "pat_cancel_chat_session_required" ||
+		dbfx.Count(t, `SELECT count(*) FROM runtime_profile WHERE id=$1`, profile) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM agent_runtime WHERE id=$1`, runtimeID) != 1 ||
+		dbfx.Count(t, `SELECT count(*) FROM agent WHERE id=$1 AND runtime_id=$2`, agentID, runtimeID) != 1 {
+		t.Fatalf("profile refusal changed state or returned the wrong code: %q", response.Code)
+	}
+	wantRunStatus(t, "profile chat run", run, "queued")
+	assertPATCancellationCount(t, token, 0)
 }
