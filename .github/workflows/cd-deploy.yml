@@ -60,6 +60,21 @@ env:
   SCHEDULE: ${{ vars.CD_SCHEDULE }}
 
 jobs:
+  explain-gate:
+    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_run') && github.ref == 'refs/heads/main' && (vars.CD_SCHEDULE != 'on' || vars.CD_DEPLOY_REPOSITORY != github.repository) }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 2
+    steps:
+      - name: Explain why automatic deploy was skipped
+        shell: bash
+        env:
+          REPOSITORY_MATCHES: ${{ vars.CD_DEPLOY_REPOSITORY == github.repository }}
+        run: |
+          printf -v message 'Automatic deploy skipped (CD_SCHEDULE=%q, CD_DEPLOY_REPOSITORY matches: %s)' "$SCHEDULE" "$REPOSITORY_MATCHES"
+          printf '::warning::%s\n' "${message//%/%25}"
+          printf '%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+
   authorize:
     if: ${{ vars.CD_DEPLOY_REPOSITORY != '' && vars.CD_DEPLOY_REPOSITORY == github.repository && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.CD_SCHEDULE == 'on') }}
     runs-on: ubuntu-24.04
