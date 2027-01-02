@@ -185,7 +185,6 @@ func checkManagedGH(args []string, getenv func(string) string) error {
 // runGHRelayHelper is the warm gh relay (`multica __multica-gh-relay <gh>
 // args...`) with the agent PR rules checked before the token is read.
 func runGHRelayHelper(args []string, stderr io.Writer) int {
-
 	if len(args) > 1 {
 		if err := checkManagedGH(args[1:], os.Getenv); err != nil {
 			fmt.Fprintln(stderr, err)

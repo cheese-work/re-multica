@@ -48,17 +48,22 @@ func TestManagedDraftReservation(t *testing.T) {
 	body := filepath.Join(dir, "body")
 	fake := filepath.Join(dir, "gh")
 	writeGHFixture(t, fake, `#!/bin/sh
+body_file=
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--body-file" ]; then
-    cat "$2" >> "$DRAFT_TEST_BODY"
-    exit 0
+    body_file=$2
+    shift
   fi
   shift
 done
+if [ -n "$body_file" ]; then
+  cat "$body_file" >> "$DRAFT_TEST_BODY"
+fi
 `)
 	t.Setenv("DRAFT_TEST_BODY", body)
 	t.Setenv("MULTICA_REAL_GH_PATH", fake)
 	t.Setenv("MULTICA_GH_GUARD_DIR", "")
+	t.Setenv("MULTICA_ISSUE_IDENTIFIER", "")
 	t.Setenv("MULTICA_DAEMON_PORT", strings.TrimPrefix(server.URL, "http://127.0.0.1:"))
 	t.Setenv("MULTICA_TOKEN", "synthetic")
 	t.Setenv(agent.ManagedGHProxyEnv, "1")

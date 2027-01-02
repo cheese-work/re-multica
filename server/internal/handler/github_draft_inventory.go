@@ -178,6 +178,21 @@ func (h *Handler) reserveManagedDraft(w http.ResponseWriter, r *http.Request, ws
 		}
 		return
 	}
+	current, allowed := h.managedRepoTokenTask(r, uuidToString(ws.ID), uuidToString(task.ID))
+	currentWS, err := h.Queries.GetWorkspace(ctx, ws.ID)
+	now, scoped := h.managedRepoTokenScope(ctx, currentWS, current)
+	owner, name, _ := strings.Cut(repo, "/")
+	if !allowed || err != nil || !scoped || now.project != project || githubReadGrantPolicy(currentWS.Settings).Enabled ||
+		!githubFeaturesEnabled(currentWS) || workspaceAgentGitIdentityMode(currentWS.Settings) != AgentGitIdentityModeBot ||
+		!managedRepoTokenAllows(now.repos, owner, name) || !managedRepoTokenAllows(parseWorkspaceRepos(currentWS.Repos), owner, name) {
+		if reservation.Reservation != uuid.Nil {
+			releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = store.ReleaseRejected(releaseCtx, scope, reservation.Reservation)
+		}
+		writeError(w, http.StatusForbidden, "run scope changed during draft reservation")
+		return
+	}
 	result.ExistingPR = reservation.ExistingPR
 	if reservation.Reservation != uuid.Nil {
 		result.ID = reservation.Reservation.String()
