@@ -352,3 +352,79 @@ func TestGCWarnsOnMajorityProofFailure(t *testing.T) {
 		t.Fatalf("missing warning and reason: %s", got)
 	}
 }
+
+// The published-history proof reads only the fetched origin snapshot.
+func TestGCProvesPublishedHistoryFromOriginSnapshot(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leaves a commit in the HEAD reflog and on another local branch.
+	localCommit := func(t *testing.T, checkout string) string {
+		runGitForGC(t, checkout, "commit", "--allow-empty", "-m", "local")
+		oid := runGitForGC(t, checkout, "rev-parse", "HEAD")
+		runGitForGC(t, checkout, "branch", "keep")
+		runGitForGC(t, checkout, "reset", "--hard", "origin/main")
+		return oid
+	}
+	cases := []struct {
+		name   string
+		linked bool
+		setup  func(t *testing.T, checkout string)
+		want   checkoutGitState
+	}{
+		{"partial clone with published commits", false, func(*testing.T, string) {}, checkoutStateUnchanged},
+		{"partial clone with local commit", false, func(t *testing.T, checkout string) { localCommit(t, checkout) }, checkoutStateUnpushed},
+		{"linked worktree with published commits", true, func(*testing.T, string) {}, checkoutStateUnchanged},
+		{"linked worktree with local commit on another branch", true, func(t *testing.T, checkout string) { localCommit(t, checkout) }, checkoutStateUnpushed},
+		{"linked worktree with an additional object directory", true, func(t *testing.T, checkout string) {
+			oid := localCommit(t, checkout)
+			objects := filepath.Join(runGitForGC(t, checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"), "objects")
+			extra := t.TempDir()
+			if err := os.Mkdir(filepath.Join(extra, oid[:2]), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(filepath.Join(objects, oid[:2], oid[2:]), filepath.Join(extra, oid[:2], oid[2:])); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(objects, "info", "alternates"), []byte(extra+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			runGitForGC(t, checkout, "cat-file", "-e", oid)
+		}, checkoutStateUnpushed},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			seed, root := createGCGitRepo(t), t.TempDir()
+			origin := filepath.Join(root, "origin.git")
+			runGitForGC(t, "", "clone", "--bare", seed, origin)
+			runGitForGC(t, origin, "config", "uploadpack.allowFilter", "true")
+			server := httptest.NewServer(&cgi.Handler{Path: git, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}})
+			t.Cleanup(server.Close)
+			url, checkout := server.URL+"/origin.git", filepath.Join(t.TempDir(), "repo")
+			if tc.linked {
+				shared := filepath.Join(t.TempDir(), "shared.git")
+				cloneGCBareRepo(t, url, shared)
+				runGitForGC(t, shared, "worktree", "add", "-B", "main", checkout, "origin/main")
+			} else {
+				runGitForGC(t, "", "clone", "--filter=blob:none", url, checkout)
+			}
+			tc.setup(t, checkout)
+			runGitForGC(t, seed, "commit", "--allow-empty", "-m", "origin moved")
+			runGitForGC(t, seed, "push", origin, "main")
+
+			pass := newGCOriginPass(nil)
+			defer pass.close()
+			ctx := context.WithValue(t.Context(), gcOriginPassKey{}, pass)
+			if got := verifyCheckoutGitState(ctx, checkout, checkout); got != tc.want {
+				t.Errorf("state = %v, want %v", got, tc.want)
+			}
+			for _, snapshot := range pass.origins {
+				if !snapshot.fetched {
+					t.Error("history was not checked against the fetched snapshot")
+				}
+			}
+		})
+	}
+}
