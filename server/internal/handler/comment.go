@@ -2427,8 +2427,8 @@ func (h *Handler) CreateComment(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if h.refuseOwnerQuestionReplay(w, r, issue, req.Question, questionJSON) ||
-		h.replayIdempotentComment(w, r, idem) || h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
+	if h.replayIdempotentComment(w, r, idem) || h.refuseOwnerQuestionReplay(w, r, issue, req.Question, questionJSON) ||
+		h.refuseIncompleteQuestion(w, r, issue, authorID, req.Question, attachmentIDs) {
 		return
 	}
 

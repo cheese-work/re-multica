@@ -8,7 +8,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -107,33 +110,79 @@ func (h *Handler) ownerDecisionCandidates(r *http.Request, issue db.Issue, rawQu
 	return rows
 }
 
-// Refuse only a replay of the complete card. The pilot's candidate list can
-// include other unscoped decisions, so candidates alone cannot block a card.
+var (
+	ownerQuestionSHA = regexp.MustCompile(`(?i)\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b`)
+	ownerQuestionPR  = regexp.MustCompile(`(?i)\b(?:https?://github\.com/[\w.-]+/[\w.-]+/pull/|[\w.-]+/[\w.-]+#|PR[ \t]+\\?#)[1-9][0-9]*\b`)
+)
+
+func ownerQuestionReferences(question agentquestion.Payload) []string {
+	text := question.Text
+	for _, q := range question.Questions {
+		text += "\n" + q.Title
+	}
+	refs := ownerQuestionSHA.FindAllString(text, -1)
+	for _, pr := range ownerQuestionPR.FindAllString(text, -1) {
+		pr = strings.ToLower(pr)
+		if repo, number, ok := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(pr, "https://"), "http://"), "/pull/"); ok {
+			pr = strings.TrimPrefix(repo, "github.com/") + "#" + number
+		} else if !strings.Contains(pr, "/") {
+			_, number, _ := strings.Cut(pr, "#")
+			pr = "pr#" + number
+		}
+		refs = append(refs, pr)
+	}
+	for i := range refs {
+		refs[i] = strings.ToLower(refs[i])
+	}
+	slices.Sort(refs)
+	return slices.Compact(refs)
+}
+
+// Match revision-specific cards by their decision fields and references. Without
+// a reference, require the original payload to avoid conflating unrelated asks.
 func (h *Handler) refuseOwnerQuestionReplay(w http.ResponseWriter, r *http.Request, issue db.Issue, question *agentquestion.Payload, raw []byte) bool {
 	if question == nil || !ownerDecisionGate(*question) || question.UIComparison != nil {
 		return false
 	}
-	answer, err := h.Queries.FindOwnerQuestionReplay(r.Context(), db.FindOwnerQuestionReplayParams{
-		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, QuestionPayload: raw,
+	refs := ownerQuestionReferences(*question)
+	_, identity := ownerDecisionIdentity(*question)
+	candidates, err := h.Queries.ListOwnerQuestionReplayCandidates(r.Context(), db.ListOwnerQuestionReplayCandidatesParams{
+		WorkspaceID: issue.WorkspaceID, IssueID: issue.ID, QuestionPayload: raw, MatchReferences: len(refs) != 0,
 	})
-	var author db.Member
 	if err == nil {
-		author, err = h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
-			WorkspaceID: issue.WorkspaceID, UserID: answer.AuthorID,
-		})
+		for _, candidate := range candidates {
+			if len(refs) != 0 {
+				var original agentquestion.Payload
+				if json.Unmarshal(candidate.Question, &original) != nil {
+					continue
+				}
+				_, originalIdentity := ownerDecisionIdentity(original)
+				if originalIdentity != identity || !slices.Equal(refs, ownerQuestionReferences(original)) {
+					continue
+				}
+			}
+			if !candidate.CanBlock {
+				return false
+			}
+			var author db.Member
+			author, err = h.Queries.GetMemberByUserAndWorkspace(r.Context(), db.GetMemberByUserAndWorkspaceParams{
+				WorkspaceID: issue.WorkspaceID, UserID: candidate.AuthorID,
+			})
+			if err != nil {
+				break
+			}
+			if !capability.Can(author.Role, capability.OwnerQuestionReplay, capability.Resource{Visible: true}) {
+				return false
+			}
+			writeError(w, http.StatusUnprocessableEntity, "The workspace owner asked you to stop repeating this card. See the recorded answer on this issue at #comment-"+uuidToString(candidate.AnswerID))
+			return true
+		}
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	if err == nil || errors.Is(err, pgx.ErrNoRows) {
 		return false
 	}
-	if err != nil {
-		slog.Warn("owner question replay lookup failed", append(logger.RequestAttrs(r), "error", err)...)
-		writeError(w, http.StatusServiceUnavailable, "Unable to check for a prior owner decision. Retry the question.")
-		return true
-	}
-	if !capability.Can(author.Role, capability.OwnerQuestionReplay, capability.Resource{Visible: true}) {
-		return false
-	}
-	writeError(w, http.StatusUnprocessableEntity, "The workspace owner asked you to stop repeating this card. See the recorded answer on this issue at #comment-"+uuidToString(answer.ID))
+	slog.Warn("owner question replay lookup failed", append(logger.RequestAttrs(r), "error", err)...)
+	writeError(w, http.StatusServiceUnavailable, "Unable to check for a prior owner decision. Retry the question.")
 	return true
 }
 

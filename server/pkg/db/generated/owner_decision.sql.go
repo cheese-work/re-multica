@@ -46,51 +46,6 @@ func (q *Queries) CreateOwnerDecision(ctx context.Context, arg CreateOwnerDecisi
 	return err
 }
 
-const findOwnerQuestionReplay = `-- name: FindOwnerQuestionReplay :one
-WITH latest AS (
-    SELECT card.id, card.question_answer_comment_id, card.deleted_at
-    FROM comment card
-    WHERE card.workspace_id = $1 AND card.issue_id = $2
-      AND card.question_answered_at IS NOT NULL
-      AND (card.question - 'prior_status' - 'released_status' - 'review_candidate') =
-          ($3::jsonb - 'prior_status' - 'released_status' - 'review_candidate')
-    ORDER BY card.question_answered_at DESC, card.id DESC
-    LIMIT 1
-)
-SELECT answer.id, answer.author_id
-FROM latest
-JOIN comment answer ON answer.id = latest.question_answer_comment_id AND answer.parent_id = latest.id
-    AND answer.workspace_id = $1 AND answer.issue_id = $2
-LEFT JOIN owner_decision decision ON decision.workspace_id = answer.workspace_id AND decision.answer_id = answer.id
-LEFT JOIN confirmed_answer confirmed ON confirmed.workspace_id = answer.workspace_id AND confirmed.source_comment_id = answer.id
-WHERE latest.deleted_at IS NULL AND answer.deleted_at IS NULL
-  AND answer.author_type = 'member' AND answer.actor_source = 'session'
-  AND answer.question_answer->'answers'->0 IS NOT NULL
-  AND lower(btrim(answer.question_answer->>'note')) IN ('shiftleft: đừng hỏi lại', 'đừng hỏi lại', 'do not ask again')
-  AND decision.revoked_at IS NULL AND (decision.expires_at IS NULL OR decision.expires_at > now())
-  AND confirmed.revoked_at IS NULL
-`
-
-type FindOwnerQuestionReplayParams struct {
-	WorkspaceID     pgtype.UUID `json:"workspace_id"`
-	IssueID         pgtype.UUID `json:"issue_id"`
-	QuestionPayload []byte      `json:"question_payload"`
-}
-
-type FindOwnerQuestionReplayRow struct {
-	ID       pgtype.UUID `json:"id"`
-	AuthorID pgtype.UUID `json:"author_id"`
-}
-
-// Exact replay on the original issue, including the scope stated in the card
-// text. Select the latest answered card before checking whether it can block.
-func (q *Queries) FindOwnerQuestionReplay(ctx context.Context, arg FindOwnerQuestionReplayParams) (FindOwnerQuestionReplayRow, error) {
-	row := q.db.QueryRow(ctx, findOwnerQuestionReplay, arg.WorkspaceID, arg.IssueID, arg.QuestionPayload)
-	var i FindOwnerQuestionReplayRow
-	err := row.Scan(&i.ID, &i.AuthorID)
-	return i, err
-}
-
 const listOwnerDecisionCandidates = `-- name: ListOwnerDecisionCandidates :many
 WITH newest AS (
     SELECT DISTINCT ON (d.question_identity) d.workspace_id, d.answer_id, d.issue_id, d.owner_id, d.gate, d.scope, d.question_identity, d.created_at, d.expires_at, d.revoked_at, d.project_id
@@ -150,6 +105,79 @@ func (q *Queries) ListOwnerDecisionCandidates(ctx context.Context, arg ListOwner
 	for rows.Next() {
 		var i ListOwnerDecisionCandidatesRow
 		if err := rows.Scan(&i.AnswerID, &i.CandidateCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwnerQuestionReplayCandidates = `-- name: ListOwnerQuestionReplayCandidates :many
+SELECT card.question, COALESCE(
+    card.deleted_at IS NULL AND answer.id IS NOT NULL AND answer.deleted_at IS NULL
+    AND answer.author_type = 'member' AND answer.actor_source = 'session'
+    AND answer.question_answer->'answers'->0 IS NOT NULL
+    AND lower(btrim(answer.question_answer->>'note')) IN ('shiftleft: đừng hỏi lại', 'đừng hỏi lại', 'do not ask again')
+    AND decision.revoked_at IS NULL AND (decision.expires_at IS NULL OR decision.expires_at > now())
+    AND confirmed.revoked_at IS NULL, false
+)::boolean AS can_block, answer.id AS answer_id, answer.author_id
+FROM comment card
+LEFT JOIN comment answer ON answer.id = card.question_answer_comment_id AND answer.parent_id = card.id
+    AND answer.workspace_id = card.workspace_id AND answer.issue_id = card.issue_id
+LEFT JOIN owner_decision decision ON decision.workspace_id = answer.workspace_id AND decision.answer_id = answer.id
+LEFT JOIN confirmed_answer confirmed ON confirmed.workspace_id = answer.workspace_id AND confirmed.source_comment_id = answer.id
+WHERE card.workspace_id = $1 AND card.issue_id = $2
+  AND card.question_answered_at IS NOT NULL
+  AND CASE WHEN $3::boolean THEN
+      card.question->>'gate' = $4::jsonb->>'gate'
+      AND (card.question->>'decision_kind') IS NOT DISTINCT FROM ($4::jsonb->>'decision_kind')
+      AND (card.question->'scope') IS NOT DISTINCT FROM ($4::jsonb->'scope')
+      AND card.question->'ui_comparison' IS NULL
+  ELSE (card.question - 'prior_status' - 'released_status' - 'review_candidate') =
+      ($4::jsonb - 'prior_status' - 'released_status' - 'review_candidate')
+  END
+ORDER BY card.question_answered_at DESC, card.id DESC
+`
+
+type ListOwnerQuestionReplayCandidatesParams struct {
+	WorkspaceID     pgtype.UUID `json:"workspace_id"`
+	IssueID         pgtype.UUID `json:"issue_id"`
+	MatchReferences bool        `json:"match_references"`
+	QuestionPayload []byte      `json:"question_payload"`
+}
+
+type ListOwnerQuestionReplayCandidatesRow struct {
+	Question []byte      `json:"question"`
+	CanBlock bool        `json:"can_block"`
+	AnswerID pgtype.UUID `json:"answer_id"`
+	AuthorID pgtype.UUID `json:"author_id"`
+}
+
+// Preserve newest-first ordering even for an answer that can no longer block.
+// The handler selects the first matching decision before checking eligibility.
+func (q *Queries) ListOwnerQuestionReplayCandidates(ctx context.Context, arg ListOwnerQuestionReplayCandidatesParams) ([]ListOwnerQuestionReplayCandidatesRow, error) {
+	rows, err := q.db.Query(ctx, listOwnerQuestionReplayCandidates,
+		arg.WorkspaceID,
+		arg.IssueID,
+		arg.MatchReferences,
+		arg.QuestionPayload,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOwnerQuestionReplayCandidatesRow{}
+	for rows.Next() {
+		var i ListOwnerQuestionReplayCandidatesRow
+		if err := rows.Scan(
+			&i.Question,
+			&i.CanBlock,
+			&i.AnswerID,
+			&i.AuthorID,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
