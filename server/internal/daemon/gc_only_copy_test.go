@@ -1,13 +1,20 @@
 package daemon
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"io"
+	"log/slog"
+	"math/rand"
 	"net/http"
+	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +70,8 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 		{"origin-offline", ":", false},
 		{"origin-advanced", ":", true},
 		{"unpushed", branch, false},
+		{"local-tag-on-published-commit", "git tag keep HEAD", false},
+		{"moved-tracking-ref", "git update-ref refs/remotes/origin/other HEAD", false},
 		{"stash", "echo work >>README.md && git stash -q", false},
 		{"light-tag", branch + " && git tag keep && git switch -q main && git branch -qD work", false},
 		{"annotated-tag", branch + " && git -c tag.gpgsign=false tag -am keep keep && git switch -q main && git branch -qD work && git reflog expire --expire=now HEAD", false},
@@ -164,5 +173,176 @@ func TestGCKeepsOnlyCopy(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type gcOriginResponseMeter struct {
+	http.ResponseWriter
+	bytes *atomic.Int64
+}
+
+func (w gcOriginResponseMeter) Write(body []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(body)
+	w.bytes.Add(int64(n))
+	return n, err
+}
+
+func TestGCBloblessCheckoutMovedOrigin(t *testing.T) {
+	t.Run("filtered", func(t *testing.T) { testGCBloblessCheckoutPass(t, true) })
+	t.Run("shared-fetch", func(t *testing.T) { testGCBloblessCheckoutPass(t, false) })
+}
+
+func testGCBloblessCheckoutPass(t *testing.T, requireFilter bool) {
+	seed := createGCGitRepo(t)
+	root := t.TempDir()
+	origin := filepath.Join(root, "origin.git")
+	// This blob exists in checkout history but is absent from its object store.
+	historicalBlob := runGitForGC(t, seed, "rev-parse", "HEAD:README.md")
+	if err := os.WriteFile(filepath.Join(seed, "README.md"), []byte("current contents\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, seed, "commit", "-am", "replace historical blob")
+	runGitForGC(t, "", "clone", "--bare", seed, origin)
+	runGitForGC(t, origin, "config", "uploadpack.allowFilter", "true")
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proving atomic.Bool
+	var downloads, transferred atomic.Int64
+	backend := &cgi.Handler{Path: git, Args: []string{"http-backend"}, Env: []string{"GIT_PROJECT_ROOT=" + root, "GIT_HTTP_EXPORT_ALL=1"}}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/origin.git/") {
+			http.NotFound(w, r)
+			return
+		}
+		if proving.Load() {
+			if r.Method == http.MethodPost {
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, "read request", http.StatusInternalServerError)
+					return
+				}
+				r.Body = io.NopCloser(strings.NewReader(string(body)))
+				if strings.Contains(string(body), "want ") {
+					downloads.Add(1)
+					if requireFilter && !strings.Contains(string(body), "filter tree:0") {
+						http.Error(w, "proof must request commits only", http.StatusBadRequest)
+						return
+					}
+				}
+			}
+			w = gcOriginResponseMeter{ResponseWriter: w, bytes: &transferred}
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	d := newGCTestDaemon(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"issues":[{"id":"issue1","found":true,"status":"in_progress","category":"started","updated_at":%q}]}`, time.Now().UTC().Format(time.RFC3339))
+	}))
+	d.cfg.GCTTL = 24 * time.Hour
+	d.cfg.GCUnchangedCheckoutTTL = 24 * time.Hour
+	task := createTaskDir(t, d.cfg.WorkspacesRoot, "ws1", "task1", &execenv.GCMeta{
+		Kind: execenv.GCKindIssue, IssueID: "issue1", WorkspaceID: "ws1", TaskID: "task1", CompletedAt: time.Now().Add(-25 * time.Hour),
+	})
+	checkouts := []string{filepath.Join(task, "workdir", "repo1"), filepath.Join(task, "workdir", "repo2")}
+	for _, checkout := range checkouts {
+		runGitForGC(t, "", "clone", "--filter=blob:none", server.URL+"/origin.git", checkout)
+		if got := runGitForGC(t, checkout, "config", "remote.origin.partialclonefilter"); got != "blob:none" {
+			t.Fatalf("filter = %q", got)
+		}
+		if got := runGitForGC(t, checkout, "rev-list", "--objects", "--all", "--missing=print"); !strings.Contains(got, "?"+historicalBlob) {
+			t.Fatalf("historical blob %s is present in the checkout", historicalBlob)
+		}
+	}
+	payload := make([]byte, 256<<10)
+	_, _ = rand.New(rand.NewSource(1)).Read(payload)
+	if err := os.WriteFile(filepath.Join(seed, "new.bin"), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runGitForGC(t, seed, "add", "new.bin")
+	runGitForGC(t, seed, "commit", "-m", "origin moved")
+	runGitForGC(t, seed, "push", origin, "main")
+	proving.Store(true)
+	start := time.Now()
+	report := d.RunManualGC(t.Context(), ManualGCOptions{DryRun: true, HasMaxBytes: true, MaxBytes: 0})
+	t.Logf("proof pass %.3f seconds, %d HTTP response bytes, %d fetches", time.Since(start).Seconds(), transferred.Load(), downloads.Load())
+	for _, checkout := range checkouts {
+		planned := false
+		for _, item := range report.Items {
+			planned = planned || item.Path == checkout && item.Action == "remove_checkout"
+		}
+		if !planned {
+			t.Errorf("blobless checkout with moved origin was retained: %s", checkout)
+		}
+	}
+	if got := downloads.Load(); got != 1 {
+		t.Errorf("downloads = %d, want 1", got)
+	}
+}
+
+func TestGCInheritedRefsRequireMatchingAttachedCache(t *testing.T) {
+	seed := createGCGitRepo(t)
+	runGitForGC(t, seed, "switch", "-c", "old")
+	runGitForGC(t, seed, "commit", "--allow-empty", "-m", "retired history")
+	runGitForGC(t, seed, "tag", "old")
+	runGitForGC(t, seed, "switch", "main")
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	runGitForGC(t, "", "clone", "--bare", seed, origin)
+	url := serveGCOrigin(t, origin)
+	d := newGCTestDaemon(t, http.NewServeMux())
+	const ws = "ws1"
+	d.workspaces[ws] = &workspaceState{workspaceID: ws, allowedRepoURLs: map[string]struct{}{url: {}}}
+	cache := d.repoCache.BarePath(ws, url)
+	if err := os.MkdirAll(filepath.Dir(cache), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cloneGCBareRepo(t, origin, cache)
+	checkout := filepath.Join(d.cfg.WorkspacesRoot, ws, "task1", "workdir", "repo")
+	runGitForGC(t, "", "clone", origin, checkout)
+	runGitForGC(t, checkout, "remote", "set-url", "origin", url)
+	runGitForGC(t, checkout, "config", "multica.checkout-mode", "isolated")
+	runGitForGC(t, origin, "update-ref", "-d", "refs/heads/old")
+	runGitForGC(t, origin, "update-ref", "-d", "refs/tags/old")
+	runGitForGC(t, origin, "update-server-info")
+	pass := newGCOriginPass(d)
+	defer pass.close()
+	ctx := context.WithValue(t.Context(), gcOriginPassKey{}, pass)
+	verify := func() checkoutGitState { return verifyCheckoutGitState(ctx, checkout, checkout) }
+	if got := verify(); !got.isCleanAndPushed() {
+		t.Fatalf("matching inherited refs: %v", got)
+	}
+	old := runGitForGC(t, checkout, "rev-parse", "refs/tags/old")
+	runGitForGC(t, checkout, "update-ref", "refs/remotes/origin/old", "HEAD")
+	if got := verify(); got != checkoutStateUnpushed {
+		t.Fatalf("moved tracking ref: %v", got)
+	}
+	runGitForGC(t, checkout, "update-ref", "refs/remotes/origin/old", "refs/tags/old")
+	runGitForGC(t, checkout, "tag", "-f", "old", "HEAD")
+	if got := verify(); got != checkoutStateUnpushed {
+		t.Fatalf("moved tag: %v", got)
+	}
+	runGitForGC(t, checkout, "tag", "-f", "old", old)
+	d.workspaces[ws].allowedRepoURLs = nil
+	if got := verify(); got.isCleanAndPushed() {
+		t.Fatalf("detached cache protected expired ref: %v", got)
+	}
+}
+
+func TestGCWarnsOnMajorityProofFailure(t *testing.T) {
+	var log bytes.Buffer
+	pass := newGCOriginPass(&Daemon{logger: slog.New(slog.NewTextHandler(&log, nil))})
+	pass.record("safe", checkoutStateUnchanged, "")
+	pass.record("first", checkoutStateUnknown, "origin fetch failed")
+	pass.warn()
+	if log.Len() != 0 {
+		t.Fatalf("half failed: %s", log.String())
+	}
+	pass.record("second", checkoutStateUnknown, "origin fetch failed")
+	pass.warn()
+	if got := log.String(); !strings.Contains(got, "proof failed for most checkouts") ||
+		!strings.Contains(got, "failed=2") || !strings.Contains(got, "origin fetch failed") {
+		t.Fatalf("missing warning and reason: %s", got)
 	}
 }
