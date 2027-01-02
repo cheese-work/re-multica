@@ -132,6 +132,17 @@
     "error_unknown": "出了点问题。请重试；若问题持续，请联系工作区管理员。"
   },
   "config_approval": {
+    "waiting_title": "等待批准",
+    "waiting_owner": "{{name}} · 工作区所有者",
+    "ask_shared_issue": "在共享任务中请求",
+    "ask_shared_issue_hint": "请在工作区所有者可以打开的任务中创建新请求。",
+    "remind": "提醒",
+    "remind_sending": "正在发送...",
+    "remind_retry": "重试",
+    "remind_failed": "无法发送提醒。",
+    "remind_sent": "已发送提醒。",
+    "remind_already": "已提醒过。",
+    "remind_next": "可再次提醒的时间：{{time}}。",
     "provider_limits": "服务提供商限制",
     "clear_provider_limits": "解除两家服务提供商的限制。",
     "provider_routes_changed": "服务提供商的路由已变化。请重新检查路由并确认更新后的列表。",

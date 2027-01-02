@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/multica-ai/multica/server/internal/cli"
+	"github.com/multica-ai/multica/server/internal/daemon/localenv"
 	"github.com/spf13/cobra"
 )
 
@@ -59,6 +60,21 @@ var environmentListCmd = &cobra.Command{
 	RunE:  runEnvironmentList,
 }
 
+// This offline diagnostic is experimental and consumes the daemon's local state format.
+var environmentLeaseAuditCmd = &cobra.Command{
+	Use:    "lease-audit <state-directory>",
+	Short:  "Report expired environment leases without stopping anything",
+	Hidden: true,
+	Args:   exactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		rows, err := localenv.AuditPreviewLeases(args[0], time.Now())
+		if err != nil {
+			return err
+		}
+		return cli.PrintJSON(cmd.OutOrStdout(), rows)
+	},
+}
+
 func init() {
 	environmentStartCmd.Flags().Bool("wait", true, "wait until the environment is ready (or exits) before returning")
 	environmentStartCmd.Flags().String("output", "table", "Output format: table or json")
@@ -67,7 +83,7 @@ func init() {
 
 	environmentCmd.AddCommand(environmentStartCmd)
 	environmentCmd.AddCommand(environmentStopCmd)
-	environmentCmd.AddCommand(environmentListCmd)
+	environmentCmd.AddCommand(environmentListCmd, environmentLeaseAuditCmd)
 }
 
 // daemonEnvironment mirrors localenv.Environment as the daemon serves it.

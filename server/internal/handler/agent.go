@@ -70,6 +70,7 @@ type AgentResponse struct {
 	// it with a bound-but-offline runtime (a different user story: reconnect the
 	// machine vs. pick a new one).
 	RuntimeBound bool `json:"runtime_bound"`
+	QueueStalled bool `json:"queue_stalled,omitempty"`
 	// RuntimeAvailability is the coarse liveness projection for a runtime that
 	// may be hidden from the caller's runtime list. It deliberately carries no
 	// timestamp, device, owner, configuration, or credential fields; clients
@@ -464,9 +465,10 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
-	ProviderWaitReason         string `json:"provider_wait_reason,omitempty"`
-	CapacitySpillReason        string `json:"capacity_spill_reason,omitempty"`
-	CapacitySpillFromRuntimeID string `json:"capacity_spill_from_runtime_id,omitempty"`
+	QueueWait                  *taskQueueWait `json:"queue_wait,omitempty"`
+	ProviderWaitReason         string         `json:"provider_wait_reason,omitempty"`
+	CapacitySpillReason        string         `json:"capacity_spill_reason,omitempty"`
+	CapacitySpillFromRuntimeID string         `json:"capacity_spill_from_runtime_id,omitempty"`
 
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
@@ -1110,6 +1112,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		needsVerificationFrom = uuidToString(t.OriginatorUserID)
 	}
 	return AgentTaskResponse{
+		QueueWait:                  taskQueueWaitFrom(t),
 		CapacitySpillReason:        wakeupContext.SpillReason,
 		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
 
@@ -1179,21 +1182,20 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 }
 
 func taskCancellationActorToResponse(t db.AgentTaskQueue) *TaskCancellationActor {
-	if t.Status != "cancelled" || !t.CancelledByType.Valid || t.CancelledByType.String == "" {
-		return nil
-	}
-	actor := &TaskCancellationActor{
-		Type: t.CancelledByType.String,
-		ID:   uuidToString(t.CancelledByID),
-	}
-	if t.CancelledByName.Valid {
-		actor.Name = t.CancelledByName.String
-	}
 	var metadata struct {
 		CancellationSource service.RunActionSource `json:"cancellation_source"`
 	}
-	if json.Unmarshal(t.Context, &metadata) == nil {
-		actor.RunActionSource = metadata.CancellationSource
+	_ = json.Unmarshal(t.Context, &metadata)
+	return cancellationActor(t.Status, t.CancelledByType, t.CancelledByID, t.CancelledByName, metadata.CancellationSource)
+}
+
+func cancellationActor(status string, kind pgtype.Text, id pgtype.UUID, name pgtype.Text, source service.RunActionSource) *TaskCancellationActor {
+	if status != "cancelled" || !kind.Valid || kind.String == "" {
+		return nil
+	}
+	actor := &TaskCancellationActor{Type: kind.String, ID: uuidToString(id), RunActionSource: source}
+	if name.Valid {
+		actor.Name = name.String
 	}
 	return actor
 }
@@ -1723,6 +1725,14 @@ func (h *Handler) GetAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := h.agentToResponse(agent)
+	queueStalled, err := h.Queries.AgentQueueStalled(r.Context(), db.AgentQueueStalledParams{
+		WorkspaceID: agent.WorkspaceID, AgentID: agent.ID,
+	})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load agent queue status")
+		return
+	}
+	resp.QueueStalled = queueStalled
 	resp.CanGrantRestrictedToolDetailsRead = canGrantRestrictedToolDetailsRead(r, actorType)
 	viewerRole := ""
 	if member, ok := ctxMember(r.Context()); ok {
@@ -2517,6 +2527,42 @@ var (
 	errAgentOwnerNoRuntimeAccess = errors.New("the agent owner does not have access to this runtime")
 )
 
+// Read after locking the agent so a concurrent move cannot change which
+// runtime a mask refers to. Never send the outgoing credentials to a new CLI.
+func (h *Handler) prepareRuntimeArgs(w http.ResponseWriter, r *http.Request, q *db.Queries, current db.Agent, target pgtype.UUID, provider string, incoming *[]string, params *db.UpdateAgentParams) bool {
+	args, err := h.runtimeArgs(r.Context(), q, current, target)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
+		return false
+	}
+	if incoming != nil {
+		args = agentsecret.RestoreMaskedArgs(*incoming, args)
+	}
+	if agentsecret.HasMaskedValue(args) {
+		writeError(w, http.StatusBadRequest, maskedCustomArgsError)
+		return false
+	}
+	if err := agent.ValidateCustomArgs(provider, args); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	if provider == "qoder_cloud" {
+		if err := (qoderOverrides{customArgs: len(args)}).validate(); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return false
+		}
+	}
+	if incoming != nil || current.RuntimeID != target {
+		raw, _ := json.Marshal(args)
+		params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(current.WorkspaceID, raw)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	existing, ok := h.loadAgentForUser(w, r, id)
@@ -2650,27 +2696,6 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		rc, _ := json.Marshal(req.RuntimeConfig)
 		params.RuntimeConfig = rc
 	}
-	if req.CustomArgs != nil {
-		// A caller that was shown masked args and echoes them back keeps the
-		// stored credentials; anything still masked after that is refused.
-		stored, err := h.agentCustomArgs(existing)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
-			return
-		}
-		restored := agentsecret.RestoreMaskedArgs(*req.CustomArgs, stored)
-		if agentsecret.HasMaskedValue(restored) {
-			writeError(w, http.StatusBadRequest, maskedCustomArgsError)
-			return
-		}
-		req.CustomArgs = &restored
-		ca, _ := json.Marshal(restored)
-		params.CustomArgs, params.CustomArgsSealed, err = h.sealAgentCustomArgs(existing.WorkspaceID, ca)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "failed to encrypt agent settings")
-			return
-		}
-	}
 	rawMcpConfig, hasMcpConfig := rawFields["mcp_config"]
 	shouldClearMcpConfig := hasMcpConfig && bytes.Equal(bytes.TrimSpace(rawMcpConfig), []byte("null"))
 
@@ -2730,23 +2755,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		if req.CustomArgs != nil || req.RuntimeID != nil {
-			var customArgs []string
-			if req.CustomArgs != nil {
-				customArgs = *req.CustomArgs
-			} else {
-				stored, err := h.agentCustomArgs(existing)
-				if err != nil {
-					writeError(w, http.StatusInternalServerError, "failed to read existing custom_args")
-					return
-				}
-				customArgs = stored
-			}
-			if err := agent.ValidateCustomArgs(provider, customArgs); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-		}
+		targetProvider = provider
 		if provider == "qoder_cloud" {
 			if runtimeChange {
 				raw := existing.RuntimeConfig
@@ -2771,8 +2780,9 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				}
 				overrides.skills = len(skills)
 			}
-			if req.CustomArgs != nil {
-				overrides.customArgs = len(*req.CustomArgs)
+			if req.CustomArgs != nil || req.RuntimeID != nil {
+				// Validate the target's arguments under the binding lock below.
+				overrides.customArgs = 0
 			}
 			if req.Model != nil {
 				overrides.model = *req.Model
@@ -3055,7 +3065,7 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Only binding writes need this transaction. Hold the same runtime lock as
+	// Serialize argument edits with runtime switches. Hold the same runtime lock as
 	// revocation until the new binding commits; a preflight-only check is stale
 	// as soon as a public runtime becomes private.
 	updateQueries := h.Queries
@@ -3063,11 +3073,15 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 	// Set when queued/deferred rows were re-stamped, so the new runtime's daemon
 	// is woken after commit instead of waiting out its empty-claim cache.
 	var pendingMovedTo pgtype.UUID
+	var member db.Member
 	if req.RuntimeID != nil {
-		member, ok := h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
+		member, ok = h.workspaceMember(w, r, uuidToString(existing.WorkspaceID))
 		if !ok {
 			return
 		}
+	}
+	locked := existing
+	if req.RuntimeID != nil || req.CustomArgs != nil {
 		bindingTx, err = h.TxStarter.Begin(r.Context())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "failed to start agent binding transaction")
@@ -3075,6 +3089,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 		}
 		defer bindingTx.Rollback(r.Context())
 		updateQueries = h.Queries.WithTx(bindingTx)
+	}
+	if req.RuntimeID != nil {
 		change, err := service.PrepareRuntimeSwitch(r.Context(), updateQueries, existing.WorkspaceID, existing.ID, params.RuntimeID, func(runtime db.AgentRuntime) error {
 			if !h.canUseRuntimeForAgent(r, member, runtime) {
 				return errAgentRuntimePrivate
@@ -3100,6 +3116,8 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
+		locked = change.Agent
+		targetProvider = change.Runtime.Provider
 		params.RuntimeMode = pgtype.Text{String: change.Runtime.RuntimeMode, Valid: true}
 		if change.Moved {
 			pendingMovedTo = change.Runtime.ID
@@ -3113,6 +3131,19 @@ func (h *Handler) UpdateAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	} else if req.CustomArgs != nil {
+		locked, err = updateQueries.GetAgentForUpdate(r.Context(), existing.ID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to lock agent settings")
+			return
+		}
+		if locked.RuntimeID != existing.RuntimeID {
+			writeError(w, http.StatusConflict, "the agent's runtime changed while you were editing; reload and try again")
+			return
+		}
+	}
+	if bindingTx != nil && !h.prepareRuntimeArgs(w, r, updateQueries, locked, targetRuntimeID, targetProvider, req.CustomArgs, &params) {
+		return
 	}
 	updated, err := updateQueries.UpdateAgent(r.Context(), params)
 	if err != nil {
@@ -4199,6 +4230,11 @@ func (h *Handler) ListWorkspaceAgentTaskSnapshot(w http.ResponseWriter, r *http.
 		slog.Warn("agent task snapshot: resolve project access failed", append(logger.RequestAttrs(r), "error", err)...)
 		writeError(w, http.StatusInternalServerError, "failed to list agent task snapshot")
 		return
+	}
+	for _, run := range resp {
+		if run.Status == "queued" && !run.Restricted && run.QueueWait == nil && run.ProviderWaitReason == "" && run.CapacitySpillReason == "" {
+			obsmetrics.QueueWaitReasonMissing.Inc()
+		}
 	}
 	h.hydrateSnapshotIssueMetadata(r.Context(), workspaceID, resp)
 	h.hydrateTaskAttributions(r.Context(), attributionsOf(resp))

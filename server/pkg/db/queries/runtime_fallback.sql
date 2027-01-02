@@ -148,13 +148,29 @@ ON CONFLICT (agent_id, runtime_id) DO UPDATE
 SET position = EXCLUDED.position, model = EXCLUDED.model, thinking_level = EXCLUDED.thinking_level, service_tier = EXCLUDED.service_tier,
     custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, authorized_by = EXCLUDED.authorized_by, approval_id = NULL, updated_at = now();
 
--- name: DeleteRuntimeOrderEntriesExcept :exec
-DELETE FROM agent_runtime_pool_member
+-- name: UnlistRuntimeOrderEntriesExcept :exec
+-- Removing a backup ends its authorization, but keeps the runtime's arguments.
+UPDATE agent_runtime_pool_member
+SET position = NULL, authorized_by = NULL, approval_id = NULL, model = NULL,
+    thinking_level = NULL, service_tier = NULL, healthy = false, health_changed_at = now(), updated_at = now()
 WHERE agent_id = @agent_id AND position IS NOT NULL AND NOT (runtime_id = ANY(@keep::uuid[]));
 
+-- name: GetRuntimeArguments :one
+SELECT custom_args, custom_args_sealed FROM agent_runtime_pool_member
+WHERE agent_id = @agent_id AND runtime_id = @runtime_id AND workspace_id = @workspace_id;
+
 -- name: RecordManualRuntimeMove :exec
--- A person changed the runtime of an agent that has an order. Recording it
--- stops automatic moves until the order is saved again.
+-- Save the outgoing arguments even outside an order. Listed entries were
+-- already synchronized by SaveAgentSettingsToFallbackEntry. Only an actual
+-- order needs a move record to stop automatic moves.
+WITH saved AS (
+    INSERT INTO agent_runtime_pool_member AS p (agent_id, runtime_id, workspace_id, custom_args, custom_args_sealed)
+    SELECT id, runtime_id, workspace_id, custom_args, custom_args_sealed
+    FROM agent WHERE id = @agent_id AND runtime_id IS NOT NULL
+    ON CONFLICT (agent_id, runtime_id) DO UPDATE
+    SET custom_args = EXCLUDED.custom_args, custom_args_sealed = EXCLUDED.custom_args_sealed, updated_at = now()
+    WHERE p.position IS NULL
+)
 INSERT INTO agent_runtime_move (agent_id, workspace_id, from_runtime_id, to_runtime_id, reason, applied)
 SELECT a.id, a.workspace_id, a.runtime_id, @to_runtime_id, 'manual', true
 FROM agent a

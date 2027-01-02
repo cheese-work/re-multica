@@ -101,10 +101,17 @@ describe("RuntimeSettingsNote", () => {
 });
 
 describe("AgentRuntimePicker", () => {
-  const pick = async (current: RuntimeOrder) => {
+  const pick = async (
+    current: RuntimeOrder,
+    customArgs: string[] = [],
+    targetProvider = "claude",
+  ) => {
     api.getAgentRuntimeOrder.mockResolvedValue(current);
     const onChange = vi.fn();
-    show(<AgentRuntimePicker agent={agent} canEdit runtimes={runtimes} members={[]} currentUserId={null} onChange={onChange} />);
+    const choices = runtimes.map((runtime) =>
+      runtime.id === "rt-b" ? { ...runtime, provider: targetProvider } : runtime,
+    );
+    show(<AgentRuntimePicker agent={{ ...agent, custom_args: customArgs }} canEdit runtimes={choices} members={[]} currentUserId={null} onChange={onChange} />);
     const button = screen.getByRole("button", { name: "pick" });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
@@ -112,7 +119,7 @@ describe("AgentRuntimePicker", () => {
   };
 
   it("asks before a change that would hold automatic moves", async () => {
-    const onChange = await pick(order());
+    const onChange = await pick(order(), ["--verbose"], "codex");
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Change runtime" }));
     expect(onChange).toHaveBeenCalledWith("rt-b");
@@ -121,6 +128,31 @@ describe("AgentRuntimePicker", () => {
   it("changes at once when the agent has no order", async () => {
     const onChange = await pick(order({ entries: [] }));
     expect(onChange).toHaveBeenCalledWith("rt-b");
+  });
+
+  it("switches providers without asking about or sending masked arguments", async () => {
+    const onChange = await pick(order({ entries: [] }), ["--token", "****"], "codex");
+    expect(onChange.mock.calls).toEqual([["rt-b"]]);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps arguments out of the runtime picker for viewers who cannot change it", () => {
+    show(
+      <AgentRuntimePicker
+        agent={{ ...agent, custom_args: ["--sample"] }}
+        canEdit={false}
+        runtimes={runtimes}
+        members={[]}
+        currentUserId={null}
+        onChange={vi.fn()}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "pick" });
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("--sample")).not.toBeInTheDocument();
+    expect(api.getAgentRuntimeOrder).not.toHaveBeenCalled();
   });
 });
 

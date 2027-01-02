@@ -574,7 +574,7 @@ func TestAgentReviewAuthorLabComesFromTheAuthorsRuns(t *testing.T) {
 	f.webhook(t, "reopened", nil)
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "failure", "anthropic also authored")
 
-	// An author with no run on a linked issue has unknown provenance.
+	// An author with no matching run has unknown provenance.
 	g := newAgentReviewFixture(t, "codex")
 	dbfx.Exec(t, `DELETE FROM agent_task_queue WHERE id = $1`, g.authorTaskID)
 	g.recordPass(t, reviewHeadH, reviewBaseB)

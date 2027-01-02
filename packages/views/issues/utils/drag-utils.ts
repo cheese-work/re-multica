@@ -103,6 +103,14 @@ export function buildColumns(
   const cols: Record<string, string[]> = {};
   for (const group of groups) cols[group.id] = [];
   for (const issue of issues) {
+    const propertyId = propertyIdFromViewKey(grouping);
+    const values = propertyId && issue.properties?.[propertyId];
+    if (propertyId && Array.isArray(values) && values.length) {
+      for (const option of values) {
+        if (typeof option === "string") cols[propertyGroupId(propertyId, option)]?.push(issue.id);
+      }
+      continue;
+    }
     const gid = getIssueGroupId(issue, grouping, knownOptionIds);
     if (cols[gid]) cols[gid].push(issue.id);
   }

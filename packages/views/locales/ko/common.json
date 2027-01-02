@@ -132,6 +132,17 @@
     "error_unknown": "문제가 발생했습니다. 다시 시도하고, 계속되면 워크스페이스 관리자에게 문의하세요."
   },
   "config_approval": {
+    "waiting_title": "승인 대기 중",
+    "waiting_owner": "{{name}} · 워크스페이스 소유자",
+    "ask_shared_issue": "공유 이슈에서 요청하기",
+    "ask_shared_issue_hint": "워크스페이스 소유자가 열 수 있는 이슈에서 새 요청을 작성하세요.",
+    "remind": "알림 보내기",
+    "remind_sending": "전송 중...",
+    "remind_retry": "다시 시도",
+    "remind_failed": "알림을 보낼 수 없습니다.",
+    "remind_sent": "알림을 보냈습니다.",
+    "remind_already": "이미 알림을 보냈습니다.",
+    "remind_next": "{{time}}부터 다시 알릴 수 있습니다.",
     "provider_limits": "제공업체 제한",
     "clear_provider_limits": "두 제공업체의 제한을 해제합니다.",
     "provider_routes_changed": "제공업체 경로가 변경되었습니다. 경로를 다시 확인하고 업데이트된 목록을 확인해 주세요.",
