@@ -1,3 +1,4 @@
+import { TaskCancellationActorSchema } from "../api/schemas";
 import { z } from "zod";
 const actor = z.enum(["member", "agent"]).catch("member");
 const visibility = z.enum(["workspace", "private"]).catch("workspace").default("workspace");
@@ -136,7 +137,6 @@ export const DocCommentListSchema = z.object({
     }),
   ),
 });
-const cancelledBy = z.object({ type: z.string(), id: z.string().optional(), name: z.string().optional() });
 export const DocTaskRunSchema = z
   .object({
     id: z.string().min(1),
@@ -145,7 +145,7 @@ export const DocTaskRunSchema = z
     status: z.string(),
     failure_reason: z.string().default(""),
     error: z.string().nullable().catch(null).default(null),
-    cancelled_by: cancelledBy.optional().catch(undefined),
+    cancelled_by: TaskCancellationActorSchema.optional().catch(undefined),
     created_at: z.string().default(""),
     completed_at: z.string().nullable().catch(null).default(null),
     needs_verification_from: z.string().optional().catch(undefined),

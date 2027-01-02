@@ -702,6 +702,7 @@ export function ProjectDetail({ projectId }: { projectId: string }) {
           <ProjectOverviewHeader
             project={project}
             tabs={projectTabs}
+            compact={tab === "overview"}
             menu={projectMenu}
             badge={archived ? <ArchivedProjectTag /> : undefined}
             trailing={
