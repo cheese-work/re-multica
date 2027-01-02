@@ -22,17 +22,41 @@ import (
 
 func TestModelConnectionLeaseAndBudget(t *testing.T) {
 	for _, tc := range []struct {
-		model           string
-		reserve, charge int
+		model                      string
+		reserve, charge, confirmed int
 	}{
-		{Sonnet, 1_120_000, 381},
-		{Opus, 2_240_000, 762},
+		{Sonnet, 1_120_000, 381, 300},
+		{Opus, 2_240_000, 762, 600},
 	} {
-		t.Run(tc.model, func(t *testing.T) { replayModelConnection(t, tc.model, tc.reserve, tc.charge) })
+		t.Run(tc.model, func(t *testing.T) { replayModelConnection(t, tc.model, tc.reserve, tc.charge, tc.confirmed) })
 	}
 }
 
-func replayModelConnection(t *testing.T, model string, reserve, charge int) {
+func TestModelRunAttemptMigrationRoundTrip(t *testing.T) {
+	dsn := os.Getenv("DATABASE_URL")
+	if dsn == "" {
+		t.Skip("DATABASE_URL must point to a disposable PostgreSQL instance")
+	}
+	pool := testutil.IsolatedDB(t, dsn)
+	ctx := t.Context()
+	for _, direction := range []string{"down", "up"} {
+		sql, err := os.ReadFile("../../migrations/990155_model_run_attempt." + direction + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", direction, err)
+		}
+		var attemptsExist, leasesExist bool
+		err = pool.QueryRow(ctx, `SELECT to_regclass('model_run_attempt') IS NOT NULL, to_regclass('model_run_lease') IS NOT NULL`).
+			Scan(&attemptsExist, &leasesExist)
+		if err != nil || !leasesExist || attemptsExist != (direction == "up") {
+			t.Fatalf("%s: attempt table = %v, legacy lease table = %v, error = %v", direction, attemptsExist, leasesExist, err)
+		}
+	}
+}
+
+func replayModelConnection(t *testing.T, model string, reserve, charge, confirmed int) {
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		t.Skip("DATABASE_URL must point to a disposable PostgreSQL instance")
@@ -168,6 +192,18 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 		t.Fatal(err)
 	}
 
+	assertSource := func(id pgtype.UUID, expected string) {
+		t.Helper()
+		got, err := s.Source(ctx, id)
+		data, marshalErr := json.Marshal(got)
+		if err != nil || marshalErr != nil || string(data) != expected {
+			t.Fatalf("model source = %s, want %s (read: %v, encode: %v)", data, expected, err, marshalErr)
+		}
+	}
+	assertSource(task, `{"source":"multica","model":null,"requests":null,"charge_microusd":null}`)
+	if err := s.RecordAttempt(ctx, task, claim, model); err != nil {
+		t.Fatal(err)
+	}
 	request := func(server *Service, bearer, apiKey string, countTokens ...bool) *httptest.ResponseRecorder {
 		body := fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"fixture"}],"max_tokens":16,"stream":true}`, model)
 		path := ProxyPath + "/v1/messages"
@@ -216,6 +252,7 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 		t.Fatalf("cancelled token code = %d", w.Code)
 	}
 	hold.Store(false)
+	assertSource(task, fmt.Sprintf(`{"source":"multica","model":%q,"requests":1,"charge_microusd":null}`, model))
 
 	// Retry through a second instance with the original logical run budget.
 	retryID := f.Task(t, agentID, testutil.Cols{
@@ -226,6 +263,15 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := s.RecordAttempt(ctx, retry, claim, model); err != nil {
+		t.Fatal(err)
+	}
+	reply.Store(&gatewayReply{200, fmt.Sprintf(`{"type":"message","model":%q,"stop_reason":"end_turn","usage":{"input_tokens":100,"output_tokens":10}}`, model)})
+	if w := request(&replica, newToken, ""); w.Code != 200 {
+		t.Fatalf("retry response: %d %s", w.Code, w.Body)
+	}
+	assertSource(retry, fmt.Sprintf(`{"source":"multica","model":%q,"requests":1,"charge_microusd":%d}`, model, confirmed))
+	reply.Store(nil)
 	settle.Store(true)
 	for i := range 8 {
 		if w := request(&replica, newToken, "", true); w.Code != 200 {
@@ -237,7 +283,7 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	}
 	var spent int
 	f.QueryRow(t, "SELECT reserved_microusd FROM model_run_budget WHERE run_id=$1", task).Scan(&spent)
-	if want := reserve + 8*charge; spent != want {
+	if want := reserve + 8*charge + confirmed; spent != want {
 		t.Fatalf("logical run charge = %d, want %d", spent, want)
 	}
 	settle.Store(false)
@@ -249,9 +295,7 @@ func replayModelConnection(t *testing.T, model string, reserve, charge int) {
 	if w := request(&replica, newToken, ""); w.Code != 429 || !strings.Contains(w.Body.String(), "workspace_model_spend_limit") || int(calls.Load()) != Budget/reserve+8 {
 		t.Fatalf("retry exceeded the logical run budget: status %d, calls %d", w.Code, calls.Load())
 	}
-	if source, err := s.Source(ctx, retry); source != "multica" || err != nil {
-		t.Fatalf("recorded source = %q, %v", source, err)
-	}
+	assertSource(retry, fmt.Sprintf(`{"source":"multica","model":%q,"requests":%d,"charge_microusd":null}`, model, 8+Budget/reserve))
 	// Use a fresh logical run to probe gateway error accounting at the proxy boundary.
 	errorTask := fixtureID(t, f.Task(t, agentID, testutil.Cols{
 		"issue_id": issueID, "runtime_id": runtimeID, "status": "running", "dispatched_at": claim,

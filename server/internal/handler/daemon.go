@@ -6217,6 +6217,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 		Capabilities []string `json:"capabilities"`
 		RuntimeID    string   `json:"runtime_id"`
 		DispatchedAt string   `json:"dispatched_at"`
+		Model        string   `json:"model"`
 	}
 	if r.ContentLength != 0 {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -6365,6 +6366,12 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 	resp := daemonTaskResponse(*task, workspaceID)
 	// Also true for a replayed start: the first one published it.
 	resp.StartProgressPublished = true
+	if selected && req.Model != "" && len(req.Model) <= 128 {
+		if err := h.ModelConnections.RecordAttempt(r.Context(), task.ID, task.DispatchedAt.Time, req.Model); err != nil {
+			writeError(w, http.StatusServiceUnavailable, "managed Claude attempt could not be recorded")
+			return
+		}
+	}
 	resp.ModelConnection = selected
 	var result struct {
 		ProcessCleanupCapability string `json:"process_cleanup_capability"`

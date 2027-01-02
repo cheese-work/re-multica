@@ -52,6 +52,7 @@ var DeleteTaskByID = DeleteTasksWhere("id = $1")
 // left to each statement, since what else it deletes decides which rows they
 // must skip. The last arm has no trailing comma.
 const taskDependents = `
+deleted_model_attempts AS (DELETE FROM model_run_attempt WHERE task_id IN (SELECT id FROM doomed_tasks)),
 deleted_model_task_leases AS (DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM doomed_tasks)),
 deleted_model_task_budgets AS (DELETE FROM model_run_budget WHERE run_id IN (SELECT id FROM doomed_tasks)),
 deleted_task_messages AS (

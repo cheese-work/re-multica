@@ -26,7 +26,7 @@ type tokenUsage struct {
 	} `json:"cache_creation"`
 }
 
-func (u tokenUsage) charge(profile modelProfile) int {
+func (u tokenUsage) charge(profile modelProfile, confirmed *int) int {
 	reserve := profile.reservation()
 	if u.Input == nil || u.Output == nil {
 		return reserve
@@ -58,6 +58,13 @@ func (u tokenUsage) charge(profile modelProfile) int {
 	charge := int(min((tenths+9)/10, maxRecordedCharge))
 	if input+cacheWrite+cacheRead > profile.inputLimit || output > profile.outputLimit {
 		return max(reserve, charge)
+	}
+	// Cache writes require the TTL breakdown to prove their charge.
+	if cacheWrite == 0 || (u.CacheCreation != nil && cacheWrite == u.CacheCreation.FiveMinutes+u.CacheCreation.OneHour) {
+		if u.CacheCreation != nil {
+			tenths -= u.CacheCreation.FiveMinutes * (profile.cacheWrite * 3 / 8)
+		}
+		*confirmed = int((tenths + 9) / 10)
 	}
 	return charge
 }
@@ -142,7 +149,7 @@ func (s *modelStreamUsage) observe(line []byte, model string) {
 
 // Relay the complete upstream response with bounded buffering. Only a clean
 // completion with trustworthy usage can lower the original reservation.
-func relayModelResponse(body io.Reader, stream bool, profile modelProfile, write func([]byte) error) int {
+func relayModelResponse(body io.Reader, stream bool, profile modelProfile, write func([]byte) error, confirmed *int) int {
 	reserve := profile.reservation()
 	limited := &io.LimitedReader{R: body, N: maxResponse}
 	if !stream {
@@ -155,7 +162,7 @@ func relayModelResponse(body io.Reader, stream bool, profile modelProfile, write
 			message.Model != profile.id || message.StopReason == "" {
 			return reserve
 		}
-		return message.Usage.charge(profile)
+		return message.Usage.charge(profile, confirmed)
 	}
 
 	reader := bufio.NewReaderSize(limited, 32<<10)
@@ -172,7 +179,7 @@ func relayModelResponse(body io.Reader, stream bool, profile modelProfile, write
 			meter.invalid = true
 		case io.EOF:
 			if limited.N > 0 && len(part) == 0 && !meter.inEvent && !meter.invalid && meter.stopped {
-				return meter.usage.charge(profile)
+				return meter.usage.charge(profile, confirmed)
 			}
 			return reserve
 		default:

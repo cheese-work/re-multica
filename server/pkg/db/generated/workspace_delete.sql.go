@@ -19,6 +19,9 @@ batch AS MATERIALIZED (
 deleted_task_usage AS (
     DELETE FROM task_usage WHERE task_id IN (SELECT id FROM batch)
 ),
+deleted_model_run_attempts AS (
+    DELETE FROM model_run_attempt WHERE task_id IN (SELECT id FROM batch)
+),
 deleted_model_run_leases AS (
     DELETE FROM model_run_lease WHERE task_id IN (SELECT id FROM batch)
 ),

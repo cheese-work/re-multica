@@ -30,6 +30,7 @@ var workspaceDeletionManifest = map[string]workspaceDeleteAction{
 	"runtime_host_sample":                workspaceDelete,
 	"metric_point":                       workspaceDelete,
 	"model_connection":                   workspaceDelete,
+	"model_run_attempt":                  workspaceDelete,
 	"model_run_budget":                   workspaceDelete,
 	"model_run_lease":                    workspaceDelete,
 	"burn_decision":                      workspaceDelete,
