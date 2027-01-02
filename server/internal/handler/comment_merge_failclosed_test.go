@@ -13,8 +13,8 @@ import (
 // service helper. On a fail-closed workspace, folding a comment that resolves to no
 // precise human must REFUSE the merge and leave the queued task's entire attribution
 // snapshot (trigger comment, originator, accountable, source) intact — never re-stamped
-// to a degraded owner_fallback. A fail-open control proves the same comment DOES merge
-// (owner_fallback) when the workspace permits the degrade (MUL-4302).
+// to a degraded owner_fallback. The fail-open path leaves the accepted input
+// available for separate delivery.
 func TestMergeCommentIntoPendingTask_FailClosedKeepsOriginalSnapshot(t *testing.T) {
 	ctx := context.Background()
 	agentID := createWebhookTestAgent(t, "MergeFailClosed Agent")
@@ -127,21 +127,14 @@ func TestMergeCommentIntoPendingTask_FailClosedKeepsOriginalSnapshot(t *testing.
 		t.Errorf("originator_source = %s, want unchanged comment_source (fail-closed must not degrade)", src)
 	}
 
-	// ── Fail-open control: the same comment now merges to owner_fallback ──
+	// Allowing fallback attribution still requires a separate run.
 	if _, err := testPool.Exec(ctx, `UPDATE workspace SET attribution_fail_closed = false WHERE id = $1`, testWorkspaceID); err != nil {
 		t.Fatalf("clear fail-closed: %v", err)
 	}
-	if result := testHandler.mergeCommentIntoPendingTask(ctx, issue, trigger, accepted, pgtype.Text{}); result != commentMergeSucceeded {
-		t.Fatalf("fail-open merge result = %d, want commentMergeSucceeded", result)
+	if result := testHandler.mergeCommentIntoPendingTask(ctx, issue, trigger, accepted, pgtype.Text{}); result != commentMergeNoPendingTask {
+		t.Fatalf("fail-open merge result = %d, want commentMergeNoPendingTask", result)
 	}
-	tc2, orig2, _, src2 := readSnapshot()
-	if tc2 != cidB {
-		t.Errorf("fail-open: trigger_comment_id = %s, want repointed to %s (merge should proceed)", tc2, cidB)
-	}
-	if src2 != "owner_fallback" {
-		t.Errorf("fail-open: originator_source = %s, want owner_fallback (merge proceeded)", src2)
-	}
-	if orig2 != "" {
-		t.Errorf("fail-open owner_fallback: originator = %s, want NULL (authorization carries no human)", orig2)
+	if tc, orig, acc, src := readSnapshot(); tc != cidA || orig != testUserID || acc != testUserID || src != "comment_source" {
+		t.Fatalf("fail-open changed the original snapshot: %s %s %s %s", tc, orig, acc, src)
 	}
 }

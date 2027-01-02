@@ -186,11 +186,11 @@ func createCommentDeliveryFixture(t *testing.T, label string) commentDeliveryFix
 	if err := testPool.QueryRow(ctx, `
 		INSERT INTO agent_task_queue (
 			agent_id, runtime_id, issue_id, status, priority,
-			trigger_comment_id, coalesced_comment_ids
+			trigger_comment_id, coalesced_comment_ids, originator_user_id, accountable_user_id
 		)
-		VALUES ($1, $2, $3, 'queued', 0, $4, ARRAY[$5::uuid, $6::uuid])
+		VALUES ($1, $2, $3, 'queued', 0, $4, ARRAY[$5::uuid, $6::uuid], $7, $7)
 		RETURNING id
-	`, agentID, runtimeID, issueID, ids[2], ids[1], ids[0]).Scan(&taskID); err != nil {
+	`, agentID, runtimeID, issueID, ids[2], ids[1], ids[0], testUserID).Scan(&taskID); err != nil {
 		t.Fatalf("insert comment delivery task: %v", err)
 	}
 	t.Cleanup(func() {
@@ -343,6 +343,23 @@ func TestClaimTaskByRuntime_CoalescedDeliveryMatrix(t *testing.T) {
 			t.Fatalf("full receipt produced %d follow-up tasks, want 0", n)
 		}
 	})
+}
+
+func TestClaimOmitsEarlierCommentFromAnotherOriginator(t *testing.T) {
+	for _, capability := range []string{"", protocol.DaemonCapabilityCoalescedCommentsV1} {
+		t.Run("capability="+capability, func(t *testing.T) {
+			fixture := createCommentDeliveryFixture(t, "Existing comment batch")
+			other := handlerWorkspaceMember(t, "other claim originator")
+			dbfx.Exec(t, `UPDATE comment SET author_id=$2 WHERE id=$1`, fixture.commentID[0], other)
+			task := claimCommentDeliveryFixture(t, fixture, capability)
+			if strings.Contains(task.TriggerCommentContent, fixture.content[0]) || slices.Contains(task.CoalescedCommentIDs, fixture.commentID[0]) {
+				t.Fatal("claim included a comment from another originator")
+			}
+			if got := deliveredCommentIDsForTask(t, fixture.taskID); !slices.Equal(got, fixture.commentID[1:]) {
+				t.Fatalf("delivery receipt = %v, want %v", got, fixture.commentID[1:])
+			}
+		})
+	}
 }
 
 // deleteTriggerCommentSQL removes a comment and clears the trigger_comment_id
@@ -631,7 +648,7 @@ func TestBuildCoalescedCommentData_SortsEqualTimestampsByID(t *testing.T) {
 		util.MustParseUUID(fixture.commentID[1]),
 		util.MustParseUUID(fixture.commentID[0]),
 	}
-	comments, err := testHandler.buildCoalescedCommentData(context.Background(), util.MustParseUUID(testWorkspaceID), ids)
+	comments, err := testHandler.buildCoalescedCommentData(context.Background(), util.MustParseUUID(testWorkspaceID), pgtype.UUID{}, ids)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1140,14 +1157,14 @@ func TestBuildCoalescedCommentDataReadsRepliesTogether(t *testing.T) {
 	spy := &queryNameSpy{DBTX: testPool}
 	h := handlerOn(spy)
 	ws := parseUUID(testWorkspaceID)
-	if got, err := h.buildCoalescedCommentData(t.Context(), ws, []pgtype.UUID{{}}); err != nil || got != nil || len(spy.take()) != 0 {
+	if got, err := h.buildCoalescedCommentData(t.Context(), ws, pgtype.UUID{}, []pgtype.UUID{{}}); err != nil || got != nil || len(spy.take()) != 0 {
 		t.Fatal("invalid input should do no work")
 	}
 	other := createOtherTestWorkspace(t)
 	foreignIssue := dbfx.Issue(t, "other issue", testutil.Cols{"workspace_id": other})
 	foreign := dbfx.Comment(t, foreignIssue, "other workspace", testutil.Cols{"workspace_id": other})
 	ids := []pgtype.UUID{parseUUID(foreign), parseUUID(issue), parseUUID(child), parseUUID(reply), parseUUID(child), parseUUID(removed), {}, parseUUID(root)}
-	got, err := h.buildCoalescedCommentData(t.Context(), ws, ids)
+	got, err := h.buildCoalescedCommentData(t.Context(), ws, pgtype.UUID{}, ids)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,27 +178,13 @@ func TestEnqueueTaskForIssueByActorAttributesToActor(t *testing.T) {
 	}
 }
 
-// TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator guards the
-// MUL-4302 one-way invariant across the comment-coalescing merge (main #5192 ×
-// attribution): when a coalescing run re-stamps originator_user_id to the newly
-// arrived comment's human, accountable_user_id must mirror it. Otherwise folding
-// member B's comment into member A's queued task leaves originator=B / accountable=A.
+// The same-originator merge refreshes attribution source and evidence while
+// keeping the originator and accountable user aligned.
 func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing.T) {
 	pool := newResolveOriginatorPool(t)
 	ctx := context.Background()
 	q := db.New(pool)
 	workspaceID, userA, agentID, issueID := seedAttributionFixture(t, pool)
-
-	// A second member B whose comment will be coalesced in.
-	var userB string
-	if err := pool.QueryRow(ctx, `INSERT INTO "user" (name, email) VALUES ('Attr User B', $1) RETURNING id`,
-		fmt.Sprintf("attr-b-%d@multica.test", time.Now().UnixNano())).Scan(&userB); err != nil {
-		t.Fatalf("seed user B: %v", err)
-	}
-	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteUserByID, userB) })
-	if _, err := pool.Exec(ctx, `INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, workspaceID, userB); err != nil {
-		t.Fatalf("add member B: %v", err)
-	}
 
 	// A queued task attributed to A with a STALE source label + no evidence, so the
 	// merge has something to prove it re-stamped the whole snapshot, not just people.
@@ -211,11 +197,11 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 	}
 	t.Cleanup(func() { pool.Exec(context.Background(), testutil.DeleteTaskByID, taskID) })
 
-	// B's newly-arrived comment on the same issue.
+	// The same member's newly-arrived comment on the same issue.
 	var commentID string
 	if err := pool.QueryRow(ctx, `
 		INSERT INTO comment (issue_id, workspace_id, author_type, author_id, content)
-		VALUES ($1, $2, 'member', $3, 'B comment') RETURNING id`, issueID, workspaceID, userB).Scan(&commentID); err != nil {
+		VALUES ($1, $2, 'member', $3, 'Follow-up') RETURNING id`, issueID, workspaceID, userA).Scan(&commentID); err != nil {
 		t.Fatalf("seed comment: %v", err)
 	}
 
@@ -223,14 +209,14 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 	if _, err := pool.Exec(ctx, `UPDATE agent_task_queue SET trigger_comment_id=$2 WHERE id=$1`, taskID, commentID); err != nil {
 		t.Fatal(err)
 	}
-	// Re-stamp the FULL snapshot for B's member comment (direct_human + comment
+	// Re-stamp the FULL snapshot for the follow-up (direct_human + comment
 	// evidence), as the caller does.
 	if _, err := q.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
 		IssueID:                 util.MustParseUUID(issueID),
 		AgentID:                 util.MustParseUUID(agentID),
 		NewTriggerCommentID:     util.MustParseUUID(commentID),
-		NewOriginatorUserID:     util.MustParseUUID(userB),
-		NewAccountableUserID:    util.MustParseUUID(userB),
+		NewOriginatorUserID:     util.MustParseUUID(userA),
+		NewAccountableUserID:    util.MustParseUUID(userA),
 		NewOriginatorSource:     pgtype.Text{String: "direct_human", Valid: true},
 		NewTriggerEvidenceKind:  pgtype.Text{String: "comment", Valid: true},
 		NewTriggerEvidenceRefID: util.MustParseUUID(commentID),
@@ -245,11 +231,11 @@ func TestMergeCommentIntoPendingTask_KeepsAccountableEqualsOriginator(t *testing
 	).Scan(&originator, &accountable, &source, &evidenceKind); err != nil {
 		t.Fatalf("read task: %v", err)
 	}
-	if !originator.Valid || originator.Bytes != util.MustParseUUID(userB).Bytes {
-		t.Errorf("originator = %s, want re-stamped to B %s", util.UUIDToString(originator), userB)
+	if !originator.Valid || originator.Bytes != util.MustParseUUID(userA).Bytes {
+		t.Errorf("originator = %s, want the existing originator %s", util.UUIDToString(originator), userA)
 	}
 	if !accountable.Valid || accountable.Bytes != originator.Bytes {
-		t.Errorf("accountable = %s, want == originator (B); one-way invariant violated on merge", util.UUIDToString(accountable))
+		t.Errorf("accountable = %s, want == originator; one-way invariant violated on merge", util.UUIDToString(accountable))
 	}
 	// Full-snapshot re-stamp: the stale 'delegation' source + NULL evidence must move
 	// to the new comment's 'direct_human' + comment evidence, not linger.

@@ -186,21 +186,7 @@ func pgUUIDToText(u pgtype.UUID) string {
 	return s
 }
 
-// TestMergeCommentIntoPendingTask_RecomputesOriginatorAndSkipsDispatched is the
-// MUL-4195 second-round regression test for the merge query. It pins two
-// properties:
-//
-//   - Recompute-on-merge (review must-fix #1): folding a DIFFERENT member's
-//     comment into a queued task re-stamps originator_user_id (and would
-//     re-stamp the overlay) to the new comment's originator, so the single
-//     coalescing run carries the latest instruction's identity instead of the
-//     original user's — and the comment is never dropped. The earlier gate
-//     returned ErrNoRows here, which then hit the one-pending-per-(issue,agent)
-//     unique index on the fresh-enqueue fallback and silently lost the comment.
-//   - Pre-claim-only target (review must-fix #2): a DISPATCHED task is never a
-//     merge target (its claim response is already built), so merging returns
-//     ErrNoRows and the comment is left to completion reconciliation.
-func TestMergeCommentIntoPendingTask_RecomputesOriginatorAndSkipsDispatched(t *testing.T) {
+func TestMergeCommentIntoPendingTask_SameKnownOriginatorAndQueuedOnly(t *testing.T) {
 	if testPool == nil {
 		t.Skip("no database connection")
 	}
@@ -220,9 +206,6 @@ func TestMergeCommentIntoPendingTask_RecomputesOriginatorAndSkipsDispatched(t *t
 	cidA := insertCommentAt(t, issueID, "member", testUserID, "first, from originator A", now.Add(-2*time.Minute))
 	cidB := insertCommentAt(t, issueID, "member", testUserID, "second, folds in", now.Add(-1*time.Minute), cidA)
 
-	// A second member to act as a DIFFERENT originator.
-	otherUserID := createWorkspaceMember(t, "merge-recompute-other")
-
 	var runtimeID string
 	if err := testPool.QueryRow(ctx, `SELECT runtime_id FROM agent WHERE id = $1`, agentID).Scan(&runtimeID); err != nil {
 		t.Fatalf("load runtime: %v", err)
@@ -238,26 +221,61 @@ func TestMergeCommentIntoPendingTask_RecomputesOriginatorAndSkipsDispatched(t *t
 	pgIssue := toPgUUID(t, issueID)
 	pgAgent := toPgUUID(t, agentID)
 
-	// A DIFFERENT originator (userB) now MERGES (no gate): trigger repointed to
-	// cidB, originator re-stamped to userB, cidA preserved as coalesced.
-	if _, err := queries.MergeCommentIntoPendingTask(ctx, db.MergeCommentIntoPendingTaskParams{
+	params := db.MergeCommentIntoPendingTaskParams{
 		IssueID:              pgIssue,
 		AgentID:              pgAgent,
 		NewTriggerCommentID:  toPgUUID(t, cidB),
-		NewOriginatorUserID:  toPgUUID(t, otherUserID),
-		NewAccountableUserID: toPgUUID(t, otherUserID),
+		NewOriginatorUserID:  toPgUUID(t, testUserID),
+		NewAccountableUserID: toPgUUID(t, testUserID),
 		NewTriggerSummary:    pgtype.Text{String: "second, folds in", Valid: true},
-	}); err != nil {
-		t.Fatalf("recompute merge should succeed for a different originator, got %v", err)
+	}
+	unknown := params
+	unknown.NewOriginatorUserID = pgtype.UUID{}
+	unknown.NewAccountableUserID = pgtype.UUID{}
+	if _, err := queries.MergeCommentIntoPendingTask(ctx, unknown); err != pgx.ErrNoRows {
+		t.Fatalf("merge with unknown incoming originator: %v", err)
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET originator_user_id=NULL, accountable_user_id=NULL WHERE issue_id=$1`, issueID); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []db.MergeCommentIntoPendingTaskParams{unknown, params} {
+		if _, err := queries.MergeCommentIntoPendingTask(ctx, input); err != pgx.ErrNoRows {
+			t.Fatalf("merge with unknown queued originator: %v", err)
+		}
+	}
+	if _, err := testPool.Exec(ctx, `UPDATE agent_task_queue SET originator_user_id=$2, accountable_user_id=$2 WHERE issue_id=$1`, issueID, testUserID); err != nil {
+		t.Fatal(err)
+	}
+	other := createWorkspaceMember(t, "merge-concurrent")
+	otherComment := insertCommentAt(t, issueID, "member", other, "separate request", now, cidA)
+	different := params
+	different.NewTriggerCommentID = toPgUUID(t, otherComment)
+	different.NewOriginatorUserID = toPgUUID(t, other)
+	different.NewAccountableUserID = different.NewOriginatorUserID
+	start := make(chan struct{})
+	sameResult, differentResult := make(chan error, 1), make(chan error, 1)
+	go func() {
+		<-start
+		_, err := queries.MergeCommentIntoPendingTask(ctx, params)
+		sameResult <- err
+	}()
+	go func() {
+		<-start
+		_, err := queries.MergeCommentIntoPendingTask(ctx, different)
+		differentResult <- err
+	}()
+	close(start)
+	if err := <-sameResult; err != nil {
+		t.Fatalf("merge with same known originator: %v", err)
+	}
+	if err := <-differentResult; err != pgx.ErrNoRows {
+		t.Fatalf("merge with different originator: %v", err)
 	}
 	if got := latestTriggerCommentID(t, issueID); got != cidB {
 		t.Errorf("merge must repoint the trigger to %s, got %s", cidB, got)
 	}
 	if ids := coalescedCommentIDs(t, issueID); !containsID(ids, cidA) {
 		t.Errorf("merge must preserve %s as coalesced, got %v", cidA, ids)
-	}
-	if got := taskOriginator(t, issueID, agentID); got != otherUserID {
-		t.Errorf("merge must re-stamp originator to the new comment's originator %s, got %s", otherUserID, got)
 	}
 
 	// Now flip the task to 'dispatched' and confirm a further comment is NOT a
@@ -357,10 +375,10 @@ func TestMergeCommentIntoPendingTask_TargetsQueuedNotDeferred(t *testing.T) {
 	// Older queued task (the imminent run) ...
 	var queuedTaskID string
 	if err := testPool.QueryRow(ctx, `
-		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, status, priority, created_at)
-		VALUES ($1, $2, $3, $4, 'queued', 0, now() - interval '3 minutes')
+		INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, trigger_comment_id, status, priority, created_at, originator_user_id, accountable_user_id)
+		VALUES ($1, $2, $3, $4, 'queued', 0, now() - interval '3 minutes', $5, $5)
 		RETURNING id
-	`, agentID, runtimeID, issueID, cidQueued).Scan(&queuedTaskID); err != nil {
+	`, agentID, runtimeID, issueID, cidQueued, testUserID).Scan(&queuedTaskID); err != nil {
 		t.Fatalf("seed queued task: %v", err)
 	}
 	// ... and a NEWER deferred assignee-fallback task for the same (issue, agent).

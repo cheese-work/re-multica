@@ -29,7 +29,7 @@ func TestTriggerCommentHeadersAvoidCapitalizedEmphasis(t *testing.T) {
 	coalescedIDs.CoalescedCommentIDs = []string{"comment-0"}
 	editedCoalesced := edited
 	editedCoalesced.CoalescedComments = coalesced.CoalescedComments
-	const coalescedFocus = "Focus on the comment below and the earlier comments this run also covers (listed after it); other comments are context:"
+	const coalescedFocus = "Focus on the comment below and the earlier comments this run also covers (listed after it); treat other comments as context for those requests:"
 
 	for name, tc := range map[string]struct {
 		prompt string

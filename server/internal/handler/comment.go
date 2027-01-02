@@ -3226,20 +3226,9 @@ func commentMergeFailureResult(err error) commentMergeResult {
 	}
 }
 
-// mergeCommentIntoPendingTask folds a newly-arrived comment into the existing
-// pre-claim task for (issue, agent) instead of dropping it
-// (MUL-4195). It reports HOW it resolved via commentMergeResult so the caller
-// never mislabels a refused/failed merge as success (MUL-4525 §2). No path here
-// enqueues a duplicate: on any failure the original task is kept intact, so the
-// comment is still read by that run and its instruction is not lost — only the
-// re-attribution / merge bookkeeping is declined, and that is surfaced honestly.
-//
-// Recompute-on-merge (MUL-4195 review must-fix #1): on success the run's
-// originator_user_id, runtime_mcp_overlay and runtime_connected_apps are
-// re-stamped to the NEW trigger comment's originator, and trigger_summary is
-// refreshed — so a different member's comment safely folds into a task another
-// member created, the coalescing run carrying the latest instruction's
-// originator and matching connected-app overlay.
+// mergeCommentIntoPendingTask refreshes a same-originator, pre-claim run with
+// another accepted input. On a miss the existing run remains intact and the
+// accepted comment can be delivered separately.
 func (h *Handler) mergeCommentIntoPendingTask(ctx context.Context, issue db.Issue, trigger commentAgentTrigger, obligation db.CommentDeliveryObligation, headSha pgtype.Text) commentMergeResult {
 	newTriggerCommentID := obligation.CommentID
 	// Re-attribute the coalescing run to the new comment's human atomically: the

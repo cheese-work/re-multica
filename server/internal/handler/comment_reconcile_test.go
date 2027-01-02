@@ -537,16 +537,6 @@ func handlerWorkspaceMember(t *testing.T, slug string) string {
 	return userID
 }
 
-// TestConsecutiveCommentsDifferentOriginatorsFullEnqueuePath is the MUL-4195
-// second-round must-fix #1 regression test, driving the FULL handler enqueue
-// path (computeCommentAgentTriggers → enqueueCommentAgentTriggers → merge), not
-// just the SQL. Member A's comment creates a queued task; member B (a different
-// originator) then comments before the run starts. The earlier build returned
-// ErrNoRows from the originator gate and fell through to a fresh enqueue that
-// tripped the one-pending-per-(issue,agent) unique index, silently dropping B's
-// comment. With recompute-on-merge, B's comment folds into the single task:
-// still one task (no drop, no collision), trigger repointed to B, originator
-// re-stamped to B, and A's comment preserved as coalesced.
 func TestConsecutiveCommentsDifferentOriginatorsFullEnqueuePath(t *testing.T) {
 	if testHandler == nil {
 		t.Skip("database not available")
@@ -595,26 +585,41 @@ func TestConsecutiveCommentsDifferentOriginatorsFullEnqueuePath(t *testing.T) {
 		t.Fatalf("after A's comment expected exactly 1 queued task, got %d", n)
 	}
 
-	// B's comment (different originator) before start → must fold in, NOT drop.
-	cB := insertMemberComment(userB, "second, from B — different user")
+	var firstTask string
+	dbfx.QueryRow(t, `SELECT id FROM agent_task_queue WHERE issue_id=$1 AND status='queued'`, issueID).Scan(&firstTask)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET runtime_connected_apps='[{"toolkit":"first-member"}]'::jsonb WHERE id=$1`, firstTask)
+
+	cB := insertMemberComment(userB, "second request")
 	dbfx.Exec(t, `UPDATE comment SET parent_id=$2 WHERE id=$1`, cB.ID, cA.ID)
 	cB.ParentID = cA.ID
 	testHandler.triggerTasksForComment(ctx, issue, cB, nil, "member", userB, userB, nil, commentSteerRequest{})
 
-	// Still exactly one task (bounded concurrency, no unique-index collision).
-	if n := pendingTaskCountForAgentIssue(t, issueID, agentID); n != 1 {
-		t.Fatalf("after B's comment expected still exactly 1 task (folded in, not dropped/duplicated), got %d", n)
-	}
-	// Trigger repointed to B, originator re-stamped to B, A coalesced.
 	trigger, originator, coalesced := taskTriggerOriginatorCoalesced(t, issueID, agentID)
-	if trigger != uuidToString(cB.ID) {
-		t.Errorf("expected trigger repointed to B's comment %s, got %s", uuidToString(cB.ID), trigger)
+	if trigger != uuidToString(cA.ID) || originator != testUserID || len(coalesced) != 0 {
+		t.Fatal("the queued run must retain its original request and originator")
 	}
-	if originator != userB {
-		t.Errorf("expected originator re-stamped to B (%s), got %s", userB, originator)
+	var firstAppsIntact bool
+	dbfx.QueryRow(t, `SELECT runtime_connected_apps = '[{"toolkit":"first-member"}]'::jsonb FROM agent_task_queue WHERE id=$1`, firstTask).Scan(&firstAppsIntact)
+	if !firstAppsIntact {
+		t.Fatal("the queued run must retain its connected-app snapshot")
 	}
-	if !containsUUID(coalesced, uuidToString(cA.ID)) {
-		t.Errorf("expected A's comment %s preserved as coalesced, got %v", uuidToString(cA.ID), coalesced)
+	dbfx.Exec(t, `UPDATE agent_task_queue SET status='running', started_at=now(), delivered_comment_ids=ARRAY[trigger_comment_id] WHERE id=$1`, firstTask)
+	if w := completeTaskViaHandler(t, firstTask, "done"); w.Code != 200 {
+		t.Fatalf("complete first run: %d: %s", w.Code, w.Body.String())
+	}
+	dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE issue_id=$1`, issueID)
+	if err := testHandler.DrainCommentDeliveryObligations(ctx, 50); err != nil {
+		t.Fatal(err)
+	}
+	trigger, originator, coalesced = taskTriggerOriginatorCoalesced(t, issueID, agentID)
+	if trigger != uuidToString(cB.ID) || originator != userB || len(coalesced) != 0 {
+		t.Fatal("the follow-up must retain its own request and originator")
+	}
+	var followUpHasFirstApps bool
+	dbfx.QueryRow(t, `SELECT COALESCE(runtime_connected_apps @> '[{"toolkit":"first-member"}]'::jsonb, false)
+		FROM agent_task_queue WHERE issue_id=$1 AND status='queued'`, issueID).Scan(&followUpHasFirstApps)
+	if followUpHasFirstApps {
+		t.Fatal("the follow-up inherited the first run's connected apps")
 	}
 }
 

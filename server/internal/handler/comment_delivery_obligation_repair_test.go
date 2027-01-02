@@ -157,6 +157,16 @@ func TestCommentDeliveryObligationRetriesAttributionPolicyReadFailure(t *testing
 			if err := h.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
 				t.Fatal(err)
 			}
+			if blocker != "" {
+				if commentCoveredByAnyActiveTask(t, issue, agent, comment) {
+					t.Fatal("unattributed input joined the queued run")
+				}
+				dbfx.Exec(t, `UPDATE agent_task_queue SET status='completed' WHERE id=$1`, blocker)
+				dbfx.Exec(t, `UPDATE comment_delivery_obligation SET next_attempt_at='-infinity' WHERE comment_id=$1`, comment)
+				if err := h.DrainCommentDeliveryObligations(t.Context(), 50); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if !commentCoveredByAnyActiveTask(t, issue, agent, comment) {
 				t.Fatal("policy recovery failed to retry retained input")
 			}

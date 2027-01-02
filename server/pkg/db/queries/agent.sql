@@ -2730,24 +2730,8 @@ WHERE context->>'wakeup_id' IS NULL AND issue_id = @issue_id
 -- plan; the claim path records the actual embedded subset in
 -- delivered_comment_ids.
 --
--- Recompute-on-merge (MUL-4195 review must-fix #1): originator_user_id,
--- runtime_mcp_overlay and runtime_connected_apps are re-stamped to the NEW
--- trigger comment's originator (computed by the caller). Earlier this only
--- repointed the trigger and kept the old originator's overlay/attribution, so a
--- run answering user B's comment could execute under user A's connected-app
--- capabilities and audit identity. Re-stamping means the single coalescing run
--- carries the latest deliberate instruction's originator and the matching
--- overlay — no cross-user capability bleed, no stale attribution. This also
--- removes the previous originator gate + fresh-enqueue fallback, which could not
--- create a second task anyway (the idx_one_pending_task_per_issue_agent unique
--- index allows only one queued/dispatched task per (issue, agent)) and therefore
--- silently dropped the mismatched-originator comment.
---
--- Returns pgx.ErrNoRows when no queued task exists (it was claimed/started
--- between the dedup check and this call, or the only task is already
--- dispatched/running). The caller must NOT blindly enqueue a fresh task in that
--- case — a dispatched sibling would trip the unique index — it defers to
--- completion reconciliation unless no active task exists at all.
+-- Refresh the attribution and connected-app snapshot only for the same known
+-- originator. A miss leaves the accepted input available for later delivery.
 UPDATE agent_task_queue
 SET coalesced_comment_ids = (
         SELECT COALESCE(array_agg(DISTINCT e), '{}')
@@ -2759,13 +2743,7 @@ SET coalesced_comment_ids = (
     squad_id = COALESCE(sqlc.narg('new_leader_squad_id')::uuid, squad_id),
     trigger_comment_id = @new_trigger_comment_id::uuid,
     trigger_summary = COALESCE(sqlc.narg('new_trigger_summary'), trigger_summary),
-    -- Re-attribution is ATOMIC (MUL-4302): folding a newly-arrived comment moves the
-    -- WHOLE attribution snapshot to that comment's human — person columns, source
-    -- label, delegation lineage, rule version, and evidence — computed by the caller
-    -- as one attribution.Result. Re-stamping only the person columns would leave a
-    -- run showing B accountable while still pointing at A's stale source / evidence /
-    -- level. accountable comes from the resolved Result (finalizeAttribution already
-    -- guaranteed originator ⟹ accountable == originator; the cross-column CHECK backs it).
+    -- Refresh the full attribution snapshot with the new trigger.
     originator_user_id = sqlc.narg('new_originator_user_id')::uuid,
     accountable_user_id = sqlc.narg('new_accountable_user_id')::uuid,
     originator_source = sqlc.narg('new_originator_source'),
@@ -2802,17 +2780,14 @@ WHERE EXISTS (
           OR (t.status = 'deferred' AND t.context->>'channel_issue_media_pending' = 'true')
           OR (t.status = 'deferred' AND sqlc.narg('verification')::text = 'held')
       )
-      -- On a machine that asks for two-step verification, a comment joins only
-      -- a run of the same person in the same state: a comment its author
-      -- verified ('released') never releases a run that is waiting, and one
-      -- that was not ('held') never rides along with a released run.
+      -- Equality also rejects an unknown originator on either side.
+      AND t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
       AND (
           sqlc.narg('verification')::text IS NULL
-          OR (t.originator_user_id = sqlc.narg('new_originator_user_id')::uuid
-              AND CASE sqlc.narg('verification')::text
-                  WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
-                  ELSE t.context->>'two_factor_hold' IS NOT NULL
-              END)
+          OR CASE sqlc.narg('verification')::text
+              WHEN 'released' THEN t.context->>'two_factor_release' IS NOT NULL
+              ELSE t.context->>'two_factor_hold' IS NOT NULL
+          END
       )
       -- Head-scoped (TEN-356, #5914): never fold across HEADs. The physical
       -- unique index is per (issue_id, agent_id, thread), so an insert-race loser can
