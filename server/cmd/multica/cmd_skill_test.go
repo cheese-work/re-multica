@@ -97,7 +97,7 @@ func TestRunSkillImportJsonTreatsDuplicateAsConflictResult(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode request body: %v", err)
 		}
-		if body["url"] != "https://skills.sh/acme/review-helper" {
+		if body["url"] != "https://github.com/acme/review-helper" {
 			t.Fatalf("url = %v", body["url"])
 		}
 		if body["on_conflict"] != "fail" {
@@ -118,7 +118,7 @@ func TestRunSkillImportJsonTreatsDuplicateAsConflictResult(t *testing.T) {
 	t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
 	cmd := newSkillImportTestCmd()
-	_ = cmd.Flags().Set("url", "https://skills.sh/acme/review-helper")
+	_ = cmd.Flags().Set("url", "https://github.com/acme/review-helper")
 	_ = cmd.Flags().Set("output", "json")
 
 	out, err := captureStdout(t, func() error {
@@ -174,7 +174,7 @@ func TestRunSkillImportSendsOnConflictAndPrintsStructuredResult(t *testing.T) {
 	t.Setenv("MULTICA_SERVER_URL", srv.URL)
 
 	cmd := newSkillImportTestCmd()
-	_ = cmd.Flags().Set("url", "https://skills.sh/acme/review-helper")
+	_ = cmd.Flags().Set("url", "https://github.com/acme/review-helper")
 	_ = cmd.Flags().Set("on-conflict", "overwrite")
 	_ = cmd.Flags().Set("output", "json")
 

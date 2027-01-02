@@ -64,6 +64,8 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 				Owner:   "org-a",
 				Repo:    "app",
 			})
+		case "https://github.com/org-a/missing":
+			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{PermissionsMissing: true})
 		case "https://github.com/org-b/other":
 			_ = json.NewEncoder(w).Encode(GitHubRepoTokenResponse{
 				Managed: true,
@@ -166,16 +168,9 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 		t.Fatalf("rOrgB = %+v, want bot ghs_org_b_token", rOrgB)
 	}
 
-	// 3. Host-only admin op & unconnected external repo fall back ONLY on
-	// confirmed personal local runtime; blocked on cross-user, cloud,
-	// ownerless, and unattended autopilot tasks.
-	if got := call(ownerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "host_only"}); got.Mode != "host_fallback" {
-		t.Fatalf("personal local admin op = %+v, want host_fallback", got)
-	}
-	if got := call(ownerToken, ghAuthRequest{RepoURL: "https://github.com/n8n-io/n8n", OperationKind: "repo"}); got.Mode != "host_fallback" {
-		t.Fatalf("personal local external repo = %+v, want host_fallback", got)
-	}
+	// 3. Managed Bot denies administration and external repositories for every initiator.
 	for name, tok := range map[string]string{
+		"owner":      ownerToken,
 		"cross-user": crossToken,
 		"cloud":      cloudToken,
 		"ownerless":  ownerlessToken,
@@ -189,6 +184,9 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 		}
 	}
 
+	if got := call(ownerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/missing"}); got.Mode != "blocked" {
+		t.Fatalf("missing permissions returned %s", got.Mode)
+	}
 	// 4. Server/auth error fails closed even on personal local runtime (never silently borrows local gh).
 	serverBroken.Store(true)
 	if got := call(ownerToken, ghAuthRequest{RepoURL: "https://github.com/org-c/new", OperationKind: "repo"}); got.Mode != "blocked" {
@@ -250,8 +248,8 @@ func TestGHAuthHandler_RoutingCachingRevocationAndStrictGuards(t *testing.T) {
 		AgentGitIdentityMode: "bot",
 	})
 	prevTokenReqs := tokenRequests.Load()
-	if got := call(pausedOwnerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"}); got.Mode != "host_fallback" {
-		t.Fatalf("paused GitHub personal local repo op = %+v, want host_fallback", got)
+	if got := call(pausedOwnerToken, ghAuthRequest{RepoURL: "https://github.com/org-a/app", OperationKind: "repo"}); got.Mode != "blocked" {
+		t.Fatalf("paused GitHub personal local repo op = %+v, want blocked", got)
 	}
 	if tokenRequests.Load() != prevTokenReqs {
 		t.Fatalf("paused GitHub should not mint Bot tokens; upstream calls grew from %d to %d", prevTokenReqs, tokenRequests.Load())
@@ -470,8 +468,19 @@ func TestGHSyncPRHandler_EnforcesPersonalLocalAndNonBotAuth(t *testing.T) {
 		t.Fatal("rejected shim syncs must not reset the local-prs idle backoff")
 	}
 
-	// Personal local task targeting an external unconnected repo succeeds and forwards once.
-	if code := postSync("tok-owner", extPR); code != http.StatusNoContent {
+	if code := postSync("tok-owner", extPR); code != http.StatusForbidden {
+		t.Fatalf("managed owner external repo status = %d, want 403", code)
+	}
+	// Explicit host mode retains owner-only sync.
+	host := tasks["tok-owner"]
+	host.AgentGitIdentityMode = "host"
+	host.TaskID = "t-host"
+	d.registerActiveRepoCheckoutTask("tok-host", host)
+	d.mu.Lock()
+	d.workspaces["ws-1"].settings = json.RawMessage(`{"agent_git_identity_mode":"host","github_enabled":true}`)
+	d.mu.Unlock()
+
+	if code := postSync("tok-host", extPR); code != http.StatusNoContent {
 		t.Fatalf("personal local external repo status = %d, want 204", code)
 	}
 	mu.Lock()
@@ -884,7 +893,7 @@ func TestClearActiveRepoCheckoutTask_CleansGHTokenCacheAndLarkProxy(t *testing.T
 // per-repo dynamic `gh` proxy without later shim/PATH writes overwriting it:
 //   - Warm-pooled Claude reuses the same PID across turns, switches repos
 //     within one turn via `"$MULTICA_GH_PATH"` and `"$MULTICA_CLI_PATH" gh`
-//     even after PATH reordering, falls back to personal local `gh` + syncs PRs
+//     even after PATH reordering, blocks external PR mutations
 //     for external repos, isolates bare `gh`, fails closed while parked/idle,
 //     evicts cached tokens on task end, and enforces revocation + cross-user
 //     blocking on Turn 2;
@@ -1166,7 +1175,7 @@ done
 		return strings.TrimSpace(string(b))
 	}
 
-	// 1. Warm-pooled Claude Turn 1 (personal local runtime): multi-repo switch + external local fallback + PR sync.
+	// 1. Warm-pooled Claude Turn 1 (personal local runtime): multi-repo switch + external PR denial.
 	t1 := Task{
 		ID:                   "u-t1",
 		AuthToken:            "mat_u_t1",
@@ -1197,20 +1206,20 @@ done
 	if got := readTrim("claude-repo-b-1.txt"); got != "GH_TOKEN=ghs_repo_b_t1|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
 		t.Fatalf("turn 1 repo-b = %q", got)
 	}
-	if got := readTrim("claude-ext-pr-1.rc"); got != "ok" {
-		t.Fatalf("turn 1 external PR fallback rc = %q (out=%q)", got, readTrim("claude-ext-pr-1.txt"))
+	if got := readTrim("claude-ext-pr-1.rc"); got != "blocked" {
+		t.Fatalf("turn 1 external PR denial rc = %q (out=%q)", got, readTrim("claude-ext-pr-1.txt"))
 	}
 	syncMu.Lock()
-	if len(syncedPRs) != 1 || syncedPRs[0].RepoOwner != "ext" || syncedPRs[0].RepoName != "open-source" || syncedPRs[0].Number != 77 {
-		t.Fatalf("turn 1 syncedPRs = %+v, want ext/open-source#77", syncedPRs)
+	if len(syncedPRs) != 0 {
+		t.Fatalf("unexpected PR sync: %+v", syncedPRs)
 	}
 	syncMu.Unlock()
 	if got := readTrim("claude-raw-gh-1.txt"); got != "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|HOST_CFG=no" {
 		t.Fatalf("turn 1 bare gh after PATH reorder leaked host creds: %q", got)
 	}
 	p1 := readTrim("claude-prompt-1.txt")
-	if !strings.Contains(p1, "MULTICA_GH_PATH") || !strings.Contains(p1, `MULTICA_CLI_PATH\" gh`) || !strings.Contains(p1, "fall back to local") {
-		t.Fatalf("turn 1 prompt missing unified proxy + fallback instructions:\n%s", p1)
+	if !strings.Contains(p1, "MULTICA_GH_PATH") || !strings.Contains(p1, `MULTICA_CLI_PATH\" gh`) || !strings.Contains(p1, "GitHub App scope are blocked") {
+		t.Fatalf("turn 1 prompt missing unified proxy + scope instructions:\n%s", p1)
 	}
 
 	// Between turns: cached tokens for u-t1 MUST be evicted, and idle MULTICA_GH_PATH / `multica gh` MUST fail closed.
@@ -1273,7 +1282,7 @@ done
 		t.Fatalf("turn 2 cross-user external PR must be blocked, got rc=%q out=%q", got, readTrim("claude-ext-pr-2.txt"))
 	}
 	syncMu.Lock()
-	if len(syncedPRs) != 1 {
+	if len(syncedPRs) != 0 {
 		t.Fatalf("cross-user turn 2 must not trigger PR sync, syncedPRs=%+v", syncedPRs)
 	}
 	syncMu.Unlock()
@@ -1398,16 +1407,7 @@ done
 	}
 }
 
-// TestRunTaskFallbackPathIsolationMatrix verifies Must-fix #1: when the
-// dynamic `gh` proxy shim is unavailable (either HealthPort == 0 or host `gh`
-// not found on PATH) and no Bot token is minted (no authorized repos or HTTP
-// 503), ONLY confirmed direct personal local runs (`RuntimeMode == "local" &&
-// RuntimeOwnerID != "" && InitiatorID == RuntimeOwnerID`) may fall back to
-// host GitHub credentials. Unattended tasks whose accountable owner matches
-// the runtime owner, ownerless runtimes, same-user cloud runtimes, unknown
-// runtime modes, and cross-user runs MUST all strip ambient host credentials
-// and isolate GH_CONFIG_DIR on both cold and warm-pooled runs, while explicit
-// agent custom_env.GH_TOKEN remains preserved.
+// Managed tasks must stay isolated even when proxy and token setup fail.
 func TestRunTaskFallbackPathIsolationMatrix(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell fixtures")
@@ -1461,7 +1461,6 @@ func TestRunTaskFallbackPathIsolationMatrix(t *testing.T) {
 		accountableID  string
 		initiatorID    string
 		customEnv      map[string]string
-		wantIsolated   bool
 		wantCustomTok  string
 	}
 	cases := []fallbackCase{
@@ -1471,42 +1470,36 @@ func TestRunTaskFallbackPathIsolationMatrix(t *testing.T) {
 			runtimeOwnerID: "owner-1",
 			accountableID:  "owner-1",
 			initiatorID:    "",
-			wantIsolated:   true,
 		},
 		{
 			name:           "ownerless_runtime",
 			runtimeMode:    "local",
 			runtimeOwnerID: "",
 			initiatorID:    "owner-1",
-			wantIsolated:   true,
 		},
 		{
 			name:           "same_user_cloud",
 			runtimeMode:    "cloud",
 			runtimeOwnerID: "owner-1",
 			initiatorID:    "owner-1",
-			wantIsolated:   true,
 		},
 		{
 			name:           "unknown_runtime_mode",
 			runtimeMode:    "",
 			runtimeOwnerID: "owner-1",
 			initiatorID:    "owner-1",
-			wantIsolated:   true,
 		},
 		{
 			name:           "cross_user_local",
 			runtimeMode:    "local",
 			runtimeOwnerID: "owner-1",
 			initiatorID:    "other-2",
-			wantIsolated:   true,
 		},
 		{
 			name:           "personal_local_direct",
 			runtimeMode:    "local",
 			runtimeOwnerID: "owner-1",
 			initiatorID:    "owner-1",
-			wantIsolated:   false,
 		},
 		{
 			name:           "unattended_explicit_custom_env",
@@ -1515,7 +1508,6 @@ func TestRunTaskFallbackPathIsolationMatrix(t *testing.T) {
 			accountableID:  "owner-1",
 			initiatorID:    "",
 			customEnv:      map[string]string{"GH_TOKEN": "ghp_explicit_custom_555"},
-			wantIsolated:   true,
 			wantCustomTok:  "ghp_explicit_custom_555",
 		},
 	}
@@ -1661,18 +1653,12 @@ done
 								return
 							}
 
-							if tc.wantIsolated {
-								wantPrefix := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|CFG_SET=yes|HOST_CFG=no|"
-								if !strings.HasPrefix(envLine, wantPrefix) {
-									t.Fatalf("isolated run leaked host credentials: got %q, want prefix %q", envLine, wantPrefix)
-								}
-								if !strings.Contains(promptText, "unavailable") || strings.Contains(promptText, "MULTICA_GH_PATH") {
-									t.Fatalf("isolated run prompt mismatch:\n%s", promptText)
-								}
-							} else {
-								if !strings.Contains(envLine, "GH_TOKEN=ghp_host_gh_token") || !strings.Contains(envLine, "HOST_CFG=yes") {
-									t.Fatalf("confirmed personal local fallback should retain host creds, got %q", envLine)
-								}
+							wantPrefix := "GH_TOKEN=|GITHUB_TOKEN=|GH_ENT=|GITHUB_ENT=|CFG_SET=yes|HOST_CFG=no|"
+							if !strings.HasPrefix(envLine, wantPrefix) {
+								t.Fatalf("isolated run leaked host credentials: got %q, want prefix %q", envLine, wantPrefix)
+							}
+							if !strings.Contains(promptText, "unavailable") || strings.Contains(promptText, "MULTICA_GH_PATH") {
+								t.Fatalf("isolated run prompt mismatch:\n%s", promptText)
 							}
 						})
 					}

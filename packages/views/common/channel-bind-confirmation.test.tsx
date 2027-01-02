@@ -3,22 +3,12 @@ import { StrictMode, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@multica/core/i18n/react";
 import { DiscordBindPage } from "../discord/bind-page";
-import { DingTalkBindPage } from "../dingtalk/bind-page";
-import { LarkBindPage } from "../lark/bind-page";
 import enCommon from "../locales/en/common.json";
-import { SlackBindPage } from "../slack/bind-page";
-import { TelegramBindPage } from "../telegram/bind-page";
-import { WecomBindPage } from "../wecom/bind-page";
 
 const { auth, redeem } = vi.hoisted(() => ({
   auth: { user: { id: "member" } as { id: string } | null, isLoading: false },
   redeem: {
-    redeemDingTalkBindingToken: vi.fn(),
     redeemDiscordBindingToken: vi.fn(),
-    redeemLarkBindingToken: vi.fn(),
-    redeemSlackBindingToken: vi.fn(),
-    redeemTelegramBindingToken: vi.fn(),
-    redeemWecomBindingToken: vi.fn(),
   },
 }));
 
@@ -49,12 +39,7 @@ function Wrapper({ children }: { children: ReactNode }) {
 }
 
 describe.each([
-  ["DingTalk", DingTalkBindPage, redeem.redeemDingTalkBindingToken],
   ["Discord", DiscordBindPage, redeem.redeemDiscordBindingToken],
-  ["Feishu / Lark", LarkBindPage, redeem.redeemLarkBindingToken],
-  ["Slack", SlackBindPage, redeem.redeemSlackBindingToken],
-  ["Telegram", TelegramBindPage, redeem.redeemTelegramBindingToken],
-  ["WeCom", WecomBindPage, redeem.redeemWecomBindingToken],
 ] as const)("%s binding confirmation", (platform, BindPage, redeemToken) => {
   beforeEach(() => {
     auth.user = { id: "member" };

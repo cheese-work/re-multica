@@ -39,7 +39,6 @@ func (h *Handler) ListPluginVaultProjects(w http.ResponseWriter, r *http.Request
 	}
 	if errors.Is(err, pgx.ErrNoRows) ||
 		!capability.Can(row.Member.Role, capability.VaultConnect, capability.Resource{Visible: true}) ||
-		auth.IsTemporarilyDisabledUser(uuidToString(userID), row.Email) ||
 		!auth.IsEmailAccessAllowed(row.Email) {
 		publicapiv1.WriteProblem(w, r, http.StatusNotFound, "not_found", "member not found")
 		return

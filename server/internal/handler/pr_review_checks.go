@@ -22,10 +22,14 @@ func isReviewInput(name string) bool {
 }
 
 func (h *Handler) liveReviewCI(ctx context.Context, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, error) {
-	if !h.PRRefresh.Enabled() {
+	return fetchLiveReviewCI(ctx, h.PRRefresh, installation, owner, name, number, head)
+}
+
+func fetchLiveReviewCI(ctx context.Context, refresh *ghsnapshot.Manager, installation int64, owner, name string, number int32, head string) (*ghsnapshot.PRSnapshot, bool, error) {
+	if !refresh.Enabled() {
 		return nil, false, errors.New("GitHub checks are unavailable")
 	}
-	client := h.PRRefresh.Client()
+	client := refresh.Client()
 	snapshot, err := ghsnapshot.FetchPRSnapshot(ctx, client, installation, owner, name, number)
 	if err != nil || snapshot.HeadSHA != head || snapshot.BaseRef == "" || snapshot.Mergeable != "MERGEABLE" ||
 		snapshot.Lifecycle == nil || (snapshot.Lifecycle.State != "open" && snapshot.Lifecycle.State != "draft") {
@@ -62,6 +66,9 @@ func requiredReviewChecks(ctx context.Context, client *ghsnapshot.Client, instal
 		}
 	}
 	protectionErr := client.GetFreshJSON(ctx, installationID, repo+"/branches/"+escaped, &protection)
+	if ctx.Err() != nil || errors.Is(protectionErr, context.DeadlineExceeded) {
+		return nil, errors.Join(ctx.Err(), protectionErr)
+	}
 	var checks []reviewCheck
 	for _, rule := range rules {
 		if rule.Type == "required_status_checks" {

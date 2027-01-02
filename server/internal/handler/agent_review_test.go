@@ -50,7 +50,7 @@ func reviewAuthorCommit(name string, authoredAt, committedAt time.Time) map[stri
 	return map[string]any{"commit": map[string]any{"author": author, "committer": committer}}
 }
 
-type postedReviewStatus struct{ SHA, State, Context, Description string }
+type postedReviewStatus struct{ SHA, State, Context, Description, TargetURL string }
 
 // AgentReviewPassResponse is the PASS endpoint's reply.
 type AgentReviewPassResponse struct {
@@ -62,26 +62,28 @@ type AgentReviewPassResponse struct {
 
 // fakeReviewGitHub serves one PR, its files and commits, and records statuses.
 type fakeReviewGitHub struct {
-	mu           sync.Mutex
-	statusPerm   string
-	head, base   string
-	labels       []string
-	files        []string
-	authors      []string
-	commits      []any
-	objects      map[string]any
-	failFiles    bool
-	moveHead     bool // the next PR read returns the head, later reads H2
-	labelLater   bool // the next PR read returns the labels, later reads add tier-2
-	nullOnReread bool
-	failStatus   bool
-	loseReply    bool          // accept status writes but answer 502
-	stallPost    chan struct{} // the next status write waits for a receive, then a close
-	etags        bool          // attach validators to PR reads
-	nullLabels   bool          // the PR read returns "labels": null
-	posted       []postedReviewStatus
-	statusPosts  atomic.Int32
-	calls        atomic.Int32 // every request, token mints included
+	mu                  sync.Mutex
+	statusPerm          string
+	head, base, baseRef string
+	labels              []string
+	files               []string
+	authors             []string
+	commits             []any
+	objects             map[string]any
+	failFiles           bool
+	moveHeadAfter       int  // when set, move to H2 after this many PR reads
+	labelLater          bool // the next PR read returns the labels, later reads add tier-2
+	nullOnReread        bool
+	failStatus          bool
+	loseReply           bool          // accept status writes but answer 502
+	stallPost           chan struct{} // the next status write waits for a receive, then a close
+	etags               bool          // attach validators to PR reads
+	nullLabels          bool          // the PR read returns "labels": null
+	posted              []postedReviewStatus
+	statusPosts         atomic.Int32
+	calls               atomic.Int32 // every request, token mints included
+	delay               atomic.Int64 // nanoseconds before each answer
+	stallPath           atomic.Value // string: requests for this path get no answer until it changes
 }
 
 func (g *fakeReviewGitHub) set(f func(g *fakeReviewGitHub)) {
@@ -119,7 +121,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 		write(w, map[string]any{})
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		labels := []map[string]string{}
@@ -130,19 +132,22 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		if g.nullLabels {
 			labelsJSON = nil
 		}
-		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base},
+		write(w, map[string]any{"head": map[string]string{"sha": g.head}, "base": map[string]string{"sha": g.base, "ref": g.baseRef},
 			"labels": labelsJSON, "commits": max(len(g.authors), len(g.commits)), "changed_files": len(g.files)})
 		if g.nullOnReread {
 			g.nullLabels = true
 		}
-		if g.moveHead {
-			g.head, g.moveHead = reviewHeadH2, false
+		if g.moveHeadAfter > 0 {
+			g.moveHeadAfter--
+			if g.moveHeadAfter == 0 {
+				g.head = reviewHeadH2
+			}
 		}
 		if g.labelLater {
 			g.labels, g.labelLater = append(g.labels, "tier-2"), false
 		}
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}/files", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if g.failFiles {
@@ -159,7 +164,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		write(w, out)
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/pulls/{n}/commits", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/pulls/{n}/commits", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		out := []any{}
@@ -174,7 +179,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		write(w, out)
 	})
-	mux.HandleFunc("GET /repos/acme/{repo}/{tail...}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /repos/{owner}/{repo}/{tail...}", func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		if object, ok := g.objects[r.PathValue("tail")]; ok {
@@ -183,7 +188,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 		}
 		http.NotFound(w, r)
 	})
-	mux.HandleFunc("POST /repos/acme/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /repos/{owner}/{repo}/statuses/{sha}", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
 		json.NewDecoder(r.Body).Decode(&body)
 		g.mu.Lock()
@@ -201,7 +206,7 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		g.posted = append(g.posted, postedReviewStatus{SHA: r.PathValue("sha"), State: body["state"], Context: body["context"], Description: body["description"]})
+		g.posted = append(g.posted, postedReviewStatus{SHA: r.PathValue("sha"), State: body["state"], Context: body["context"], Description: body["description"], TargetURL: body["target_url"]})
 		lost := g.loseReply
 		g.mu.Unlock()
 		if lost {
@@ -213,6 +218,18 @@ func (g *fakeReviewGitHub) handler(t *testing.T) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.calls.Add(1)
+		for r.URL.Path == g.stallPath.Load() {
+			select {
+			case <-time.After(5 * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		select {
+		case <-time.After(time.Duration(g.delay.Load())):
+		case <-r.Context().Done():
+			return
+		}
 		g.mu.Lock()
 		if g.etags && strings.Contains(r.URL.Path, "/pulls/") {
 			w.Header().Set("ETag", `"fixture"`)
@@ -236,12 +253,17 @@ type agentReviewFixture struct {
 // a Claude agent ran and authored its commit, and starts a reviewer run on that issue.
 func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFixture {
 	t.Helper()
+	return newAgentReviewFixtureForOwner(t, reviewerProvider, "acme")
+}
+
+func newAgentReviewFixtureForOwner(t *testing.T, reviewerProvider, owner string) agentReviewFixture {
+	t.Helper()
 	if testHandler == nil {
 		t.Skip("database not available")
 	}
 	withFeatureFlag(t, testHandler, featureflags.AgentReviewStatus, true)
 	suffix := uuid.NewString()[:8]
-	f := agentReviewFixture{gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, labels: []string{},
+	f := agentReviewFixture{gh: &fakeReviewGitHub{statusPerm: "write", head: reviewHeadH, base: reviewBaseB, baseRef: "main", labels: []string{},
 		files: []string{"docs/guide.md"}}, installationID: 77_000_000 + int64(uuid.New().ID()%1_000_000), repo: "agent-review-" + suffix}
 	f.authorName = "Author-" + suffix
 	f.gh.authors = []string{f.authorName + " (Multica)"}
@@ -271,8 +293,8 @@ func newAgentReviewFixture(t *testing.T, reviewerProvider string) agentReviewFix
 	dbfx.Cleanup(t, `DELETE FROM github_installation WHERE installation_id = $1`, f.installationID)
 	now := pgtype.Timestamptz{Time: time.Now(), Valid: true}
 	pr, err := testHandler.Queries.UpsertGitHubPullRequest(ctx, db.UpsertGitHubPullRequestParams{WorkspaceID: parseUUID(testWorkspaceID),
-		InstallationID: f.installationID, RepoOwner: "acme", RepoName: f.repo, PrNumber: 7, Title: "docs", State: "open",
-		HtmlUrl: "https://github.com/acme/" + f.repo + "/pull/7", HeadSha: reviewHeadH, PrCreatedAt: now, PrUpdatedAt: now})
+		InstallationID: f.installationID, RepoOwner: owner, RepoName: f.repo, PrNumber: 7, Title: "docs", State: "open",
+		HtmlUrl: "https://github.com/" + owner + "/" + f.repo + "/pull/7", HeadSha: reviewHeadH, PrCreatedAt: now, PrUpdatedAt: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,6 +365,29 @@ func wantReviewStatus(t *testing.T, got postedReviewStatus, sha, state, descPart
 	}
 }
 
+func TestAgentReviewTevoStatusDescription(t *testing.T) {
+	for _, tc := range []struct {
+		name, head, base, provider, state, description string
+	}{
+		{"current PASS", reviewHeadH, reviewBaseB, "codex", "success", "Review passed"},
+		{"stale base", reviewHeadH, reviewBaseC, "codex", "pending", "Review pending"},
+		{"same lab", reviewHeadH, reviewBaseB, "claude", "failure", "Review blocked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newAgentReviewFixtureForOwner(t, tc.provider, "tevo-studio")
+			out := f.recordPass(t, tc.head, tc.base)
+			status := f.gh.last(t)
+			if !out.Posted || out.State != tc.state || status.State != tc.state ||
+				status.SHA != reviewHeadH || status.Context != "agent-review" || status.Description != tc.description {
+				t.Fatalf("GitHub status = %+v (response %+v), want %s with description %q", status, out, tc.state, tc.description)
+			}
+			if out.ReviewerLab == "" || out.Description == status.Description {
+				t.Fatalf("board response lost review details: %+v", out)
+			}
+		})
+	}
+}
+
 func TestAgentReviewPassThenTier2LabelFails(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
 	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" || !out.Posted || out.ReviewerLab != "openai" {
@@ -394,8 +439,8 @@ func TestAgentReviewMergeGateBelowWriteHeadroom(t *testing.T) {
 func TestAgentReviewBaseEditAtSameHeadTurnsPending(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
 	f.recordPass(t, reviewHeadH, reviewBaseB)
-	f.gh.set(func(g *fakeReviewGitHub) { g.base = reviewBaseC })
-	f.webhook(t, "edited", map[string]any{"changes": map[string]any{"base": map[string]any{"ref": map[string]any{"from": "release"}}}})
+	f.gh.set(func(g *fakeReviewGitHub) { g.baseRef = "release" })
+	f.webhook(t, "edited", map[string]any{"changes": map[string]any{"base": map[string]any{"ref": map[string]any{"from": "main"}}}})
 	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "another head, base or label set")
 
 	// A title edit can unlink the PR, so it is checked again and stays pending.
@@ -418,7 +463,7 @@ func TestAgentReviewNewHeadGetsNoCarriedOverSuccess(t *testing.T) {
 
 func TestAgentReviewHeadMovingWhileReadTurnsPending(t *testing.T) {
 	f := newAgentReviewFixture(t, "codex")
-	f.gh.set(func(g *fakeReviewGitHub) { g.moveHead = true })
+	f.gh.set(func(g *fakeReviewGitHub) { g.moveHeadAfter = 2 })
 	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "pending" {
 		t.Fatalf("PASS while the head moved = %+v, want pending", out)
 	}
@@ -759,16 +804,27 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name, state                   string
 		edited, unrelated, unverified bool
+		carry, conflict, forcePush    bool
 	}{
 		{name: "clean overlapping file", state: "success"},
 		{name: "edited work in merge", state: "failure", edited: true},
 		{name: "second parent outside base", state: "failure", unrelated: true},
 		{name: "unverified bot commit", state: "failure", unverified: true},
+		{name: "carried clean merge", state: "success", carry: true},
+		{name: "carried merge with extra edit", state: "pending", carry: true, edited: true},
+		{name: "carried manually resolved conflict", state: "pending", carry: true, conflict: true},
+		{name: "rewritten first parent", state: "pending", carry: true, forcePush: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAgentReviewFixture(t, "codex")
 			oid := func(c string) string { return strings.Repeat(c, 40) }
 			ancestor, baseParent, headParent := oid("3"), oid("4"), oid("5")
+			if tc.carry {
+				f.recordPass(t, reviewHeadH, reviewBaseB)
+				if !tc.forcePush {
+					headParent = reviewHeadH
+				}
+			}
 			ancestorTree, baseTree, headTree, mergedTree := oid("6"), oid("7"), oid("8"), oid("9")
 			ancestorBlob, baseBlob, headBlob, mergedBlob := oid("a"), oid("b"), oid("c"), oid("d")
 			tree := func(sha, blob string) map[string]any {
@@ -783,6 +839,9 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 			incoming := "top\nkeep 1\nkeep 2\nnew bottom\n"
 			head := "new top\nkeep 1\nkeep 2\nbottom\n"
 			merged := "new top\nkeep 1\nkeep 2\nnew bottom\n"
+			if tc.conflict {
+				incoming = "incoming top\nkeep 1\nkeep 2\nbottom\n"
+			}
 			if tc.edited {
 				merged += "extra edit\n"
 			}
@@ -791,10 +850,13 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 				ancestorOnBase = ancestor
 			}
 			f.gh.set(func(g *fakeReviewGitHub) {
+				if tc.carry {
+					g.head = reviewHeadH2
+				}
 				g.commits = []any{
 					reviewAuthorCommit(f.authorName+" (Multica)", reviewCommitTime, reviewCommitTime),
 					map[string]any{
-						"sha": reviewHeadH, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
+						"sha": g.head, "author": map[string]string{"login": "acme-app[bot]", "type": "Bot"},
 						"committer": map[string]string{"login": "web-flow"},
 						"parents":   []any{map[string]string{"sha": headParent}, map[string]string{"sha": baseParent}},
 						"commit": map[string]any{
@@ -818,10 +880,73 @@ func TestAgentReviewGitHubBaseMerge(t *testing.T) {
 					"git/blobs/" + mergedBlob:                     blob(mergedBlob, merged),
 				}
 			})
-			f.recordPass(t, reviewHeadH, reviewBaseB)
+			if tc.carry {
+				f.webhook(t, "synchronize", nil)
+				if tc.state == "success" {
+					got := f.gh.last(t)
+					wantReviewStatus(t, got, reviewHeadH2, "success", "carried from "+reviewHeadH[:7])
+					if want := "https://github.com/acme/" + f.repo + "/pull/7"; got.TargetURL != want {
+						t.Fatalf("status target = %q, want %q", got.TargetURL, want)
+					}
+				}
+			} else {
+				f.recordPass(t, reviewHeadH, reviewBaseB)
+			}
 			if got := f.gh.last(t); got.State != tc.state {
 				t.Fatalf("status = %+v, want %s", got, tc.state)
 			}
 		})
 	}
+}
+
+func TestProviderLimitCancelledRunAddsNoAuthor(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	dbfx.Task(t, f.authorID, testutil.Cols{"status": "cancelled", "started_at": nil, "completed_at": reviewCommitTime.Add(time.Minute), "issue_id": f.issueID, "runtime_id": f.reviewerRuntime})
+	if out := f.recordPass(t, reviewHeadH, reviewBaseB); out.State != "success" {
+		t.Fatalf("unstarted author: %+v", out)
+	}
+}
+
+func TestAgentReviewBaseAdvanceAtSameHead(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.base = reviewBaseC
+		g.objects = map[string]any{
+			"compare/" + reviewBaseB + "..." + reviewBaseC: map[string]any{
+				"merge_base_commit": map[string]string{"sha": reviewBaseB},
+			},
+		}
+	})
+	f.webhook(t, "edited", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.objects["compare/"+reviewBaseB+"..."+reviewBaseC] = map[string]any{
+			"merge_base_commit": map[string]string{"sha": reviewHeadH2},
+		}
+	})
+	f.webhook(t, "edited", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "another head, base or label set")
+}
+
+func TestAgentReviewRetriesUnreadableCarryCompare(t *testing.T) {
+	f := newAgentReviewFixture(t, "codex")
+	f.recordPass(t, reviewHeadH, reviewBaseB)
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.base = reviewBaseC
+	})
+	f.webhook(t, "edited", nil)
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "pending", "Pull request state unreadable")
+
+	f.gh.set(func(g *fakeReviewGitHub) {
+		g.objects = map[string]any{
+			"compare/" + reviewBaseB + "..." + reviewBaseC: map[string]any{
+				"merge_base_commit": map[string]string{"sha": reviewBaseB},
+			},
+		}
+	})
+	// Advance the retry clock only if the failed read scheduled a retry.
+	dbfx.Exec(t, `UPDATE agent_review_pass SET retry_at = now() WHERE pull_request_id = $1 AND retry_at < 'infinity'`, f.prID)
+	testHandler.RetryAgentReviews(t.Context())
+	wantReviewStatus(t, f.gh.last(t), reviewHeadH, "success", "PASS by openai")
 }

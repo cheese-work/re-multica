@@ -557,6 +557,9 @@ func runRepoCheckout(cmd *cobra.Command, args []string) error {
 
 	fmt.Fprintf(os.Stdout, "%s\n", result.Path)
 	fmt.Fprintln(os.Stderr, repoCheckoutSummaryWithOptions(repoURL, result, sparsePaths, repoCheckoutNoSparse))
+	if result.IdentityGuidance != "" {
+		fmt.Fprintln(os.Stderr, result.IdentityGuidance)
+	}
 
 	return nil
 }
@@ -573,6 +576,7 @@ type repoCheckoutResult struct {
 	FetchError       string   `json:"fetch_error"`
 	RefreshSkipped   bool     `json:"refresh_skipped"`
 	SparsePaths      []string `json:"sparse_paths,omitempty"`
+	IdentityGuidance string   `json:"identity_guidance,omitempty"`
 }
 
 // repoCheckoutSummary says what the checkout did. A kept checkout has to read

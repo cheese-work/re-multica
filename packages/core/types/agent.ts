@@ -106,7 +106,14 @@ export interface RuntimeDevice {
    * The daemon's machine-wide task limit and current use, shared by every
    * runtime on the machine. Absent when offline or the daemon cannot report it.
    */
-  daemon_slots?: { max: number; active: number; pending_max?: number };
+  daemon_slots?: {
+    max: number;
+    active: number;
+    pending_max?: number;
+    claim_pause_reported?: boolean;
+    claims_paused_reason?: string;
+    claims_paused_since?: string;
+  };
   last_seen_at: string | null;
   created_at: string;
   updated_at: string;
@@ -227,6 +234,8 @@ export type TaskFailureReason =
   | "runtime_offline"
   | "runtime_access_revoked"
   | "project_access_revoked"
+  | "verification_expired"
+  | "verification_unattributed"
   | "runtime_reconnect_timeout"
   | "runtime_recovery"
   | "manual";
@@ -333,10 +342,15 @@ export interface TaskCancellationActor {
   type: string;
   id?: string;
   name?: string;
+  credential_type?: string;
+  client_platform?: string;
+  reason?: string;
 }
 
 export interface AgentTask {
+  provider_wait_reason?: string;
   capacity_spill_from_runtime_id?: string;
+  capacity_spill_reason?: string;
   /** Owning issue labels supplied by subtree execution-history reads. */
   issue_identifier?: string;
   issue_title?: string;
@@ -362,6 +376,8 @@ export interface AgentTask {
     | "completed"
     | "failed"
     | "cancelled";
+  /** Whose two-step verification a `deferred` run waits for; absent when it waits for none. */
+  needs_verification_from?: string;
   priority: number;
   dispatched_at: string | null;
   started_at: string | null;
@@ -615,6 +631,12 @@ export interface MikaBootstrapResponse extends Agent {
 }
 
 /**
+ * An agent the caller may not open but meets in content they can read
+ * (`GET /api/agent-names`): what it takes to show who it is, and no more.
+ */
+export type AgentName = Pick<Agent, "id" | "name" | "avatar_url">;
+
+/**
  * An agent as the agent list returns it: everything that names, places or
  * picks one. Its prompt and the descriptions of its skills are not part of the
  * list; `AgentDetail` (`GET /api/agents/:id`) carries them.
@@ -721,6 +743,8 @@ export interface Agent {
    * who can see the run.
    */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
+  can_grant_restricted_tool_details_read?: boolean;
   visibility: AgentVisibility;
   /**
    * Authoritative invocation permission mode (MUL-3963). The `visibility`
@@ -942,6 +966,7 @@ export interface UpdateAgentRequest {
   instructions?: string;
   /** Agent owner or workspace owner/admin only. See `Agent.tool_details_visibility`. */
   tool_details_visibility?: AgentToolDetailsVisibility;
+  may_read_restricted_tool_details?: boolean;
   conversation_starters?: AgentConversationStarter[];
   avatar_url?: string;
   runtime_id?: string;

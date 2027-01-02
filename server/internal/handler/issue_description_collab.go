@@ -88,7 +88,7 @@ func descriptionOnlyParams(current db.Issue, description string, sourceTask pgty
 // description, with the payload UpdateIssue gives the same change. `extra`
 // carries what a live save adds for the listeners.
 func (h *Handler) publishIssueDescriptionUpdated(ctx context.Context, prev, issue db.Issue, actorType, actorID string, extra map[string]any) {
-	resp := issueToResponse(issue, h.getIssuePrefix(ctx, issue.WorkspaceID))
+	resp := h.issueWithDeadline(ctx, issue, h.getIssuePrefix(ctx, issue.WorkspaceID))
 	h.fillStatusCategory(ctx, issue.WorkspaceID, projectaccess.Hidden{}, &resp)
 	payload := map[string]any{
 		"issue":                      resp,
@@ -123,7 +123,7 @@ func (h *Handler) publishIssueDescriptionUpdated(ctx context.Context, prev, issu
 
 // writeIssueForCaller answers with the issue as the caller may see it.
 func (h *Handler) writeIssueForCaller(w http.ResponseWriter, r *http.Request, issue db.Issue) {
-	resp := issueToResponse(issue, h.getIssuePrefix(r.Context(), issue.WorkspaceID))
+	resp := h.issueWithDeadline(r.Context(), issue, h.getIssuePrefix(r.Context(), issue.WorkspaceID))
 	hidden, err := h.hiddenProjects(r, uuidToString(issue.WorkspaceID))
 	if err != nil {
 		hidden = projectaccess.Hidden{}
@@ -539,6 +539,7 @@ func (h *Handler) EditIssueDescription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if content == current.Description.String {
+		_ = tx.Rollback(ctx)
 		h.writeIssueForCaller(w, r, current)
 		return
 	}

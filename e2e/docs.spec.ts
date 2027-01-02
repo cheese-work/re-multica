@@ -9,6 +9,7 @@ import { test, expect, type FileChooser, type Page } from "@playwright/test";
 // Tests read the mode from `data-doc-mode`. The few that exist in one mode only
 // skip in the other and say why; run both setups to cover everything.
 import { TestApiClient } from "./fixtures";
+import { signIn } from "./helpers";
 
 type DocMode = "live" | "solo";
 
@@ -32,15 +33,30 @@ test.beforeEach(async ({ page }) => {
   const ws = await api.ensureWorkspace("Product team", `docs-${suffix}`);
   slug = ws.slug;
   await api.markUserOnboarded();
-  await page.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, api.getToken());
+  await signIn(page, api.getToken());
   await page.setViewportSize({ width: 1440, height: 1000 });
 });
 test.afterEach(async () => {
   await api?.cleanup();
   await api?.deleteWorkspace();
+});
+
+test("Docs wrap long table headings before scrolling and keep the last column reachable", async ({ page }) => {
+  const doc = await api.createDoc("Capability ledger", [
+    "| Runtime and test role | Single agent execution | Two independent workers running in parallel | Direct message between team members | Team management permissions |",
+    "| --- | --- | --- | --- | --- |",
+    "| Browser A | Available | Verified with two local tasks | Supported | Allowed |",
+  ].join("\n"));
+  await page.goto(`/${slug}/docs/${doc.id}`);
+  await docMode(page);
+  const wrapper = page.locator("[data-doc-body] .ProseMirror .tableWrapper:visible");
+  for (const width of [1440, 947, 390, 947]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => wrapper.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(width === 390);
+    await wrapper.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+    await expect(wrapper.getByText("Allowed")).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
 });
 
 test("Markdown autosave, folder move, immutable history and restore", async ({
@@ -658,10 +674,7 @@ test("mention a personal doc in an issue without showing its title to teammates"
   await api.addMemberByEmail(email);
   await teammate.markUserOnboarded();
   const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 1000 } });
-  await context.addInitScript((token) => {
-    localStorage.setItem("multica_token", token!);
-    localStorage.setItem("multica:chat:isOpen", "false");
-  }, teammate.getToken());
+  await signIn(context, teammate.getToken());
   const other = await context.newPage();
   await other.goto(`/${slug}/issues/${issue.identifier}`);
   const hidden = other.locator(`a[href$="/docs/${doc.id}"]`);

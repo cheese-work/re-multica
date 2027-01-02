@@ -256,6 +256,12 @@ interface ChatInputProps {
    */
   draftKeyOverride?: string;
   editorKeyOverride?: string;
+  /**
+   * Server chat session ID to bind uploaded draft attachments to at upload
+   * time (`POST /api/upload-file` `chat_session_id`). Keeps project-chat
+   * drafts scoped to the owner's private session before send and after removal.
+   */
+  chatSessionId?: string | null;
   /** Mounted but not shown (the closed floating window): voice input is off. */
   hidden?: boolean;
   /** Saved quotes from this session's replies, sent ahead of the typed text. */
@@ -316,6 +322,7 @@ export function ChatInput({
   onDraftLoaded,
   draftKeyOverride,
   editorKeyOverride,
+  chatSessionId,
   hidden = false,
   annotations: annotationSlot,
   optimisticClear = false,
@@ -336,6 +343,7 @@ export function ChatInput({
   const submitModeOverrideRef = useRef<RunningAgentReply | null>(null);
   const editorRef = useRef<ContentEditorRef>(null);
   const editorAreaRef = useRef<HTMLDivElement>(null);
+
   const composerRef = useRef<HTMLDivElement>(null);
   const activeSessionId = useChatStore((s) => s.activeSessionId);
   const selectedAgentId = useChatStore((s) => s.selectedAgentId);
@@ -368,6 +376,12 @@ export function ChatInput({
   // Embedded surfaces (Agent Builder) still pass `editorKeyOverride` to isolate
   // their own composer.
   const draftKey = draftKeyOverride ?? activeSessionId ?? DRAFT_NEW_SESSION;
+  const resolvedChatSessionId =
+    chatSessionId !== undefined
+      ? chatSessionId || undefined
+      : draftKeyOverride
+        ? undefined
+        : activeSessionId || undefined;
   // Select a primitive — empty-string fallback keeps referential stability.
   const inputDraft = useChatStore((s) => s.inputDrafts[draftKey] ?? "");
   const storeUploads = useChatStore(
@@ -426,6 +440,7 @@ export function ChatInput({
   // `draftKey` answers "what is selected"; this answers "what is loaded". Every
   // write the editor drives must use the latter.
   const editorDraftKeyRef = useRef(draftKey);
+  const editorChatSessionIdRef = useRef(resolvedChatSessionId);
   const uploadPlaceholdersRef = useRef(new Map<string, {
     seen: Set<string>;
     present: Set<string>;
@@ -528,14 +543,22 @@ export function ChatInput({
     gate,
     storageRefusal,
     dismissStorageRefusal,
-  } = useCoordinatedUploads(uploadBinding, storeUploads, {}, uploadGate, editorRef, {
-    resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
-    liveRegistryKey: `chat:${loadedDraftKey}`,
-    isUploadPlaceholderDeleted: (id) => {
-      const placeholders = uploadPlaceholdersRef.current.get(editorDraftKeyRef.current);
-      return placeholders?.seen.has(id) === true && !placeholders.present.has(id);
+  } = useCoordinatedUploads(
+    uploadBinding,
+    storeUploads,
+    { chatSessionId: resolvedChatSessionId },
+    uploadGate,
+    editorRef,
+    {
+      resolveUploadTarget: () => makeUploadBinding(editorDraftKeyRef.current),
+      resolveUploadContext: () => ({ chatSessionId: editorChatSessionIdRef.current }),
+      liveRegistryKey: `chat:${loadedDraftKey}`,
+      isUploadPlaceholderDeleted: (id) => {
+        const placeholders = uploadPlaceholdersRef.current.get(editorDraftKeyRef.current);
+        return placeholders?.seen.has(id) === true && !placeholders.present.has(id);
+      },
     },
-  });
+  );
 
   // Move the editor from the draft it holds to the draft that is selected.
   //
@@ -561,9 +584,16 @@ export function ChatInput({
   // sync effect had already skipped on a dirty editor; and a layout effect is
   // part of the commit, so no pending debounce timer can fire ahead of it.
   const deferredAdoptRef = useRef(false);
+  // Whether a focus request has landed in the loaded draft (see below).
+  const draftFocusedRef = useRef(false);
   useLayoutEffect(() => {
     const loadedKey = editorDraftKeyRef.current;
-    if (loadedKey === draftKey) return;
+    if (loadedKey === draftKey) {
+      // Keep the upload session id in sync when the draft key stays stable
+      // while its backing session initializes (e.g. picking a Project Lead).
+      editorChatSessionIdRef.current = resolvedChatSessionId;
+      return;
+    }
     if (editorRef.current?.hasActiveUploads() === true) {
       // Pinned. Stay bound to the source draft until the upload settles.
       deferredAdoptRef.current = true;
@@ -581,6 +611,8 @@ export function ChatInput({
     pruneDeletedPendingUploads(loadedKey);
     uploadPlaceholdersRef.current.delete(loadedKey);
     editorDraftKeyRef.current = draftKey;
+    editorChatSessionIdRef.current = resolvedChatSessionId;
+    draftFocusedRef.current = false;
     setLoadedDraftKey(draftKey);
     const incoming = useChatStore.getState().inputDrafts[draftKey] ?? "";
     if (!deferredAdoptRef.current) {
@@ -593,7 +625,7 @@ export function ChatInput({
     logger.debug("input.draft adopting after upload settled", { key: draftKey });
     editorRef.current?.adoptContent(incoming);
     setIsEmpty(!incoming.trim());
-  }, [draftKey, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
+  }, [draftKey, resolvedChatSessionId, uploadGate.uploading, commitDraft, pruneDeletedPendingUploads]);
 
   // Grab keyboard focus when the owner bumps `focusRequest` (a new chat was
   // started, or a switch to a chat landed) so the user can type immediately.
@@ -601,9 +633,14 @@ export function ChatInput({
   // yet, so this works even on the first render of a freshly-mounted compose
   // box. `0` is inert on purpose. Handled requests are reported back so the
   // owner can stop passing them to a later composer.
+  //
+  // Loading a draft keeps the previous draft's caret offset, so the first focus
+  // after each load goes to the end. Later ones (the window reopening on the
+  // same chat) leave the caret where the person left it.
   useEffect(() => {
     if (!focusRequest) return;
-    editorRef.current?.focus();
+    editorRef.current?.focus(draftFocusedRef.current ? undefined : "end");
+    draftFocusedRef.current = true;
     onFocusRequestApplied?.(focusRequest);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request
   }, [focusRequest]);
@@ -1449,12 +1486,17 @@ export function ChatInput({
             )}
           </div>
         )}
-        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        {/* The padding sits on the editable surface (ContentEditor's
+            className lands on ProseMirror), so a press in the padding is a
+            press on the editor and focuses it natively instead of landing on
+            the scroll container outside the editor. */}
+        <div ref={editorAreaRef} data-mc="chat-input-editor" className="flex-1 min-h-0 overflow-y-auto">
           <ContentEditor
             // See the editorKey / draftKey split note above — editor identity
             // intentionally tracks neither the session nor the agent.
             key={editorKey}
             ref={editorRef}
+            className="px-3 py-3"
             value={inputDraft}
             placeholder={placeholder}
             onUpdate={(md) => {

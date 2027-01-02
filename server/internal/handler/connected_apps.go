@@ -38,6 +38,8 @@ type AppConnectionResponse struct {
 	LastUsedAt     *string                `json:"last_used_at"`
 	ActionsBlocked bool                   `json:"actions_blocked"`
 	Metadata       *AppConnectionMetadata `json:"metadata,omitempty"`
+
+	LastSuccessfulReadAt *string `json:"last_successful_read_at,omitempty"`
 }
 
 // AgentAppResponse is one app attached to an agent.
@@ -83,6 +85,7 @@ type AppCatalogEntry struct {
 	CategoryID       string `json:"category_id,omitempty"`
 	Curated          bool   `json:"curated"`
 	TeamOnly         bool   `json:"team_only,omitempty"`
+	ServerConfigured bool   `json:"server_configured,omitempty"`
 	RecommendedScope string `json:"recommended_scope,omitempty"`
 	// ConnectMethod is "oauth" or "key" (the member enters an API key or
 	// token); empty for apps that are not Composio toolkits.
@@ -412,6 +415,7 @@ func (h *Handler) ListAppCatalog(w http.ResponseWriter, r *http.Request) {
 			entry.Curated, entry.RecommendedScope = true, curated.Scope
 		}
 		entry.TeamOnly = app.TeamOnly()
+		entry.ServerConfigured = app.ServerConfigured()
 		if entry.TeamOnly {
 			entry.RecommendedScope = connectedapps.ScopeTeam
 		}
@@ -502,19 +506,16 @@ func writeConnectError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // ConnectTeamApp (POST /api/apps/team/connect) starts connecting the
-// workspace's team account for an app. Admins only.
+// workspace's team account for an app.
 func (h *Handler) ConnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	member, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can connect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	req, ok := h.decodeAppSlug(w, r, workspaceID)
 	if !ok {
 		return
@@ -598,19 +599,16 @@ func (h *Handler) ConnectPersonalApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // DisconnectTeamApp (DELETE /api/apps/team/connections/{id}) revokes a team
-// account and cancels the requests waiting on it. Admins only.
+// account and cancels the requests waiting on it.
 func (h *Handler) DisconnectTeamApp(w http.ResponseWriter, r *http.Request) {
 	if !h.appsReady(w, r) {
 		return
 	}
-	_, workspaceID, isAdmin, ok := h.appsMember(w, r)
+	member, ok := h.teamConnectionActor(w, r)
 	if !ok {
 		return
 	}
-	if !isAdmin {
-		writeError(w, http.StatusForbidden, "only workspace admins can disconnect team accounts")
-		return
-	}
+	workspaceID := member.WorkspaceID
 	id, ok := parseUUIDOrBadRequest(w, chi.URLParam(r, "id"), "connection id")
 	if !ok {
 		return

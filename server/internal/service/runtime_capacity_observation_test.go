@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"github.com/jackc/pgx/v5/pgtype"
 	"log/slog"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 func TestRuntimeCapacityObservation(t *testing.T) {
@@ -25,15 +27,15 @@ func TestRuntimeCapacityObservation(t *testing.T) {
 
 	peerActive, peerMax := int64(1), 2
 	reads := 0
-	slots := func(_ context.Context, runtime db.AgentRuntime) (int64, int) {
+	slots := func(_ context.Context, runtime db.AgentRuntime) RuntimeSlotReport {
 		reads++
 		switch util.UUIDToString(runtime.ID) {
 		case f.runtimes[0]:
-			return 4, 4
+			return RuntimeSlotReport{Active: 4, Max: 4}
 		case f.runtimes[1]:
-			return peerActive, peerMax
+			return RuntimeSlotReport{Active: peerActive, Max: peerMax}
 		default:
-			return 0, 3
+			return RuntimeSlotReport{Active: 0, Max: 3}
 		}
 	}
 	check := func(taskID, want string) {
@@ -98,11 +100,11 @@ func TestRuntimeCapacityObservationLeavesConcurrentClaimsOnSource(t *testing.T) 
 	f := newFallbackFixture(t, true)
 	waiting := f.queue("queued", nil)
 	f.exec(`UPDATE workspace SET settings = settings || '{"runtime_capacity_spill_observe":true}' WHERE id = (SELECT workspace_id FROM agent WHERE id=$1)`, f.agentID)
-	slots := func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+	slots := func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		if util.UUIDToString(rt.ID) == f.runtimes[0] {
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		}
-		return 0, 2
+		return RuntimeSlotReport{Active: 0, Max: 2}
 	}
 	var done sync.WaitGroup
 	done.Go(func() {
@@ -132,14 +134,14 @@ func TestCapacitySpillMovesOneQueuedRun(t *testing.T) {
 	first := f.queue("queued", nil)
 	second := f.queue("queued", nil)
 	enableCapacitySpill(f)
-	report := func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+	report := func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		switch util.UUIDToString(rt.ID) {
 		case f.runtimes[0]:
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		case f.runtimes[1]:
-			return 1, 2
+			return RuntimeSlotReport{Active: 1, Max: 2}
 		default:
-			return 0, 0 // An unrelated runtime has no slot report.
+			return RuntimeSlotReport{Active: 0, Max: 0} // An unrelated runtime has no slot report.
 		}
 	}
 	for range 2 {
@@ -190,25 +192,25 @@ func TestCapacitySpillSkipsUnsafeRuns(t *testing.T) {
 			}
 			task := f.queue("queued", cols)
 			peerReads := 0
-			err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+			err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 				switch util.UUIDToString(rt.ID) {
 				case f.runtimes[0]:
 					if name == "unknown source" {
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					}
-					return 2, 2
+					return RuntimeSlotReport{Active: 2, Max: 2}
 				case f.runtimes[1]:
 					peerReads++
 					switch {
 					case name == "both full":
-						return 2, 2
+						return RuntimeSlotReport{Active: 2, Max: 2}
 					case name == "invalid limit":
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					case name == "expired report" && peerReads > 1:
-						return 0, 0
+						return RuntimeSlotReport{Active: 0, Max: 0}
 					}
 				}
-				return 0, 2
+				return RuntimeSlotReport{Active: 0, Max: 2}
 			})
 			if (err != nil) != (name == "failed query") {
 				t.Fatalf("observation error = %v", err)
@@ -381,11 +383,150 @@ func TestCapacitySpillRuntimeLocksAllowEnqueue(t *testing.T) {
 	}
 }
 
-func capacitySpillReports(f *fallbackFixture) func(context.Context, db.AgentRuntime) (int64, int) {
-	return func(_ context.Context, rt db.AgentRuntime) (int64, int) {
+func capacitySpillReports(f *fallbackFixture) func(context.Context, db.AgentRuntime) RuntimeSlotReport {
+	return func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
 		if util.UUIDToString(rt.ID) == f.runtimes[0] {
-			return 2, 2
+			return RuntimeSlotReport{Active: 2, Max: 2}
 		}
-		return 1, 2
+		return RuntimeSlotReport{Active: 1, Max: 2}
+	}
+}
+
+func TestCapacityPressure(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	id := f.queue("queued", nil)
+	enableCapacitySpill(f)
+	source, peer := RuntimeSlotReport{Max: 2, Reason: "low_disk", PausedSeconds: 179}, RuntimeSlotReport{Max: 2}
+	check := func(want int) {
+		t.Helper()
+		err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+			switch util.UUIDToString(rt.ID) {
+			case f.runtimes[0]:
+				return source
+			case f.runtimes[1]:
+				return peer
+			}
+			return RuntimeSlotReport{}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != f.runtimes[want] {
+			t.Fatalf("wanted machine %d, got %v (%v)", want, task.RuntimeID, err)
+		}
+		if want == 1 && !strings.Contains(string(task.Context), "low_disk") {
+			t.Fatal("missing move reason")
+		}
+	}
+	check(0)
+	source.PausedSeconds++
+	peer.Reason = "low_memory"
+	check(0)
+	source.Reason = ""
+	source.Active = 2
+	peer.Reason = "low_disk"
+	check(0)
+	source.Active = 0
+	source.Reason = "low_disk"
+	peer.Reason = ""
+	check(1)
+	check(1)
+}
+
+func TestCapacityContinuation(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": "application"})
+	f.exec(`INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref) VALUES ($1,$2,'github_repo','{"url":"https://github.com/sample/repo"}')`, project, f.fx.WorkspaceID)
+	issue := f.fx.Issue(t, "follow up")
+	f.exec("UPDATE issue SET project_id=$1 WHERE id=$2", project, issue)
+	f.queue("completed", testutil.Cols{"issue_id": issue, "session_id": "previous", "work_dir": "/ws/task/workdir"})
+	id := f.queue("queued", testutil.Cols{"issue_id": issue})
+	source := util.MustParseUUID(f.runtimes[0])
+	probe := NextCheckout(t.Context(), f.svc.Queries, source, pgtype.UUID{})
+	if probe == nil {
+		t.Fatal("missing checkout request")
+	}
+	var proof *protocol.CheckoutProof
+	check := func(want int) {
+		t.Helper()
+		err := f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+			if rt.ID == source {
+				return RuntimeSlotReport{Max: 2, Reason: protocol.LowMemory, PausedSeconds: 180, Checkouts: &protocol.CheckoutReports{f.runtimes[0]: {Proof: proof}}}
+			}
+			return RuntimeSlotReport{Max: 2}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != f.runtimes[want] || task.ForceFreshSession != (want == 1) {
+			t.Fatalf("want %d, got %v fresh %v err %v", want, task.RuntimeID, task.ForceFreshSession, err)
+		}
+		if want == 0 && !strings.Contains(string(task.Context), "checkout_unverified") {
+			t.Fatal("missing wait reason")
+		}
+		if want == 1 && !strings.Contains(string(task.Context), proof.SHA) {
+			t.Fatal("missing pushed commit")
+		}
+	}
+	check(0)
+	proof = &protocol.CheckoutProof{Key: "another task", SHA: strings.Repeat("a", 40), Branch: "topic"}
+	check(0)
+	proof.Key = probe.Key
+	check(0)
+	proof.RemoteVerified = true
+	check(1)
+}
+
+func TestCapacityDirtyOldest(t *testing.T) {
+	f := newFallbackFixture(t, true)
+	enableCapacitySpill(f)
+	project := f.fx.Insert(t, "project", testutil.Cols{"workspace_id": f.fx.WorkspaceID, "title": "app"})
+	f.exec(`INSERT INTO project_resource (project_id,workspace_id,resource_type,resource_ref) VALUES ($1,$2,'github_repo','{"url":"https://github.com/sample/repo"}')`, project, f.fx.WorkspaceID)
+	queue := func(name string) string {
+		issue := f.fx.Issue(t, name)
+		f.exec("UPDATE issue SET project_id=$1 WHERE id=$2", project, issue)
+		f.queue("completed", testutil.Cols{"issue_id": issue, "session_id": name, "work_dir": name})
+		return f.queue("queued", testutil.Cols{"issue_id": issue})
+	}
+	dirty, clean := queue("dirty"), queue("clean")
+	cleanTask, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(clean))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two prior sessions in the same workdir still need just one proof.
+	f.queue("completed", testutil.Cols{"issue_id": cleanTask.IssueID, "session_id": "earlier", "work_dir": "clean"})
+	source := util.MustParseUUID(f.runtimes[0])
+	var cursor pgtype.UUID
+	next := func() *protocol.CheckoutProbe {
+		return NextCheckout(t.Context(), f.svc.Queries, source, cursor)
+	}
+	first := next()
+	if first == nil || first.WorkDir != "dirty" {
+		t.Fatalf("first=%+v", first)
+	}
+	// No proof for the dirty checkout.
+	cursor = util.MustParseUUID(first.TaskID)
+	second := next()
+	if second == nil || second.WorkDir != "clean" {
+		t.Fatalf("dirty checkout starved later work: %+v", second)
+	}
+	proof := &protocol.CheckoutProof{Key: second.Key, Branch: "topic", SHA: strings.Repeat("a", 40), RemoteVerified: true}
+	err = f.svc.ObserveRuntimeCapacity(t.Context(), func(_ context.Context, rt db.AgentRuntime) RuntimeSlotReport {
+		if rt.ID == source {
+			return RuntimeSlotReport{Max: 2, Reason: protocol.LowDisk, PausedSeconds: 181, Checkouts: &protocol.CheckoutReports{f.runtimes[0]: {Proof: proof}}}
+		}
+		return RuntimeSlotReport{Max: 2}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{dirty: f.runtimes[0], clean: f.runtimes[1]} {
+		task, err := f.svc.Queries.GetAgentTask(t.Context(), util.MustParseUUID(id))
+		if err != nil || util.UUIDToString(task.RuntimeID) != want {
+			t.Fatalf("task %s wanted %s: %v", id, want, err)
+		}
 	}
 }

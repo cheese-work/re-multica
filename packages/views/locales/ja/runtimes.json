@@ -1,4 +1,44 @@
 {
+  "host": {
+    "title": "ホストの指標",
+    "history": "ホストの履歴",
+    "no_sample": "ホストの測定データなし",
+    "empty": "この期間に測定データはありません",
+    "loading": "測定データを読み込み中...",
+    "usage": "{{name}} の使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "オフライン",
+    "stale": "古いデータ",
+    "live": "ライブ",
+    "not_measured": "未計測"
+  },
+  "claim_pause": {
+    "since": "{{since}}から",
+    "since_unknown": "開始時刻の報告なし",
+    "waiting": "待機中 · {{reason}}",
+    "banner": "{{name}}の空きを待っている実行があります · {{reason}}",
+    "reason": {
+      "low_disk": "ディスクの空き容量不足",
+      "low_memory": "メモリ不足",
+      "update_hold": "更新中",
+      "paused": "手動で一時停止",
+      "offline": "オフライン",
+      "busy": "すべてのスロットが使用中",
+      "quota": "プロバイダーの利用枠待ち",
+      "unknown": "理由の報告なし"
+    },
+    "resume": {
+      "low_disk": "ディスクの空き容量が回復すると再開します",
+      "low_memory": "メモリが空くと再開します",
+      "update_hold": "更新が終わると再開します",
+      "paused": "運用担当者が再開すると実行できます",
+      "offline": "デーモンが再接続すると再開します",
+      "busy": "スロットが空くと再開します",
+      "quota": "プロバイダーが新しい処理を受け付けると再開します",
+      "unknown": "デーモンの状態を確認してください"
+    }
+  },
   "sandbox": {
     "blocked": "サンドボックスが必要なため実行をブロック中",
     "daemon_sandbox": "サンドボックス",
@@ -223,13 +263,18 @@
       "agent": "エージェント",
       "no_issue": "タスクのない実行",
       "stays_not_an_issue": "タスクに紐づいていないため移動できません。",
-      "stays_no_backup": "使える予備のマシンがありません。エージェントのページで設定してください。",
+      "stays_no_backup": "使える予備のマシンがありません。",
       "stays_cannot_steer": "途中で終了するよう依頼できません。",
       "stays_follow_up": "このタスクの次の実行がすでに待機しています。",
       "stays_no_access": "このエージェントの実行を開始する権限がありません。",
       "stays_project_folder": "このマシンにあるプロジェクトのフォルダーで作業しています。",
       "move": "{{name}} に移す",
-      "move_effect": "使える予備のマシンがありません。{{name}} がこのエージェントの予備になり、実行はそこで続きます。",
+      "move_effect": "実行を移動すると、移動先がエージェントの予備マシンになり、その実行はそこで続きます。",
+      "backup_settings": "予備マシンの設定",
+      "group_backup_or_settled": "予備マシンあり、または移動中・完了",
+      "group_other_staying": "このマシンに残るその他の実行",
+      "run_count_other": "{{count}} 件",
+      "affected_other": "対象の実行：{{count}} 件",
       "move_failed": "実行を移せませんでした。もう一度お試しください。"
     },
     "shutdown": {
@@ -252,6 +297,20 @@
       "toast_cleared": "マシン名をクリアしました",
       "toast_failed": "マシンの名前変更に失敗しました"
     }
+  },
+  "run_verification": {
+    "title": "2 段階認証",
+    "require": "実行の開始前に認証する",
+    "scope": "各自が自分の実行について認証します。すべてのワークスペースに適用されます。",
+    "window": "再認証までの時間",
+    "custom": "カスタム...",
+    "custom_label": "分（{{min}}-{{max}}）",
+    "required": "実行の開始前に必要",
+    "verified_until": "{{time}} まで認証済みです。",
+    "end_now": "今すぐ終了",
+    "save_failed": "2 段階認証の設定を保存できませんでした",
+    "end_failed": "認証を終了できませんでした",
+    "agent_note": "このマシンでは、2 段階認証の後に実行が始まります。"
   },
   "health": {
     "online": {

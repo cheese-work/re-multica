@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/multica-ai/multica/server/internal/inbox"
@@ -35,16 +36,23 @@ func (s *TaskService) noticeExhaustedProviders(ctx context.Context, rows []fallb
 func (s *TaskService) noticeExhaustedProvider(ctx context.Context, workspaceID pgtype.UUID, provider string) error {
 	body := fmt.Sprintf("The %s provider is out of quota or keeps rate limiting. Agents with a runtime order move to their next usable runtime. "+
 		"An agent with none left waits, and a pull request waiting for its review stays unreviewed.", provider)
-	return s.noticeRuntimeManagers(ctx, workspaceID, "task_failed", "exhausted_provider", provider, "Provider "+provider+" is not answering", body)
+	return s.noticeRuntimeManagers(ctx, workspaceID, pgtype.UUID{}, "task_failed", "exhausted_provider", provider, "Provider "+provider+" is not answering", body)
 }
 
-func (s *TaskService) noticeRuntimeManagers(ctx context.Context, workspaceID pgtype.UUID, kind, detail, key, title, body string) error {
+// noticeRuntimeManagers sends nothing when a mark is already set. Marks commit
+// together with the inbox rows.
+func (s *TaskService) noticeRuntimeManagers(ctx context.Context, workspaceID, issueID pgtype.UUID, kind, detail, key, title, body string, marks ...func(pgx.Tx) (bool, error)) error {
 	details, _ := json.Marshal(map[string]string{detail: key})
 	var pending inbox.Deferred
-	err := s.runInTx(ctx, func(qtx *db.Queries) error {
+	err := s.runInTxHandle(ctx, func(tx pgx.Tx, qtx *db.Queries) error {
 		// Two servers sweeping at once must not both send it.
 		if err := qtx.LockProviderOutageNotice(ctx, db.LockProviderOutageNoticeParams{WorkspaceID: workspaceID, Provider: key}); err != nil {
 			return err
+		}
+		for _, mark := range marks {
+			if set, err := mark(tx); err != nil || !set {
+				return err
+			}
 		}
 		sent, err := qtx.HasRuntimeManagerNotice(ctx, db.HasRuntimeManagerNoticeParams{WorkspaceID: workspaceID, Details: details})
 		if err != nil || sent {
@@ -57,7 +65,7 @@ func (s *TaskService) noticeRuntimeManagers(ctx context.Context, workspaceID pgt
 		for _, r := range recipients {
 			if _, _, err := inbox.Deliver(ctx, qtx, &pending, inbox.Notification{Params: db.CreateInboxItemParams{
 				ID: dbid.NewV7(), WorkspaceID: workspaceID, RecipientType: r.Type, RecipientID: r.ID,
-				Type: kind, Severity: "attention", Title: title,
+				IssueID: issueID, Type: kind, Severity: "attention", Title: title,
 				Body:      pgtype.Text{String: body, Valid: true},
 				ActorType: pgtype.Text{String: "system", Valid: true},
 				Details:   details,

@@ -61,9 +61,10 @@ func TestGitHubRateLimitWorkspaceScope(t *testing.T) {
 		row.Quota.Remaining != 550 || row.Quota.Limit != 6000 || !row.Quota.Throttled || row.Quota.ObservedAt.IsZero() {
 		t.Fatalf("unexpected installation row: %+v, quota: %+v", row, row.Quota)
 	}
-	if len(result.Callers) != 2 || result.Callers[0].Class != "GET pulls" || result.Callers[0].Network != 4 ||
+	// Recording the PASS reads the live base branch before evaluating the PR.
+	if len(result.Callers) != 2 || result.Callers[0].Class != "GET pulls" || result.Callers[0].Network != 5 ||
 		result.Callers[1].Class != "POST statuses" || result.Callers[1].Network != 1 {
-		t.Fatalf("callers = %+v, want four PR reads and one status write from this workspace", result.Callers)
+		t.Fatalf("callers = %+v, want five PR reads and one status write from this workspace", result.Callers)
 	}
 	testutil.Call(t, testHandler.GetGitHubRateLimit, request(testWorkspaceID)).Want(http.StatusOK)
 	if got := f.gh.calls.Load() - before; got != 1 {

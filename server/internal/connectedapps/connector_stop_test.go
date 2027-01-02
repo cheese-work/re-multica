@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -38,8 +39,14 @@ func TestWorkspaceStopConnectorRead(t *testing.T) {
 		_, err := remote.upstream.CallTool(ctx, endpoint, "", "get_account_quota", nil)
 		return err
 	}
+	verify := func() error {
+		return remote.apps["sub2api"].connector.verifyRead(ctx, time.Now())
+	}
 	if err := run(); err != nil {
 		t.Fatal(err)
+	}
+	if err := verify(); err != nil {
+		t.Fatalf("verify read with Stop off: %v", err)
 	}
 	upstream.mu.Lock()
 	initialReads := len(upstream.reads)
@@ -55,6 +62,9 @@ func TestWorkspaceStopConnectorRead(t *testing.T) {
 	if err := run(); !errors.Is(err, errConnectorStopped) {
 		t.Fatalf("query with Stop on: got %v", err)
 	}
+	if err := verify(); !errors.Is(err, ConnectorReadFailed) {
+		t.Fatalf("verify read with Stop on: got %v", err)
+	}
 	upstream.mu.Lock()
 	reads := len(upstream.reads)
 	upstream.mu.Unlock()
@@ -67,5 +77,8 @@ func TestWorkspaceStopConnectorRead(t *testing.T) {
 	}
 	if err := run(); err != nil {
 		t.Fatal(err)
+	}
+	if err := verify(); err != nil {
+		t.Fatalf("verify read with Stop off: %v", err)
 	}
 }

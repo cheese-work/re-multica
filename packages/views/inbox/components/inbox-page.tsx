@@ -144,17 +144,21 @@ import { InboxArchivedBar } from "./inbox-bar";
 import { SnoozedInboxList } from "./snoozed-inbox-list";
 import { WaitingInboxList } from "./waiting-inbox-list";
 import { useArchivedInboxRows, useInboxTabPrefetch, useSnoozedInboxRows } from "./use-inbox-tab-rows";
-import { useTypeLabels } from "./inbox-detail-label";
+import { InboxDetailLabel, useTypeLabels } from "./inbox-detail-label";
 import {
   getInboxDisplayTitle,
   inboxRowHref,
   isAutopilotQuotaNotice,
-  isQuotaNotice,
+  isRunVerificationNotice,
+  isTitledByType,
   isQuickCreateOutcome,
   resolveDetailItem,
 } from "./inbox-display";
 import { AutopilotQuotaNotice } from "./autopilot-quota-notice";
 import { AppCallQuotaNotice } from "./app-call-quota-notice";
+import { InstructionChangeNotice } from "./instruction-change-notice";
+import { RunVerificationNotice } from "./run-verification-notice";
+import { StorageQuotaNotice } from "./storage-quota-notice";
 import { QuickCreateFailedNotice, QuickCreateResubmitButton } from "./quick-create-failed-notice";
 import { openQuickCreateFullForm } from "./quick-create-recovery";
 import { InboxEmptyState } from "./inbox-empty-state";
@@ -173,6 +177,7 @@ import {
 import { useInboxIssuePrefetch } from "./use-inbox-issue-prefetch";
 import { useInboxShortcut } from "./use-inbox-shortcut";
 import { InboxAppRequest } from "../../common/app-requests";
+import { ConfigApprovalCard } from "../../common/config-approval-card";
 import { useT } from "../../i18n";
 
 
@@ -184,6 +189,7 @@ export function InboxPage() {
   const { t } = useT("inbox");
   const { t: tCommon } = useT("common");
   const { t: tIssues } = useT("issues");
+  const { t: tAgents } = useT("agents");
   const { searchParams, replace, push } = useNavigation();
   const urlIssue = searchParams.get("issue") ?? "";
   const wsPaths = useWorkspacePaths();
@@ -1599,7 +1605,6 @@ export function InboxPage() {
           openQuestions={v1OpenQuestions}
           onSelect={handleSelect}
           onSelectIssue={handleSelectWorkingIssue}
-          onAction={handleArchive}
           workingOnlyFilter={effectiveFilters.agent === "running"}
           isHydrating={v1WorkingLoading}
           isGuest={isGuest}
@@ -1633,7 +1638,6 @@ export function InboxPage() {
           loadingMore={archiveQuery.isFetchingNextPage}
           loadMoreError={archiveQuery.isFetchNextPageError}
           onSelect={handleSelect}
-          onAction={isArchivedView ? handleUnarchive : handleArchive}
           emptyLabel={
             hasActiveFilters && visibleItems.length === 0
               ? t(($) => $.filters.empty)
@@ -1850,14 +1854,19 @@ export function InboxPage() {
       {!isAutopilotQuotaNotice(detailItem.type) && (
         <>
           <h2 className="text-title font-semibold">
-            {isQuotaNotice(detailItem.type)
+            {isTitledByType(detailItem)
               ? typeLabels[detailItem.type]
               : detailItem.type === "quick_create_failed"
                 ? t(($) => $.detail.quick_create_failed_title)
                 : getInboxDisplayTitle(detailItem)}
           </h2>
           <p className="mt-1 text-body text-muted-foreground">
-            {typeLabels[detailItem.type]} · {timeAgo(detailItem.created_at)}
+            {isRunVerificationNotice(detailItem) || detailItem.type === "instruction_change_requested" ? (
+              <InboxDetailLabel item={detailItem} />
+            ) : (
+              typeLabels[detailItem.type]
+            )}{" "}
+            · {timeAgo(detailItem.created_at)}
           </p>
         </>
       )}
@@ -1865,6 +1874,12 @@ export function InboxPage() {
         <AutopilotQuotaNotice item={detailItem} />
       ) : detailItem.type === "app_tool_calls_quota_exceeded" ? (
         <AppCallQuotaNotice item={detailItem} />
+      ) : detailItem.type === "storage_quota_exceeded" ? (
+        <StorageQuotaNotice item={detailItem} />
+      ) : detailItem.type === "instruction_change_requested" ? (
+        <InstructionChangeNotice item={detailItem} />
+      ) : isRunVerificationNotice(detailItem) ? (
+        <RunVerificationNotice />
       ) : detailItem.type === "quick_create_failed" ? (
         <QuickCreateFailedNotice item={detailItem} />
       ) : detailItem.type === "project_owner_joined" && detailItem.details?.joined_by ? (
@@ -1876,6 +1891,11 @@ export function InboxPage() {
           {detailItem.body}
         </div>
       ) : null}
+      {detailItem.type === "runtime_queue_notice" && detailItem.details?.agent_id && (
+        <AppLink className="mt-4 inline-block text-body underline" href={wsPaths.agentDetail(detailItem.details.agent_id)}>
+          {tAgents(($) => $.creation_studio.done.open_agent)}
+        </AppLink>
+      )}
       {detailItem.type === "account_security" && (
         <AppLink className="mt-4 inline-block text-body underline" href={`${wsPaths.settings()}?tab=profile&section=two-step-verification`}>
           {t(($) => $.detail.open_security_settings)}
@@ -1887,6 +1907,8 @@ export function InboxPage() {
           chatSessionId={detailItem.details.chat_session_id}
         />
       )}
+      {detailItem.type === "config_approval_requested" && detailItem.details?.proposal_id &&
+        <ConfigApprovalCard workspaceId={wsId} proposalId={detailItem.details.proposal_id} />}
       {isQuickCreateOutcome(detailItem.type) && detailItem.details?.original_prompt && (
         <div className="mt-4 rounded-md border bg-muted/40 p-3">
           <p className="text-caption font-medium text-muted-foreground">
@@ -1898,8 +1920,10 @@ export function InboxPage() {
       <div
         className={cn(
           "flex gap-2",
-          // This notice has its own buttons: keep the two rows apart.
-          isAutopilotQuotaNotice(detailItem.type) ? "mt-8" : "mt-4",
+          // These notices have their own buttons: keep the two rows apart.
+          isAutopilotQuotaNotice(detailItem.type) || detailItem.type === "instruction_change_requested"
+            ? "mt-8"
+            : "mt-4",
         )}
       >
         {(detailItem.type === "doc_comment" || detailItem.type === "doc_mentioned") &&

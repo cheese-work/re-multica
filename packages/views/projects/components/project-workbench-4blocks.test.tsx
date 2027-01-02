@@ -16,7 +16,8 @@ import {
   type WorkbenchLeadAgentOption,
 } from "./lead-agent-selector-list";
 import { ProjectLeadChooser, ProjectWorkbenchLeadPicker } from "./project-workbench-lead-picker";
-import { createOverviewDraft } from "@multica/core/projects";
+import userEvent from "@testing-library/user-event";
+import { createOverviewDraft, projectResourcesOptions } from "@multica/core/projects";
 import { ProjectWorkbenchOverview } from "./project-workbench-overview";
 import {
   readSavedWorkbenchDisplay,
@@ -32,6 +33,7 @@ vi.mock("@multica/core/auth", () => ({
   useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: "user-1" } }),
 }));
 vi.mock("@multica/core/paths", () => ({
+  useCurrentWorkspace: () => ({ id: "ws-1", slug: "ws-1", repos: [] }),
   useWorkspacePaths: () => ({
     newAgent: () => "/ws-1/agents/new",
     projects: () => "/ws-1/projects",
@@ -54,8 +56,15 @@ vi.mock("../../editor", () => ({
     <div data-testid="mock-content-editor">{value}</div>
   ),
 }));
-vi.mock("./project-resources-section", () => ({
-  ProjectResourcesSection: () => <div data-testid="mock-resources-section" />,
+const moveProject = vi.hoisted(() => vi.fn());
+vi.mock("../../extensions/project-folders", () => ({
+  useProjectFolders: () => ({
+    labels: { group: "Folder", noFolder: "No folder" },
+    folders: [{ id: "folder-1", name: "Operations" }],
+    folderOf: new Map(),
+    canFile: true,
+    moveProject,
+  }),
 }));
 vi.mock("./project-lead-picker", () => ({
   ProjectLeadPicker: ({ renderTrigger }: { renderTrigger: (name: string) => React.ReactNode }) => (
@@ -269,7 +278,7 @@ describe("Project Workbench 4-block redesign", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
-  it("Block 3: Overview embeds inline core properties, collapsible More properties, and omits Progress, Breakdown, and Recent activity", () => {
+  it("Block 3: Overview embeds inline core properties, collapsible More properties, and omits Progress, Breakdown, and Recent activity", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const project = {
       id: "proj-1",
@@ -288,6 +297,23 @@ describe("Project Workbench 4-block redesign", () => {
       archived_at: null,
     } as unknown as Project;
 
+    const resourceKey = projectResourcesOptions("ws-1", project.id).queryKey;
+    qc.setQueryDefaults(resourceKey, { staleTime: Infinity });
+    qc.setQueryData(resourceKey, {
+      resources: [{
+        id: "repo-1",
+        project_id: project.id,
+        workspace_id: "ws-1",
+        resource_type: "github_repo",
+        resource_ref: { url: "https://github.com/acme/beacon" },
+        label: null,
+        position: 0,
+        created_at: "2026-04-10T00:00:00Z",
+        created_by: "user-1",
+      }],
+      total: 1,
+    });
+
     render(
       wrap(
         <ProjectWorkbenchOverview
@@ -300,6 +326,12 @@ describe("Project Workbench 4-block redesign", () => {
         qc,
       ),
     );
+
+    expect(screen.getByRole("button", { name: "Verify checkout" })).toBeVisible();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Folder" }));
+    await user.click(await screen.findByRole("option", { name: "Operations" }));
+    expect(moveProject).toHaveBeenCalledWith(project.id, "folder-1");
 
     expect(screen.getByTestId("project-overview-core-properties")).toBeTruthy();
     expect(screen.queryByTestId("project-overview-more-properties-panel")).toBeNull();

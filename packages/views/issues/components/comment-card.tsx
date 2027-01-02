@@ -102,6 +102,7 @@ import { RunLabel } from "./run-label";
 import { CommentMcpBadge } from "./comment-mcp-badge";
 import { CommentOriginBadge } from "./comment-origin-badge";
 import { CommentBodyContent, commentVisibleText, isOpenQuestion } from "./agent-question-card";
+import { SourceApprovalCards } from "../../common/source-approval-cards";
 import { QuestionAnnotationsProvider } from "./question-annotations";
 import { CommentReplyActions } from "./comment-reply-actions";
 import { getSecretScanningExtension } from "../../extensions";
@@ -462,6 +463,7 @@ function useEditAttachmentState(
 ) {
   const { t } = useT("issues");
   const { t: tEditor } = useT("editor");
+  const locale = useLocale();
   // Uploads for this edit session (MUL-5181) — coordinator-owned, persisted in
   // the draft store keyed by the edit draft so scroll-out/close no longer drops
   // an in-flight upload.
@@ -601,7 +603,7 @@ function useEditAttachmentState(
         toast.error(
           errorCode(err) === "revision_conflict"
             ? t(($) => $.revision.conflict)
-            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed)),
+            : commentWriteErrorMessage(err, t, t(($) => $.comment.update_failed), locale),
         );
         return false;
       }
@@ -1368,6 +1370,7 @@ function CommentRowImpl({
               <CommentBodyContent issueId={issueId} entry={entry} />
             </div>
           </CollapsibleCommentBody>
+          {currentUserId && <SourceApprovalCards conversation="issue_id" conversationId={issueId} sourceId={entry.id} className={REPLY_BODY_INSET} />}
           <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", REPLY_BODY_INSET)} />
           <CommentReplyActions
             issueId={issueId}
@@ -2230,6 +2233,7 @@ function CommentCardImpl({
                     <CommentBodyContent issueId={issueId} entry={entry} />
                   </div>
                 </CollapsibleCommentBody>
+                {currentUserId && <SourceApprovalCards conversation="issue_id" conversationId={issueId} sourceId={entry.id} className={ROOT_BODY_INDENT} />}
                 <AttachmentList attachments={entry.attachments} content={commentVisibleText(entry)} className={cn("mt-1.5", ROOT_BODY_INDENT)} />
                 <CommentReplyActions
                   issueId={issueId}

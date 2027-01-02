@@ -26,7 +26,7 @@ Na página **Skills** do espaço de trabalho, escolha **Nova skill**. Quatro op�
 |---|---|
 | **Criar manualmente** | Começar a escrever a partir de um `SKILL.md` em branco. |
 | **Importar localmente** | Escolher uma pasta que contenha `SKILL.md` ou um arquivo `.skill` / `.zip` neste computador. |
-| **Importar de URL** | Importar uma skill publicada no GitHub, ClawHub ou Skills.sh. |
+| **Importar de URL** | Importar uma skill publicada no GitHub, ClawHub. |
 | **Copiar de um runtime** | Escanear skills em um computador conectado e copiar as selecionadas para o espaço de trabalho. |
 
 Copiar de um runtime cria um retrato dos arquivos naquele momento. Alterações posteriores nos arquivos locais não atualizam automaticamente a versão do espaço de trabalho; reimporte ou edite no Multica.
@@ -43,18 +43,14 @@ Na importação por URL, `HTTPS://` e `https://` são equivalentes. As letras ma
 
 ## Atualizando uma skill importada [#updating-an-imported-skill]
 
-Uma skill importada do GitHub, ClawHub ou Skills.sh mantém referência à sua origem. Para baixar a versão mais recente, use **Atualizar** na página da skill (ou **Atualizar da origem** no menu da linha na lista) ou use a CLI:
-
-```bash
-multica skill refresh <skill-id>
-```
+Apenas o proprietário do espaço de trabalho pode importar de uma URL ou atualizar da origem no aplicativo web.
 
 A skill é baixada novamente da origem e substituída no local:
 
 - **Preservado**: a identidade da skill, incluindo atribuições a agentes, etiquetas, criador e data de criação. Os agentes mantêm a skill sem precisar adicioná-la de novo.
 - **Substituído**: nome (se a origem a renomeou), descrição, `SKILL.md` e todos os arquivos de apoio. Edições locais na skill são sobrescritas.
 
-O criador da skill e os `owner` e `admin` do espaço de trabalho podem atualizar a partir da origem. Skills criadas manualmente, importadas de arquivo compactado ou copiadas de um runtime não possuem origem hospedada e não podem ser atualizadas assim; reimporte-as em vez disso.
+Skills criadas manualmente, importadas de arquivo compactado ou copiadas de um runtime não possuem origem hospedada e não podem ser atualizadas assim; reimporte-as em vez disso.
 
 Para atualizar várias skills de uma vez, selecione-as na lista de skills e escolha **Atualizar** na barra de seleção. Cada skill selecionada com origem hospedada é baixada novamente da origem; skills sem origem são ignoradas.
 
@@ -83,7 +79,7 @@ Ao criar ou editar uma skill, `SKILL.md` pode ter no máximo 1 MiB de texto UTF-
 
 ## Anexando a um agente
 
-Depois de criar ou importar uma skill, adicione-a a agentes específicos para que eles possam carregá-la automaticamente: escolha **Adicionar a um agente** na página da skill ou abra a aba **Skills** do agente e clique em **Adicionar skill**. O agente decide quando carregar uma skill vinculada com base na descrição dela. Você também pode digitar `$` em uma mensagem de chat ou comentário de tarefa para escolher qualquer skill do espaço de trabalho que você possa visualizar e montá-la apenas para aquela execução, sem vínculo permanente (sujeito às suas permissões e às permissões da execução).
+Depois de criar uma skill ou importar um arquivo local, adicione-a a agentes específicos para que eles possam carregá-la automaticamente: escolha **Adicionar a um agente** na página da skill ou abra a aba **Skills** do agente e clique em **Adicionar skill**. O agente decide quando carregar uma skill vinculada com base na descrição dela. Você também pode digitar `$` em uma mensagem de chat ou comentário de tarefa para escolher qualquer skill do espaço de trabalho que você possa visualizar e montá-la apenas para aquela execução, sem vínculo permanente (sujeito às suas permissões e às permissões da execução).
 
 Escolha a skill no menu `$` para inserir o link na mensagem. Digitar apenas o nome não adiciona a skill à execução. Na descrição de uma tarefa, em documentos e no Runbook de uma automação, o link serve apenas de referência.
 
@@ -139,7 +135,7 @@ O Acesso decide quem pode encontrar e abrir uma skill, não o que um agente diz 
 
 ## Permissões de edição
 
-Qualquer membro do espaço de trabalho pode criar ou importar uma skill. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros que podem vê-la podem usá-la, mas não sobrescrever seu conteúdo.
+Qualquer membro do espaço de trabalho pode criar uma skill ou importar um arquivo local. O criador e os `owner` e `admin` do espaço de trabalho podem modificá-la ou excluí-la; outros membros que podem vê-la podem usá-la, mas não sobrescrever seu conteúdo.
 
 A exclusão é permanente e remove a skill de todos os agentes ao mesmo tempo.
 

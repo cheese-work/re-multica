@@ -1,4 +1,44 @@
 {
+  "host": {
+    "title": "主機指標",
+    "history": "主機歷史",
+    "no_sample": "暫無主機樣本",
+    "empty": "此時間範圍內沒有樣本",
+    "loading": "正在載入樣本...",
+    "usage": "{{name}} 使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "離線",
+    "stale": "資料已過期",
+    "live": "即時",
+    "not_measured": "未測量"
+  },
+  "claim_pause": {
+    "since": "自 {{since}} 起",
+    "since_unknown": "未回報開始時間",
+    "waiting": "等待中 · {{reason}}",
+    "banner": "有執行項目正在等待 {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "磁碟空間不足",
+      "low_memory": "記憶體不足",
+      "update_hold": "正在更新",
+      "paused": "已手動暫停",
+      "offline": "離線",
+      "busy": "所有槽位均已占用",
+      "quota": "等待供應商配額",
+      "unknown": "未回報原因"
+    },
+    "resume": {
+      "low_disk": "磁碟空間恢復後自動繼續",
+      "low_memory": "有可用記憶體後自動繼續",
+      "update_hold": "更新結束後繼續",
+      "paused": "操作人員恢復工作指派後繼續",
+      "offline": "常駐程式重新連線後繼續",
+      "busy": "有空閒槽位後繼續",
+      "quota": "供應商允許更多工作後繼續",
+      "unknown": "請檢查常駐程式狀態"
+    }
+  },
   "sandbox": {
     "blocked": "需要沙箱 · 已封鎖執行",
     "daemon_sandbox": "沙箱",
@@ -223,13 +263,18 @@
       "agent": "代理程式",
       "no_issue": "沒有任務的執行",
       "stays_not_an_issue": "不屬於任何任務，無法移動。",
-      "stays_no_backup": "沒有可用的備用機器。請在代理程式頁面設定。",
+      "stays_no_backup": "沒有可用的備用機器。",
       "stays_cannot_steer": "無法請求它提前結束。",
       "stays_follow_up": "它在此任務上的下一個執行已在等待。",
       "stays_no_access": "你無權啟動此代理程式的執行。",
       "stays_project_folder": "它在這台機器上的專案資料夾中工作。",
       "move": "移到 {{name}}",
-      "move_effect": "沒有可用的備用機器。{{name}} 會成為該代理程式的備用機器，執行會在那裡繼續。",
+      "move_effect": "移動執行後，目標機器將成為該代理程式的備用機器，這次執行會在那裡繼續。",
+      "backup_settings": "備用機器設定",
+      "group_backup_or_settled": "已有備用機器、正在轉移或已結束",
+      "group_other_staying": "留在此機器上的其他執行",
+      "run_count_other": "{{count}} 次執行",
+      "affected_other": "{{count}} 次執行受影響",
       "move_failed": "無法移動執行。請再試一次。"
     },
     "shutdown": {
@@ -252,6 +297,20 @@
       "toast_cleared": "已清除機器名稱",
       "toast_failed": "重新命名機器失敗"
     }
+  },
+  "run_verification": {
+    "title": "兩步驟驗證",
+    "require": "執行開始前需要驗證",
+    "scope": "每個人為自己發起的執行驗證，對所有工作區生效。",
+    "window": "再次驗證間隔",
+    "custom": "自訂...",
+    "custom_label": "分鐘（{{min}}-{{max}}）",
+    "required": "執行開始前需要驗證",
+    "verified_until": "你的驗證在 {{time}} 前有效。",
+    "end_now": "立即結束",
+    "save_failed": "無法儲存兩步驟驗證設定",
+    "end_failed": "無法結束你的驗證",
+    "agent_note": "在這台機器上，執行需要通過兩步驟驗證後才會開始。"
   },
   "health": {
     "online": {

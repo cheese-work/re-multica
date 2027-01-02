@@ -13,6 +13,7 @@ import (
 type agentReviewGitObject struct{ SHA string }
 
 type agentReviewCommit struct {
+	SHA       string
 	Author    struct{ Login, Type string }
 	Committer struct{ Login string }
 	Parents   []agentReviewGitObject
@@ -175,4 +176,40 @@ func agentReviewCleanTextMerge(ctx context.Context, read agentReviewGitRead, our
 	cmd.Dir = scratch
 	actual, err := cmd.Output()
 	return err == nil && bytes.Equal(actual, expected)
+}
+
+// agentReviewCarryPass returns the clean first-parent suffix after the reviewed
+// head. A non-nil, empty suffix proves a base-only advance.
+func agentReviewCarryPass(ctx context.Context, read agentReviewGitRead, commits []agentReviewCommit, reviewedHead, reviewedBase, head, base string) map[string]struct{} {
+	for _, sha := range []string{reviewedHead, reviewedBase, head, base} {
+		if !agentReviewSHA.MatchString(sha) {
+			return nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if reviewedBase != base {
+		var comparison struct {
+			MergeBaseCommit agentReviewGitObject `json:"merge_base_commit"`
+		}
+		if read(ctx, "/compare/"+reviewedBase+"..."+base+"?per_page=1", &comparison) != nil ||
+			comparison.MergeBaseCommit.SHA != reviewedBase {
+			return nil
+		}
+	}
+
+	bySHA := make(map[string]agentReviewCommit, len(commits))
+	for _, commit := range commits {
+		bySHA[commit.SHA] = commit
+	}
+	carried := make(map[string]struct{})
+	for sha := head; sha != reviewedHead; {
+		commit, found := bySHA[sha]
+		if _, seen := carried[sha]; seen || !found || !agentReviewCleanBaseMerge(ctx, read, commit, base) {
+			return nil
+		}
+		carried[sha] = struct{}{}
+		sha = commit.Parents[0].SHA
+	}
+	return carried
 }

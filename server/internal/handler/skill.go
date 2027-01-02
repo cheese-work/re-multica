@@ -798,7 +798,9 @@ func (h *Handler) UpdateSkill(w http.ResponseWriter, r *http.Request) {
 				writeSkillAccessDisabled(w)
 				return
 			}
-			if admission, ok = feature.addition(r.Context(), skillAccessOperation(before)); !ok {
+			if admission, ok = feature.decide(skillAccessOperation(before)); !ok {
+				_ = tx.Rollback(r.Context())
+				admission.rejected(r.Context())
 				writeFeatureLocked(w, entitlement.FeatureSkillAccessMembers)
 				return
 			}
@@ -1249,7 +1251,6 @@ type importSource int
 
 const (
 	sourceClawHub importSource = iota
-	sourceSkillsSh
 	sourceGitHub
 )
 
@@ -1274,8 +1275,8 @@ func detectImportSource(raw string) (importSource, string, error) {
 
 	host := strings.ToLower(parsed.Hostname())
 	switch {
-	case host == "skills.sh" || host == "www.skills.sh":
-		return sourceSkillsSh, normalized, nil
+	case blockedSkillSource(parsed):
+		return 0, "", errBlockedSkillSource
 	case host == "clawhub.ai" || host == "www.clawhub.ai":
 		return sourceClawHub, normalized, nil
 	case host == "github.com" || host == "www.github.com":
@@ -1285,7 +1286,7 @@ func detectImportSource(raw string) (importSource, string, error) {
 		if !strings.Contains(raw, "/") || !strings.Contains(raw, ".") {
 			return sourceClawHub, raw, nil
 		}
-		return 0, "", fmt.Errorf("unsupported source: %s (supported: clawhub.ai, skills.sh, github.com)", host)
+		return 0, "", fmt.Errorf("unsupported source: %s (supported: clawhub.ai, github.com)", host)
 	}
 }
 
@@ -2651,18 +2652,26 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	if strategy == "" {
 		strategy = importOnConflictFail
 	}
-	access, ok := h.resolveNewSkillAccess(w, r, workspaceUUID, creatorUUID, req.Visibility, req.VisibleTo)
-	if !ok {
+	source, normalized, err := detectImportSource(req.URL)
+	if errors.Is(err, errBlockedSkillSource) {
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
-
-	source, normalized, err := detectImportSource(req.URL)
+	if !h.requireSkillImportOwner(w, r, workspaceID, creatorID) {
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	httpClient := &http.Client{Timeout: 30 * time.Second}
+	access, ok := h.resolveNewSkillAccess(w, r, workspaceUUID, creatorUUID, req.Visibility, req.VisibleTo)
+	if !ok {
+		return
+	}
+
+	var policy skillSourceTransport
+	httpClient := policy.client()
 
 	// Bound the whole server-side fetch under an overall deadline that is
 	// shorter than the reverse-proxy / CDN gateway timeout in front of the API.
@@ -2676,10 +2685,12 @@ func (h *Handler) ImportSkill(w http.ResponseWriter, r *http.Request) {
 	switch source {
 	case sourceClawHub:
 		imported, err = fetchFromClawHub(ctx, httpClient, normalized)
-	case sourceSkillsSh:
-		imported, err = fetchFromSkillsSh(ctx, httpClient, normalized)
 	case sourceGitHub:
 		imported, err = fetchFromGitHub(ctx, httpClient, normalized)
+	}
+	if refusal := policy.refusal.Load(); refusal != nil {
+		writeError(w, http.StatusForbidden, (*refusal).Error())
+		return
 	}
 	if err != nil {
 		status, msg := importSkillErrorResponse(ctx, err)

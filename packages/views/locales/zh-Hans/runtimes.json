@@ -1,4 +1,44 @@
 {
+  "host": {
+    "title": "主机指标",
+    "history": "主机历史",
+    "no_sample": "暂无主机采样",
+    "empty": "此时间范围内没有采样",
+    "loading": "正在加载采样...",
+    "usage": "{{name}} 使用率",
+    "capacity": "{{used}} / {{total}} GiB",
+    "temperature": "{{value}} °C",
+    "offline": "离线",
+    "stale": "数据已过期",
+    "live": "实时",
+    "not_measured": "未测量"
+  },
+  "claim_pause": {
+    "since": "自 {{since}} 起",
+    "since_unknown": "未报告开始时间",
+    "waiting": "等待中 · {{reason}}",
+    "banner": "有运行正在等待 {{name}} · {{reason}}",
+    "reason": {
+      "low_disk": "磁盘空间不足",
+      "low_memory": "内存不足",
+      "update_hold": "正在更新",
+      "paused": "已手动暂停",
+      "offline": "离线",
+      "busy": "所有槽位均已占用",
+      "quota": "等待供应商配额",
+      "unknown": "未报告原因"
+    },
+    "resume": {
+      "low_disk": "磁盘空间恢复后自动继续",
+      "low_memory": "内存可用后自动继续",
+      "update_hold": "更新结束后继续",
+      "paused": "操作人员恢复任务分派后继续",
+      "offline": "守护进程重新连接后继续",
+      "busy": "有空闲槽位后继续",
+      "quota": "供应商允许更多任务后继续",
+      "unknown": "请检查守护进程状态"
+    }
+  },
   "sandbox": {
     "blocked": "需要沙箱 · 已阻止运行",
     "daemon_sandbox": "沙箱",
@@ -223,13 +263,18 @@
       "agent": "智能体",
       "no_issue": "没有任务的运行",
       "stays_not_an_issue": "不属于任何任务，无法移动。",
-      "stays_no_backup": "没有可用的备用机器。请在智能体页面设置。",
+      "stays_no_backup": "没有可用的备用机器。",
       "stays_cannot_steer": "无法请求它提前结束。",
       "stays_follow_up": "它在此任务上的下一个运行已在等待。",
       "stays_no_access": "你无权启动此智能体的运行。",
       "stays_project_folder": "它在这台机器上的项目文件夹中工作。",
       "move": "移到 {{name}}",
-      "move_effect": "没有可用的备用机器。{{name}} 会成为该智能体的备用机器，运行会在那里继续。",
+      "move_effect": "移动运行后，目标机器将成为该智能体的备用机器，此次运行会在那里继续。",
+      "backup_settings": "备用机器设置",
+      "group_backup_or_settled": "已有备用机器、正在转移或已结束",
+      "group_other_staying": "留在此机器上的其他运行",
+      "run_count_other": "{{count}} 个运行",
+      "affected_other": "{{count}} 个运行受影响",
       "move_failed": "无法移动运行。请重试。"
     },
     "shutdown": {
@@ -252,6 +297,20 @@
       "toast_cleared": "已清除机器名称",
       "toast_failed": "重命名机器失败"
     }
+  },
+  "run_verification": {
+    "title": "两步验证",
+    "require": "运行开始前需要验证",
+    "scope": "每个人为自己发起的运行验证，对所有工作区生效。",
+    "window": "再次验证间隔",
+    "custom": "自定义...",
+    "custom_label": "分钟（{{min}}-{{max}}）",
+    "required": "运行开始前需要验证",
+    "verified_until": "你的验证在 {{time}} 前有效。",
+    "end_now": "立即结束",
+    "save_failed": "无法保存两步验证设置",
+    "end_failed": "无法结束你的验证",
+    "agent_note": "在这台机器上，运行需要通过两步验证后才会开始。"
   },
   "health": {
     "online": {
