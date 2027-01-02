@@ -9,6 +9,7 @@
 package projectfolder
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -27,6 +28,7 @@ import (
 	"github.com/multica-ai/multica/server/internal/logger"
 	"github.com/multica-ai/multica/server/internal/util"
 	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/multica-ai/multica/server/pkg/protocol"
 )
 
 const (
@@ -34,7 +36,7 @@ const (
 	EventUpdated = "project_folder:updated"
 	EventDeleted = "project_folder:deleted"
 	// EventFiled is a project moved into, between or out of folders.
-	EventFiled = "project_folder:filed"
+	EventFiled = protocol.EventProjectFolderFiled
 )
 
 const maxNameLen = 64
@@ -48,6 +50,7 @@ func init() {
 // Mount registers the folder routes on r.
 func Mount(r chi.Router, h *handler.Handler) {
 	s := New(h)
+	h.FileProjectOnCreate = s.fileOnCreate
 	r.Route("/api/project-folders", func(r chi.Router) {
 		r.Get("/", s.List)
 		r.Post("/", s.Create)
@@ -540,6 +543,43 @@ func (s *Service) File(w http.ResponseWriter, r *http.Request) {
 		"folder_id":  nullableString(resp.FolderID),
 	})
 	handler.WriteJSON(w, http.StatusOK, map[string]any{"project_id": resp.ProjectID, "folder_id": nullableString(resp.FolderID)})
+}
+
+// fileOnCreate shares the folder tree lock so the selected folder cannot be
+// deleted or reparented before the project and its resources commit.
+func (s *Service) fileOnCreate(ctx context.Context, tx pgx.Tx, project db.Project, folder pgtype.UUID, owner string) (pgtype.UUID, error) {
+	q := s.q.WithTx(tx)
+	if err := q.LockProjectFolderTree(ctx, project.WorkspaceID); err != nil {
+		return pgtype.UUID{}, err
+	}
+	if !folder.Valid {
+		folders, err := q.ListProjectFolders(ctx, project.WorkspaceID)
+		if err != nil {
+			return pgtype.UUID{}, err
+		}
+		for _, f := range folders {
+			if !f.ParentID.Valid && strings.EqualFold(f.Name, owner) {
+				folder = f.ID
+				break
+			}
+		}
+		if !folder.Valid {
+			return folder, nil
+		}
+		for _, f := range folders {
+			if f.ParentID == folder && strings.EqualFold(f.Name, "apps") {
+				folder = f.ID
+				break
+			}
+		}
+	}
+	n, err := q.FileProject(ctx, folderdb.FileProjectParams{
+		FolderID: folder, ProjectID: project.ID, WorkspaceID: project.WorkspaceID,
+	})
+	if err == nil && n == 0 {
+		err = pgx.ErrNoRows
+	}
+	return folder, err
 }
 
 func nullableString(s string) *string {
