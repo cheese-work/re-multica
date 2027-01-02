@@ -2627,7 +2627,8 @@ func (c *Cache) installCommitHook(worktreePath string, params WorktreeParams) {
 			c.logger.Warn("repo checkout: seed GitHub pause state failed (non-fatal)", "error", err)
 		}
 	}
-	if err := installCommitHook(worktreePath, statePath, githubStatePath); err != nil {
+	recordRun := !IsTevoGitHubRepository(params.RepoURL)
+	if err := installCommitHook(worktreePath, statePath, githubStatePath, recordRun); err != nil {
 		c.logger.Warn("repo checkout: install commit hook failed (non-fatal)", "error", err)
 	}
 }
@@ -2656,7 +2657,7 @@ func (c *Cache) ReconcileCoAuthoredByHooks(workspaceID string, _ bool) error {
 		if !isBareRepo(barePath) {
 			continue
 		}
-		if err := c.reconcileHookAt(barePath, workspaceID); err != nil && firstErr == nil {
+		if err := c.reconcileHookAt(barePath, barePath, workspaceID); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}
@@ -2680,7 +2681,7 @@ func (c *Cache) ReconcileCoAuthoredByHookInCheckout(checkoutPath, workspaceID st
 	if err != nil || !info.IsDir() {
 		return nil
 	}
-	return c.reconcileHookAt(gitDir, workspaceID)
+	return c.reconcileHookAt(checkoutPath, gitDir, workspaceID)
 }
 
 // writeDaemonManagedHook installs or updates the daemon-owned
@@ -2713,8 +2714,12 @@ func writeDaemonManagedHook(gitDir, want string) error {
 
 const managedHookPath = "hooks/prepare-commit-msg"
 
-func (c *Cache) reconcileHookAt(gitDir, workspaceID string) error {
-	return writeDaemonManagedHook(gitDir, prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID)))
+func (c *Cache) reconcileHookAt(repoPath, gitDir, workspaceID string) error {
+	origin, err := runGitOutput("-C", repoPath, "config", "--local", "--get", "remote.origin.url")
+	// Reconciliation can find older checkouts without a recorded destination.
+	recordRun := err == nil && strings.TrimSpace(string(origin)) != "" && !IsTevoGitHubRepository(string(origin))
+	hook := prepareCommitMsgHook(c.CoAuthoredByStatePath(workspaceID), c.GitHubEnabledStatePath(workspaceID), recordRun)
+	return writeDaemonManagedHook(gitDir, hook)
 }
 
 // prepareCommitMsgHook records the current run on agent commits and applies
@@ -2731,7 +2736,7 @@ func (c *Cache) reconcileHookAt(gitDir, workspaceID string) error {
 //
 // Missing or unreadable state files default to active so legacy checkouts
 // predating state files keep their prior behavior.
-func prepareCommitMsgHook(statePath, githubStatePath string) string {
+func prepareCommitMsgHook(statePath, githubStatePath string, recordRun bool) string {
 	var pauseGate string
 	if githubStatePath != "" {
 		pauseGate = fmt.Sprintf(`# Master GitHub pause switch, refreshed by the daemon. "0" pauses all
@@ -2757,6 +2762,18 @@ fi
   fi
 `, shellSingleQuoted(filepath.ToSlash(statePath)))
 	}
+	var runTrailer string
+	if recordRun {
+		runTrailer = `# Use the running task's ID, including when amending a commit from another run.
+if [ -n "${MULTICA_TASK_ID:-}" ]; then
+  # Git can pass a merge message with no final newline.
+  printf '\n' >> "$COMMIT_MSG_FILE" || exit $?
+  git interpret-trailers --in-place --if-exists replace --if-missing add \
+    --trailer "Multica-Run: $MULTICA_TASK_ID" "$COMMIT_MSG_FILE" || exit $?
+fi
+
+`
+	}
 	return `#!/bin/sh
 # multica:prepare-commit-msg:co-authored-by
 # Multica: add Co-authored-by trailer for the Multica Agent.
@@ -2765,15 +2782,7 @@ fi
 COMMIT_MSG_FILE="$1"
 COMMIT_SOURCE="$2"
 
-# Use the running task's ID, including when amending a commit from another run.
-if [ -n "${MULTICA_TASK_ID:-}" ]; then
-  # Git can pass a merge message with no final newline.
-  printf '\n' >> "$COMMIT_MSG_FILE" || exit $?
-  git interpret-trailers --in-place --if-exists replace --if-missing add \
-    --trailer "Multica-Run: $MULTICA_TASK_ID" "$COMMIT_MSG_FILE" || exit $?
-fi
-
-# Skip co-author credits for merge and squash commits.
+` + runTrailer + `# Skip co-author credits for merge and squash commits.
 case "$COMMIT_SOURCE" in
   merge|squash) exit 0 ;;
 esac
@@ -2809,12 +2818,12 @@ func shellSingleQuoted(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func installCommitHook(worktreePath, statePath, githubStatePath string) error {
+func installCommitHook(worktreePath, statePath, githubStatePath string, recordRun bool) error {
 	repo, err := gitguard.Resolve(worktreePath)
 	if err != nil {
 		return fmt.Errorf("resolve git common dir: %w", err)
 	}
-	return writeDaemonManagedHook(repo.CommonDir, prepareCommitMsgHook(statePath, githubStatePath))
+	return writeDaemonManagedHook(repo.CommonDir, prepareCommitMsgHook(statePath, githubStatePath, recordRun))
 }
 
 // isDaemonInstalledHook reports whether a prepare-commit-msg hook on disk was
