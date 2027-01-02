@@ -20,6 +20,7 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
   await db.connect();
   let agentId: string | undefined;
   let runtimeId: string | undefined;
+  let runId: string | undefined;
   try {
     const slug = await loginAsDefault(page);
     const issue = await api.createIssue("Short references in comments");
@@ -36,12 +37,18 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
        VALUES ($1, 'Reference fixture', 'local', $2, $3) RETURNING id`,
       [workspace.id, runtimeId, owner],
     )).rows[0].id;
-    const runId: string = (await db.query(
+    const finishedRunId: string = (await db.query(
       `INSERT INTO agent_task_queue (agent_id, runtime_id, issue_id, status, started_at, completed_at)
        VALUES ($1, $2, $3, 'completed', now() - interval '1 minute', now()) RETURNING id`,
       [agentId, runtimeId, issue.id],
     )).rows[0].id;
-    const runPrefix = runId.replaceAll("-", "").slice(0, 20);
+    runId = finishedRunId;
+    const runMessage = "Finished preparing the release plan.";
+    await db.query(
+      "INSERT INTO task_message (task_id, seq, type, content) VALUES ($1, 1, 'text', $2)",
+      [finishedRunId, runMessage],
+    );
+    const runPrefix = finishedRunId.replaceAll("-", "").slice(0, 20);
     const commentPrefix = target.id.replaceAll("-", "").slice(0, 20);
     const notes = "# Release plan\n\nProof from a newly uploaded file.";
     const sha256 = createHash("sha256").update(notes).digest("hex");
@@ -86,7 +93,7 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
     await expect(page.locator(`#comment-${target.id} [data-comment-highlighted=true], #comment-${target.id}[data-comment-highlighted=true]`)).toBeVisible();
     await runChip.click();
     const transcript = page.getByRole("dialog", { name: "Agent execution transcript" });
-    await expect(transcript).toBeVisible();
+    await expect(transcript.getByText(runMessage, { exact: true })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(transcript).toBeHidden();
     await fileChip.click();
@@ -104,6 +111,7 @@ test("issue comment chips highlight a comment, open a run, and preview the newes
     await expect(page.getByText("Proof from a newly uploaded file.", { exact: true })).toBeVisible();
     expect(timelineQueryErrors).toEqual([]);
   } finally {
+    if (runId) await db.query("DELETE FROM task_message WHERE task_id = $1", [runId]);
     await api.cleanup();
     if (agentId) await db.query("DELETE FROM agent WHERE id = $1", [agentId]);
     if (runtimeId) await db.query("DELETE FROM agent_runtime WHERE id = $1", [runtimeId]);
