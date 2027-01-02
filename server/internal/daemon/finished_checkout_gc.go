@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -68,6 +69,10 @@ type finishedRunHardlinks struct {
 }
 
 func estimateFinishedCheckouts(ctx context.Context, root string, origins map[string]struct{}) (finishedRunFootprint, error) {
+	return estimateFinishedCheckoutsWithWalk(ctx, root, origins, filepath.WalkDir)
+}
+
+func estimateFinishedCheckoutsWithWalk(ctx context.Context, root string, origins map[string]struct{}, walk func(string, fs.WalkDirFunc) error) (finishedRunFootprint, error) {
 	var report finishedRunFootprint
 	workdir := filepath.Join(root, "workdir")
 	for _, dir := range []string{root, workdir} {
@@ -89,7 +94,7 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 	disqualified := make(map[string]bool)
 	unknownBytes := int64(0)
 	visited := 0
-	err = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+	err = walk(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -116,6 +121,10 @@ func estimateFinishedCheckouts(ctx context.Context, root string, origins map[str
 			return nil
 		}
 		info, err := entry.Info()
+		// A transient file may disappear after the directory was read.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
