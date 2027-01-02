@@ -21,7 +21,10 @@ const modelPath = /^server\/(?:pkg\/agent\/(?:[^/]*(?:models?|provider|runtime_c
 const routePath = /^server\/cmd\/server\//;
 const testPath = /(?:_test\.go$|\/(?:testdata|fixtures|remotemcptest)\/)/;
 const serviceRoute = /\/(?:apps|connected-apps|connectors|plugins|channels|integrations|(?:remote-)?mcp|providers|model-providers)(?:\/|$)/;
-const projectLink = new Set([
+// Generic resource routes use the configured app or workspace member.
+const genericRoutes = new Set([
+  'Get ( "/team/access/{memberId}" , h . TeamConnectionAccess )',
+  'Put ( "/team/access/{memberId}" , h . TeamConnectionAccess )',
   'Get ( "/connectors/{slug}/project" , h . ConnectorProject )',
   'Put ( "/connectors/{slug}/project/{projectId}" , h . ConnectorProject )',
   'Delete ( "/connectors/{slug}/project/{projectId}" , h . ConnectorProject )',
@@ -60,15 +63,69 @@ function entries(words, start, end) {
   return result;
 }
 
+const catalogLists = new Set(["curatedApps", "connectorBuilders", "BuiltinRemoteApps"]);
+const registryNames = new Set([...catalogLists, "curatedBySlug", "factories", "resolvers"]);
+const channelImport = /^(?:"|`)[^"`]+\/internal\/integrations\/(channel(?:\/engine)?)(?:"|`)$/;
+
+function channelBindings(words) {
+  const packages = new Map();
+  const bindings = new Set();
+  for (const [i, word] of words.entries()) {
+    const path = word.match(channelImport)?.[1];
+    if (!path) continue;
+    const alias = words[i - 1];
+    packages.set(/^[a-zA-Z_]\w*$/.test(alias ?? "") && alias !== "import" ? alias : path.split("/").at(-1), path);
+  }
+  for (const [i, word] of words.entries()) {
+    if (!packages.has(word) || words[i + 1] !== ".") continue;
+    const channel = packages.get(word) === "channel";
+    const member = words[i + 2];
+    const previous = words[i - 1];
+    if ((channel ? member === "NewRegistry" : member === "NewRouter") && [":=", "="].includes(previous)) {
+      bindings.add(words[i - 2]);
+    }
+    if ((channel ? member === "Registry" : member === "Router") && previous === "*") {
+      bindings.add(words[i - 2]);
+    }
+  }
+  return bindings;
+}
+
+function compositeOpening(words, index) {
+  if (words[index + 1] !== "{") return -1;
+  let start = words[index - 1] === "." ? index - 2 : index;
+  if (words[start - 1] === "]") {
+    const bracket = words.lastIndexOf("[", start - 1);
+    if (bracket < 0) return -1;
+    start = words[bracket - 1] === "map" ? bracket - 1 : bracket;
+  }
+  return ["=", ":=", "return", "&", "(", "{", ",", ":"].includes(words[start - 1]) ? index + 1 : -1;
+}
+
+function listOpening(words, index) {
+  // A registration list may have a function element type with nested parameters.
+  if (words[index - 1] !== "var" || words[index + 1] !== "=" || words[index + 2] !== "[") return -1;
+  for (let i = index + 2; i < words.length; i++) {
+    if (words[i] === "{") return i;
+    if (words[i] === ";" || ["var", "const", "type", "="].includes(words[i])) break;
+    if (words[i] === "[" || words[i] === "(") i = matchingEnd(words, i);
+  }
+  return -1;
+}
+
 function inventory(path, source) {
-  const words = tokens(source);
-  const findings = [];
-  const groups = [];
-  const providerSwitches = [];
   const app = appPath.test(path);
   const channel = integrationPath.test(path);
   const model = modelPath.test(path);
   const router = routePath.test(path);
+  const backend = path === "server/pkg/agent/agent.go";
+  if (!app && !channel && !model && !router && !backend &&
+      !/\b(?:BuiltinRemoteApps|connectorBuilders|curatedApps|curatedBySlug|factories|resolvers|Register)\b/.test(source)) return [];
+  const words = tokens(source);
+  const findings = [];
+  const groups = [];
+  const providerSwitches = [];
+  const channels = channelBindings(words);
   for (let i = 0; i < words.length; i++) {
     const word = words[i];
     const next = words[i + 1];
@@ -77,9 +134,9 @@ function inventory(path, source) {
     const isCall = selector && next === "(";
     const end = () => matchingEnd(words, i + 1);
     const addCall = (kind) => findings.push([kind, words.slice(i - 2, end() + 1).join(" ")]);
-    if (model) {
+    if (model || backend) {
       while (providerSwitches.length && i > providerSwitches.at(-1)) providerSwitches.pop();
-      if (word === "switch" && /^(?:provider|providerType|runtimeType|runtimeID)$/.test(next) && words[i + 2] === "{") {
+      if (word === "switch" && (backend ? next === "agentType" : /^(?:provider|providerType|runtimeType|runtimeID)$/.test(next)) && words[i + 2] === "{") {
         providerSwitches.push(matchingEnd(words, i + 2));
       }
       if (word === "case" && providerSwitches.length) {
@@ -87,27 +144,27 @@ function inventory(path, source) {
         if (colon > i) findings.push(["model provider case", words.slice(i, colon).join(" ")]);
       }
     }
-    const isCatalog = ["curatedApps", "curatedBySlug", "connectorBuilders", "BuiltinRemoteApps"].includes(word);
-    const isRegistry = ["factories", "resolvers", "connectorBuilders", "curatedBySlug", "curatedApps", "BuiltinRemoteApps"].includes(word);
-    if ((app || channel) && isRegistry && next === "=" && words[i + 2] === "append") {
-      const start = i + 3;
-      findings.push(["direct registry append", words.slice(i, matchingEnd(words, start) + 1).join(" ")]);
+    const isRegistry = registryNames.has(word) && (selector || app || channel);
+    if (isRegistry && next === "=" && words[i - 1] !== "var") {
+      const rhs = i + 2;
+      const stop = words[rhs + 1] === "(" ? matchingEnd(words, rhs + 1) : rhs;
+      findings.push(["direct registry assignment", words.slice(i, stop + 1).join(" ")]);
     }
     if (isRegistry && next === "[") {
       const bracket = end();
-      if (["=", ":"].includes(words[bracket + 1])) {
+      if (words[bracket + 1] === "=") {
         findings.push(["direct registry write", words.slice(i, bracket + 3).join(" ")]);
       }
     }
-    if ((app && (isCatalog || ["CuratedApp", "RemoteApp", "Connector"].includes(word))) ||
-        (model && /(?:provider|catalog|BuiltinRuntime)/i.test(word) && (next === "{" || next === "="))) {
-      let literal = next === "{" ? i + 1 : -1;
-      if (next === "=") {
-        literal = words.slice(i + 2, i + 22).findIndex((token) => token === "{");
-        if (literal !== -1) literal += i + 2;
-      }
+    const isAppType = app && ["CuratedApp", "RemoteApp", "Connector"].includes(word);
+    const isModelType = model && /(?:provider|catalog|BuiltinRuntime)/i.test(word);
+    if (isAppType || isModelType || (app && catalogLists.has(word))) {
+      const list = catalogLists.has(word) ? listOpening(words, i) : -1;
+      const literal = list === -1 ? compositeOpening(words, i) : list;
       if (literal !== -1) {
         for (const entry of entries(words, literal, matchingEnd(words, literal))) {
+          // Run visibility can change for an existing connector without a new registration.
+          if (word === "Connector" && /^RunReadable : /.test(entry)) continue;
           // Typed runtime wiring with an already-configured connector.
           if (word === "RemoteApp" && entry === "connector : & c") continue;
           if (word === "RemoteApp" && /^(?:Slug : c \. Slug|Name : c \. Name|Category : c \. Category|Endpoint : endpoint)$/.test(entry)) continue;
@@ -115,13 +172,14 @@ function inventory(path, source) {
         }
       }
     }
-    if ((channel || router) && isCall &&
-        ((channel || /^(?:reg|registry|channelRegistry|channelRouter)$/.test(receiver)) && word === "Register" ||
-          /^Register[A-Z]/.test(word) && words[i + 2] === "channelRegistry")) addCall("channel registration");
+    if (isCall && word === "Register" && channels.has(receiver)) {
+      findings.push(["channel registration", words.slice(i, end() + 1).join(" ")]);
+    }
+    if (isCall && /^Register[A-Z]/.test(word) && channels.has(words[i + 2])) addCall("channel registration");
     if (channel && word === "Type" && next === "=" && /^["`]/.test(words[i + 2] ?? "")) {
       findings.push(["channel type", words.slice(i - 3, i + 3).join(" ")]);
     }
-    if ((app || channel || model || router) && isCall &&
+    if ((app || channel || model) && isCall &&
         (/^(?:Getenv|LookupEnv|NewRequest|NewRequestWithContext|NewSecureHTTPClient|DialContext|LoadCredential|DecryptCredential)$/.test(word) ||
           /^(?:Do|Get|Post|Dial|RoundTrip)$/.test(word) && /client|transport|dialer|^http$/i.test(receiver))) addCall("network or credential call");
     if ((app || channel || model) && (
@@ -138,7 +196,7 @@ function inventory(path, source) {
       const full = parent + route;
       if (word === "Route") groups.push({ path: full, end: end() });
       const call = word === "Route" ? "" : words.slice(i, end() + 1).join(" ");
-      if (serviceRoute.test(full) && !projectLink.has(call)) {
+      if (serviceRoute.test(full) && !genericRoutes.has(call)) {
         // Track a route group independently from registrations inside it.
         if (word === "Route") findings.push(["integration route group", full]);
         else findings.push(["integration route", `${full} ${call}`]);
@@ -202,7 +260,7 @@ function check(baseRef, headRef, fetchUpstream) {
   const errors = [];
   for (const path of [...new Set(changed)].sort()) {
     const manifest = /(?:^|\/)multica\.plugin\.json$/.test(path);
-    const source = path.endsWith(".go") && (appPath.test(path) || modelPath.test(path) || integrationPath.test(path) || routePath.test(path));
+    const source = path.startsWith("server/") && path.endsWith(".go");
     if (!reserved.test(path) && !manifest && (!source || testPath.test(path))) continue;
     const after = snapshot(head, path);
     if (after === null) continue;
