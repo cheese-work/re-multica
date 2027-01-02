@@ -3,6 +3,8 @@ package handler
 import (
 	"net/http"
 
+	"github.com/multica-ai/multica/server/internal/middleware"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -12,11 +14,15 @@ type configApprovalLocator struct {
 	SourceID string `json:"source_id"`
 }
 
-// ListConfigApprovals locates cards in a conversation the owner can already open.
+// ListConfigApprovals locates cards in a conversation the signed-in viewer can already open.
 func (h *Handler) ListConfigApprovals(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	member, _, ok := h.configApprovalOwner(w, r)
+	member, ok := h.requireWorkspaceMember(w, r, workspaceIDFromURL(r, "id"), "workspace not found")
 	if !ok {
+		return
+	}
+	if !middleware.IsPrimaryLoginSession(r.Context()) {
+		writeError(w, http.StatusForbidden, "a primary login session is required")
 		return
 	}
 	query := r.URL.Query()
@@ -49,7 +55,7 @@ FROM agent_config_proposal p
 JOIN agent_task_queue t ON t.id = p.task_id
     AND t.agent_id = p.requester_agent_id AND t.doc_id IS NULL
 JOIN agent a ON a.id = t.agent_id AND a.workspace_id = p.workspace_id
-WHERE p.workspace_id = $1 AND (p.operation IN ($5, $6) OR (p.operation = $7
+WHERE p.workspace_id = $1 AND (p.operation IN ($5, $6, $8) OR (p.operation = $7
        AND p.changes->'after' ? 'provider_limits'
        AND (p.changes->'after') - 'provider_limits'::text = '{}'::jsonb))
   AND (t.status <> 'cancelled' OR p.status = 'applied')
@@ -58,7 +64,7 @@ WHERE p.workspace_id = $1 AND (p.operation IN ($5, $6) OR (p.operation = $7
        OR (p.source_kind = 'chat_message' AND t.chat_session_id = $3 AND t.originator_user_id = $4
         AND EXISTS (SELECT 1 FROM chat_message m WHERE m.id = p.source_id AND m.chat_session_id = t.chat_session_id
                     AND m.task_id = t.chat_input_task_id AND m.role = 'user')))
-ORDER BY p.created_at DESC, p.id DESC LIMIT 100`, member.WorkspaceID, issue, chat, member.UserID, agentProfileOperation, workspaceRepoAddOperation, workspaceSettingsOperation)
+ORDER BY p.created_at DESC, p.id DESC LIMIT 100`, member.WorkspaceID, issue, chat, member.UserID, agentProfileOperation, workspaceRepoAddOperation, workspaceSettingsOperation, machinePauseOperation)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list configuration approvals")
 		return

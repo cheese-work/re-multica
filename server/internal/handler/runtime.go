@@ -627,6 +627,10 @@ func (h *Handler) UpdateAgentRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Paused != nil && isMachineCredentialActor(r) {
+		if configApprovalGeneration() == "" {
+			writeError(w, http.StatusForbidden, "Ask the machine owner or a workspace admin to open Runtimes, select the machine, and use Pause or Resume under New runs.")
+			return
+		}
 		command := "multica runtime resume " + runtimeID + " --request '<why>'"
 		if *req.Paused {
 			command = "multica runtime pause " + runtimeID + " --reason '<exact pause reason>' --request '<why>'"

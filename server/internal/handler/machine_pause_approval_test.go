@@ -97,13 +97,37 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 			t.Fatalf("both machine rows should match paused=%t, reason=%q: count=%d (%v)", paused, reason, count, err)
 		}
 	}
+	list := func(user, query, id, source string) {
+		t.Helper()
+		r := withURLParam(sessionRequest(user, http.MethodGet, "/?"+query, nil), "id", testWorkspaceID)
+		r = r.WithContext(middleware.WithPrincipal(middleware.WithLoginSession(r.Context()), middleware.Principal{
+			CredentialType: middleware.CredentialSessionBearer, UserID: user, Client: auth.SessionClientLogin,
+		}))
+		var locators []configApprovalLocator
+		testutil.Call(t, testHandler.ListConfigApprovals, r).Want(http.StatusOK).JSON(&locators)
+		for _, locator := range locators {
+			if locator.ID == id && locator.SourceID == source {
+				return
+			}
+		}
+		t.Fatalf("machine approval %s missing from %s: %+v", id, query, locators)
+	}
 	patch := withURLParam(f.request(`{"paused":false,"apply_to_machine":true}`), "runtimeId", f.codexRuntime)
 	if response := testutil.Call(t, testHandler.UpdateAgentRuntime, patch).Want(http.StatusForbidden); !strings.Contains(response.Body.String(), "--request") {
 		t.Fatal("agent pause or resume refusal must point to the card command")
 	}
+	t.Run("generation disabled", func(t *testing.T) {
+		t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "")
+		r := withURLParam(f.request(`{"paused":false,"apply_to_machine":true}`), "runtimeId", f.codexRuntime)
+		response := testutil.Call(t, testHandler.UpdateAgentRuntime, r).Want(http.StatusForbidden).Body.String()
+		if strings.Contains(response, "--request") || !strings.Contains(response, "Runtimes") {
+			t.Fatalf("expected manual machine controls: %s", response)
+		}
+	})
 	propose("empty", true, "  ", http.StatusBadRequest)
 	const exact = "  Replace disk — keep queued work  "
 	view, changes := proposalChanges(t, propose("apply", true, exact, http.StatusCreated))
+	list(owner, "issue_id="+f.issueID, view.ID, f.commentID)
 	if changes["pause_reason"] != exact || changes["machine_name"] == "" || changes["active_runs"] != float64(1) {
 		t.Fatalf("unexpected machine preview: %v", changes)
 	}
@@ -168,9 +192,11 @@ func TestMachinePausePasskeyApproval(t *testing.T) {
 	assertState(false, "")
 
 	chat := dbfx.ChatSession(t, f.requesterID)
-	f.taskID, _ = f.chatRun(t, chat)
+	var messageID string
+	f.taskID, messageID = f.chatRun(t, chat)
 	dbfx.Cleanup(t, "DELETE FROM agent_config_proposal WHERE task_id=$1", f.taskID)
 	chatProposal, _ := proposalChanges(t, propose("chat-pause", true, exact, http.StatusCreated))
+	list(testUserID, "chat_session_id="+chat, chatProposal.ID, messageID)
 	var recipients []string
 	dbfx.QueryRow(t, `SELECT array_agg(recipient_id::text) FROM inbox_item
 		WHERE type = 'config_approval_requested' AND details->>'proposal_id' = $1`, chatProposal.ID).Scan(&recipients)
