@@ -33,6 +33,9 @@ type SessionMCPBinding struct {
 
 // ExecOptions configures a single execution.
 type ExecOptions struct {
+	// SandboxLaunchPath is the daemon-verified launcher eligible to report.
+	SandboxLaunchPath string
+	OnSandboxLaunch   func(string)
 	ManagedClaude *ManagedClaudeConnection
 	// SkillInvocation is set only for validated member-authored skill selections.
 	SkillInvocation *SkillInvocation

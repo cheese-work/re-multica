@@ -1,5 +1,6 @@
 "use client";
 
+import { RunSandboxReading, useRunSandboxLabel } from "../run-sandbox-reading";
 import {
   useState,
   useRef,
@@ -1147,7 +1148,10 @@ export function AgentTranscriptDialog({
       ? failureReasonLabel(task.failure_reason, t)
       : cancelReasonLabel(task, t);
 
+  const sandboxLabel = useRunSandboxLabel();
+
   const hasRunDetails =
+    Boolean(task.id) ||
     hasTriggeredBy ||
     !!triggerLabel ||
     !!runtimeInfo ||
@@ -1270,6 +1274,10 @@ export function AgentTranscriptDialog({
                         value={runtimeDisplayName(runtimeInfo)}
                       />
                     )}
+                    <RunDetailRow
+                      label={sandboxLabel}
+                      value={<RunSandboxReading launch={task.sandbox_launch} />}
+                    />
                     {providerLabel && (
                       <RunDetailRow label={t(($) => $.transcript.details_provider)} value={providerLabel} />
                     )}

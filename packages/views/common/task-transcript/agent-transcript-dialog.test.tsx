@@ -352,6 +352,20 @@ describe("AgentTranscriptDialog", () => {
     expect(details).toHaveTextContent("Final delivered reply");
   });
 
+  it.each([
+    { launch: { state: "on" } as const, expected: "In sandbox" },
+    { launch: { state: "off", host_maintenance: true } as const, expected: "Host maintenance, outside sandbox" },
+    { launch: undefined, expected: "Unknown · No launch report" },
+  ])("shows $expected from the run, even when the current runtime says off", async ({ launch, expected }) => {
+    const runtime = runtimeFor("codex");
+    runtime.metadata = { sandbox: { state: "off", observed_at_ms: Date.now() } };
+    vi.mocked(api.listRuntimes).mockResolvedValue([runtime]);
+    renderDialog(items, { task: { ...baseTask, runtime_id: runtime.id, sandbox_launch: launch } });
+    await userEvent.click(screen.getByRole("button", { name: "Run details" }));
+    expect(screen.getByText("Sandbox at start")).toBeInTheDocument();
+    expect(screen.getByText(expected)).toBeInTheDocument();
+  });
+
   it("shows what was asked in the header and in full inside Run details", async () => {
     const ask = "Merge the three split-out sub-issues back into this PR &amp; ship conditions, history and runaway protection together";
     const expected = "Merge the three split-out sub-issues back into this PR & ship conditions, history and runaway protection together";

@@ -228,6 +228,7 @@ func (b *claudeBackend) Execute(ctx context.Context, prompt string, opts ExecOpt
 		proc.setActiveTurn(turn)
 	}
 	if warmHit {
+		proc.sandboxLaunch.reportTo(opts.OnSandboxLaunch)
 		b.cfg.Logger.Info("claude warm session reused",
 			"pid", proc.cmd.Process.Pid,
 			"session_id", proc.sessionID,

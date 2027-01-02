@@ -152,6 +152,8 @@ func (c *codexClient) turnUsage() TokenUsage {
 // A one-shot process inherits the task env directly and is reaped with its
 // turn.
 type codexProcess struct {
+	sandboxLaunch *sandboxLaunch
+
 	pooled            bool
 	fingerprint       string
 	threadID          string
@@ -415,7 +417,8 @@ func (b *codexBackend) spawnCodexProcess(
 	// the process group configured above already covers that and this is a plain
 	// Start. Ownership that cannot be taken is logged, not fatal; a child that
 	// cannot be resumed is killed and reported here.
-	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
+	launch, err := startReportedRuntime(cmd, b.cfg.Logger, opts)
+	if err != nil {
 		stopProcess()
 		cleanupOnErr()
 		return nil, fmt.Errorf("start codex: %w", err)
@@ -463,6 +466,7 @@ func (b *codexBackend) spawnCodexProcess(
 	}
 
 	return &codexProcess{
+		sandboxLaunch: launch,
 		pooled:        pooled,
 		fingerprint:   fingerprint,
 		cmd:           cmd,

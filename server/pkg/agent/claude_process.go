@@ -25,6 +25,8 @@ import (
 // credentials from a per-session overlay file and owns a private session dir.
 // A one-shot process inherits the task env directly and exits with its turn.
 type claudeProcess struct {
+	sandboxLaunch *sandboxLaunch
+
 	pooled                   bool
 	fingerprint              string
 	sessionID                string
@@ -352,7 +354,8 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 	stderrBuf := newStderrTail(newLogWriter(b.cfg.Logger, "[claude:stderr] "), agentStderrTailBytes)
 	cmd.Stderr = stderrBuf
 
-	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
+	launch, err := startReportedRuntime(cmd, b.cfg.Logger, opts)
+	if err != nil {
 		_ = stdin.Close()
 		cleanupOnErr()
 		return nil, nil, fmt.Errorf("start claude: %w", err)
@@ -363,6 +366,7 @@ func (b *claudeBackend) spawnClaudeProcess(ctx context.Context, execPath string,
 	b.cfg.Logger.Info("claude started", "warm_pool", pooled, "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
 
 	proc := &claudeProcess{
+		sandboxLaunch: launch,
 		pooled:        pooled,
 		fingerprint:   fingerprint,
 		cmd:           cmd,

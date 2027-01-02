@@ -12106,6 +12106,25 @@ func (q *Queries) ReclaimDispatchedTasks(ctx context.Context, arg ReclaimDispatc
 	return items, nil
 }
 
+const recordTaskSandboxLaunch = `-- name: RecordTaskSandboxLaunch :exec
+UPDATE agent_task_queue
+SET context = COALESCE(context, '{}'::jsonb) ||
+    jsonb_build_object('sandbox_launch', $1::jsonb || jsonb_build_object('task_id', id::text))
+WHERE id = $2 AND runtime_id = $3 AND started_at IS NOT NULL
+  AND context #>> '{sandbox_launch,task_id}' IS DISTINCT FROM id::text;
+`
+
+type RecordTaskSandboxLaunchParams struct {
+	Report    []byte      `json:"report"`
+	ID        pgtype.UUID `json:"id"`
+	RuntimeID pgtype.UUID `json:"runtime_id"`
+}
+
+func (q *Queries) RecordTaskSandboxLaunch(ctx context.Context, arg RecordTaskSandboxLaunchParams) error {
+	_, err := q.db.Exec(ctx, recordTaskSandboxLaunch, arg.Report, arg.ID, arg.RuntimeID)
+	return err
+}
+
 const recoverOrphanedTasksForRuntime = `-- name: RecoverOrphanedTasksForRuntime :many
 UPDATE agent_task_queue
 SET status = 'failed',

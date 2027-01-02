@@ -467,10 +467,11 @@ type TaskCancellationActor struct {
 }
 
 type AgentTaskResponse struct {
-	QueueWait                  *taskQueueWait `json:"queue_wait,omitempty"`
-	ProviderWaitReason         string         `json:"provider_wait_reason,omitempty"`
-	CapacitySpillReason        string         `json:"capacity_spill_reason,omitempty"`
-	CapacitySpillFromRuntimeID string         `json:"capacity_spill_from_runtime_id,omitempty"`
+	SandboxLaunch              *protocol.SandboxLaunch `json:"sandbox_launch,omitempty"`
+	QueueWait                  *taskQueueWait          `json:"queue_wait,omitempty"`
+	ProviderWaitReason         string                  `json:"provider_wait_reason,omitempty"`
+	CapacitySpillReason        string                  `json:"capacity_spill_reason,omitempty"`
+	CapacitySpillFromRuntimeID string                  `json:"capacity_spill_from_runtime_id,omitempty"`
 
 	// Internal receipt data from the same comment rows used to build the payload.
 	deliveredCommentRevisions map[string]int64
@@ -1114,6 +1115,7 @@ func taskToResponse(t db.AgentTaskQueue, workspaceID string) AgentTaskResponse {
 		needsVerificationFrom = uuidToString(t.OriginatorUserID)
 	}
 	return AgentTaskResponse{
+		SandboxLaunch:              taskSandboxLaunch(taskIDStr, t.Context),
 		QueueWait:                  taskQueueWaitFrom(t),
 		CapacitySpillReason:        wakeupContext.SpillReason,
 		CapacitySpillFromRuntimeID: uuidToString(t.CapacitySpillFromRuntimeID),
