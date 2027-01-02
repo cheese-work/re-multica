@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -45,6 +46,7 @@ type privateRouteResolver func(f *privateRouteFixture, caller string) string
 // caller's own, like a notification. Every route declaring one of these is
 // probed by TestEveryRouteByProjectObjectIDHidesPrivateProjects.
 var projectScopedRouteParams = map[string]privateRouteResolver{
+	"project/{projectId}":              func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"confirmations/{proposalId}":       func(f *privateRouteFixture, _ string) string { return f.repositoryProposal(false) },
 	"projects/{id}":                    func(f *privateRouteFixture, _ string) string { return f.projectID },
 	"resources/{resourceId}":           func(f *privateRouteFixture, _ string) string { return f.projectResource() },
@@ -83,7 +85,10 @@ type outsideProjectParam struct {
 // routeParamsOutsideProjects lists every other route parameter with the reason
 // it cannot name a private project's object. A route declaring only these is
 // not probed.
+const privateRouteConnectorSlug = "sub2api"
+
 var routeParamsOutsideProjects = map[string]outsideProjectParam{
+	"connectors/{slug}":              {why: "a workspace connector slug; only the link lookup resolves a project from it", value: func(*privateRouteFixture) string { return privateRouteConnectorSlug }},
 	"setups/{setupID}":               {why: "an owner-scoped workspace setup receipt, not a project object"},
 	"workspaces/{id}":                {why: "the workspace itself", value: func(f *privateRouteFixture) string { return f.fx.WorkspaceID }},
 	"access/{memberId}":              {why: "team connection access belongs to a workspace membership"},
@@ -194,6 +199,15 @@ var privateProjectRouteRequests = map[string]privateRouteRequest{
 			return `{"context":"Example Agent context","reason":"Check source visibility"}`
 		},
 	},
+	"GET /api/apps/connectors/{slug}/project": {params: map[string]privateRouteResolver{
+		"connectors/{slug}": func(f *privateRouteFixture, _ string) string { return f.connectorLink() },
+	}},
+	"DELETE /api/apps/connectors/{slug}/project/{projectId}": {params: map[string]privateRouteResolver{
+		"project/{projectId}": func(f *privateRouteFixture, _ string) string {
+			f.connectorLink()
+			return f.projectID
+		},
+	}},
 	"GET /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}":       {ownerOnly: true},
 	"POST /api/workspaces/{id}/outbound-reviews/{taskID}/{reviewID}/send": {ownerOnly: true},
 	"GET /api/workspaces/{id}/confirmations/{proposalId}/receipt": {ownerOnly: true, params: map[string]privateRouteResolver{
@@ -473,6 +487,16 @@ func (f *privateRouteFixture) projectResource() string {
 	})
 }
 
+func (f *privateRouteFixture) connectorLink() string {
+	return f.once("connectorLink", func() string {
+		f.fx.Insert(f.t, "project_resource", dbfx.Cols{
+			"project_id": f.projectID, "workspace_id": f.fx.WorkspaceID, "resource_type": "connector",
+			"resource_ref": dbfx.Raw(`'{"slug":"sub2api"}'::jsonb`),
+		})
+		return privateRouteConnectorSlug
+	})
+}
+
 func (f *privateRouteFixture) projectView() string {
 	return f.once("projectView", func() string {
 		return f.fx.Insert(f.t, "issue_view", dbfx.Cols{
@@ -633,7 +657,15 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 	t.Setenv("MULTICA_CONFIG_APPROVAL_GENERATION", "private-route-probe")
 	shared.uploadDir = t.TempDir()
 	t.Setenv("LOCAL_UPLOAD_DIR", shared.uploadDir)
+	t.Setenv("MULTICA_APPS_SECRET_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("MULTICA_APPS_SECRET_KEY_PREVIOUS", "")
+	t.Setenv("MULTICA_SUB2API_URL", "https://sub2api.example.test")
+	t.Setenv("MULTICA_SUB2API_READ_KEY", "fixture-key")
+	t.Setenv("MULTICA_SUB2API_WORKSPACE_ID", fx.WorkspaceID)
+	t.Setenv("COMPOSIO_API_KEY", "")
+	t.Setenv("COMPOSIO_CALLBACK_BASE_URL", "https://multica.example.test")
 	flagProvider := featureflag.NewStaticProvider()
+	flagProvider.Set(featureflags.ComposioMCPApps, featureflag.Rule{Default: true})
 	flagProvider.Set("comment_code_verification", featureflag.Rule{
 		AllowBy: "workspace_id",
 		Allow:   []string{fx.WorkspaceID},
@@ -754,7 +786,9 @@ func TestEveryRouteByProjectObjectIDHidesPrivateProjects(t *testing.T) {
 		scoped := false
 		for _, p := range params {
 			usedParams[p.key()] = true
-			if _, ok := projectScopedRouteParams[p.key()]; ok {
+			if _, ok := privateProjectRouteRequests[key].params[p.key()]; ok {
+				scoped = true
+			} else if _, ok := projectScopedRouteParams[p.key()]; ok {
 				scoped = true
 			} else if _, ok := routeParamsOutsideProjects[p.key()]; !ok {
 				t.Errorf("%s declares %s: add it to projectScopedRouteParams with a fixture object if it can name an object inside a project, or to routeParamsOutsideProjects with the reason it cannot", key, p.key())

@@ -5028,6 +5028,16 @@ const BatchAgentEnvResultSchema = z
     }),
   );
 
+export const AgentEnvAccessSchema = z.object({
+  workspace_roles: z.array(z.string()),
+  can_reveal: z.boolean(),
+  last_reveal: z.object({
+    actor_name: z.string(),
+    created_at: z.iso.datetime({ offset: true }),
+    keys: z.array(z.string()),
+  }).nullable(),
+}).optional().catch(undefined);
+
 export const BatchUpdateAgentEnvResponseSchema = z
   .object({
     dry_run: z.boolean().catch(false),
@@ -6510,6 +6520,7 @@ const AppCatalogEntrySchema = z.object({
   curated: z.boolean().default(false).catch(false),
   recommended_scope: AppAccountScopeSchema.optional(),
   team_only: z.boolean().default(false).catch(false),
+  project_linkable: z.boolean().optional().catch(undefined),
   server_configured: z.boolean().optional().catch(undefined),
   allowed: z.boolean().optional().catch(undefined),
   connect_method: z.enum(["oauth", "key"]).optional().catch(undefined),

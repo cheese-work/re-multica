@@ -560,6 +560,7 @@ import {
   WorkspaceSubscriptionSummarySchema,
   BatchUpdateIssuesResponseSchema,
   UNCONFIRMED_BATCH_UPDATE,
+  AgentEnvAccessSchema,
   BatchUpdateAgentEnvResponseSchema,
   UNCONFIRMED_BATCH_AGENT_ENV,
   WorkspaceSubscriptionPricesSchema,
@@ -3390,7 +3391,9 @@ export class ApiClient {
   }
 
   async getAgent(id: string): Promise<AgentDetail> {
-    return this.fetch(`/api/agents/${id}`);
+    const agent = await this.fetch<AgentDetail>(`/api/agents/${id}`);
+    agent.env_access = parseWithFallback(agent.env_access, AgentEnvAccessSchema, undefined, { endpoint: "getAgent" });
+    return agent;
   }
 
   async suggestAgentAvatar(): Promise<string | null> {
@@ -7891,6 +7894,20 @@ export class ApiClient {
   async listAppCatalog(view?: "all"): Promise<AppCatalogResponse> {
     const raw = await this.fetch<unknown>(`/api/apps/catalog${view ? `?view=${view}` : ""}`);
     return parseWithFallback(raw, AppCatalogResponseSchema, EMPTY_APP_CATALOG, { endpoint: "GET /api/apps/catalog" });
+  }
+
+  async getConnectorProject(workspaceId: string, slug: string) {
+    const raw = await this.fetch<unknown>(`/api/apps/connectors/${encodeURIComponent(slug)}/project`, {
+      headers: { "X-Workspace-ID": workspaceId },
+    });
+    return z.object({ project_id: z.uuid().nullable() }).parse(raw);
+  }
+
+  async setConnectorProject(workspaceId: string, slug: string, projectId: string, linked: boolean) {
+    await this.fetch(`/api/apps/connectors/${encodeURIComponent(slug)}/project/${encodeURIComponent(projectId)}`, {
+      method: linked ? "PUT" : "DELETE",
+      headers: { "X-Workspace-ID": workspaceId },
+    });
   }
 
   /** Starts connecting an account; the browser is sent to the returned URL

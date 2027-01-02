@@ -196,6 +196,43 @@ func (q *Queries) GetProjectResourceInWorkspaceForUpdate(ctx context.Context, ar
 	return i, err
 }
 
+const listConnectorLinks = `-- name: ListConnectorLinks :many
+SELECT id, project_id FROM project_resource
+WHERE workspace_id = $1 AND resource_type = 'connector'
+  AND resource_ref->>'slug' = $2::text
+LIMIT 2
+`
+
+type ListConnectorLinksParams struct {
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+	Slug        string      `json:"slug"`
+}
+
+type ListConnectorLinksRow struct {
+	ID        pgtype.UUID `json:"id"`
+	ProjectID pgtype.UUID `json:"project_id"`
+}
+
+func (q *Queries) ListConnectorLinks(ctx context.Context, arg ListConnectorLinksParams) ([]ListConnectorLinksRow, error) {
+	rows, err := q.db.Query(ctx, listConnectorLinks, arg.WorkspaceID, arg.Slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListConnectorLinksRow{}
+	for rows.Next() {
+		var i ListConnectorLinksRow
+		if err := rows.Scan(&i.ID, &i.ProjectID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProjectResources = `-- name: ListProjectResources :many
 SELECT id, project_id, workspace_id, resource_type, resource_ref, label, position, created_at, created_by FROM project_resource
 WHERE project_id = $1

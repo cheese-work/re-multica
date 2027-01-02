@@ -2094,6 +2094,12 @@
     "change_role": "Cambiar rol",
     "remove_action": "Eliminar del espacio de trabajo",
     "cannot_demote_last_owner_title": "Promueve a otro miembro a propietario primero: un espacio de trabajo debe conservar al menos un propietario.",
+    "show_permissions": "Mostrar los permisos de rol a miembros e invitados",
+    "show_permissions_help": "Cuando está activado, cada persona ve las acciones que permite su rol.",
+    "permissions_saved_shown": "Guardado. Los miembros e invitados pueden ver el resumen de su rol.",
+    "permissions_saved_hidden": "Guardado. El resumen de roles está oculto para miembros e invitados.",
+    "permissions_failed_shown": "No se pudo guardar. El resumen sigue visible.",
+    "permissions_failed_hidden": "No se pudo guardar. El resumen sigue oculto.",
     "role_facts": {
       "open_any": "Puede abrir los secretos de cualquier agente",
       "open_own": "Solo puede abrir los secretos de sus propios agentes",
@@ -2609,6 +2615,11 @@
       }
     },
     "app_page": {
+      "project_access": "Acceso del proyecto",
+      "project_access_hint": "Las ejecuciones del proyecto vinculado pueden leer este conector.",
+      "project_link": "Vincular proyecto",
+      "project_unlink": "Desvincular proyecto",
+      "project_error": "No se pudo cargar o cambiar el vínculo del proyecto.",
       "agents_title": "Agentes",
       "agents_empty": "Este espacio de trabajo aún no tiene agentes.",
       "source_label": "Cuenta que {{agent}} usa para {{app}}",

@@ -2094,6 +2094,12 @@
     "change_role": "Alterar função",
     "remove_action": "Remover do espaço de trabalho",
     "cannot_demote_last_owner_title": "Promova outro membro a proprietário primeiro — um espaço de trabalho precisa manter pelo menos um proprietário.",
+    "show_permissions": "Mostrar permissões de função a membros e convidados",
+    "show_permissions_help": "Quando ativada, esta opção mostra a cada pessoa as ações permitidas pela sua função.",
+    "permissions_saved_shown": "Salvo. Membros e convidados podem ver o resumo da própria função.",
+    "permissions_saved_hidden": "Salvo. O resumo das funções está oculto para membros e convidados.",
+    "permissions_failed_shown": "Não foi possível salvar. O resumo continua visível.",
+    "permissions_failed_hidden": "Não foi possível salvar. O resumo continua oculto.",
     "role_facts": {
       "open_any": "Pode abrir os segredos de qualquer agente",
       "open_own": "Só pode abrir os segredos dos próprios agentes",
@@ -2609,6 +2615,11 @@
       }
     },
     "app_page": {
+      "project_access": "Acesso do projeto",
+      "project_access_hint": "As execuções no projeto vinculado podem ler este conector.",
+      "project_link": "Vincular projeto",
+      "project_unlink": "Desvincular projeto",
+      "project_error": "Não foi possível carregar ou alterar o vínculo do projeto.",
       "agents_title": "Agentes",
       "agents_empty": "Este espaço de trabalho ainda não tem agentes.",
       "source_label": "Conta que {{agent}} usa para {{app}}",

@@ -2074,6 +2074,12 @@
     "change_role": "ロールを変更",
     "remove_action": "ワークスペースから削除",
     "cannot_demote_last_owner_title": "先に別のメンバーを owner に昇格させてください。ワークスペースには少なくとも 1 人の owner が必要です。",
+    "show_permissions": "メンバーとゲストにロールの権限を表示",
+    "show_permissions_help": "オンにすると、各ユーザーは自分のロールで許可されている操作を確認できます。",
+    "permissions_saved_shown": "保存しました。メンバーとゲストは自分のロールの概要を確認できます。",
+    "permissions_saved_hidden": "保存しました。メンバーとゲストにはロールの概要が表示されません。",
+    "permissions_failed_shown": "保存できませんでした。概要は引き続き表示されています。",
+    "permissions_failed_hidden": "保存できませんでした。概要は引き続き非表示です。",
     "role_facts": {
       "open_any": "すべてのエージェントのシークレットを表示できます",
       "open_own": "自分のエージェントのシークレットのみ表示できます",
@@ -2583,6 +2589,11 @@
       }
     },
     "app_page": {
+      "project_access": "プロジェクトのアクセス",
+      "project_access_hint": "リンクしたプロジェクトの実行はこのコネクタを読み取れます。",
+      "project_link": "プロジェクトをリンク",
+      "project_unlink": "プロジェクトのリンクを解除",
+      "project_error": "プロジェクトのリンクを読み込むか変更できませんでした。",
       "agents_title": "エージェント",
       "agents_empty": "このワークスペースにはまだエージェントがいません。",
       "source_label": "{{agent}} が {{app}} で使うアカウント",
