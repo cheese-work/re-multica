@@ -867,6 +867,9 @@
     "memory_retry_stopped": "자동 재시도가 중단되었습니다.",
     "cancelled_by_system": "시스템에서 취소함",
     "cancelled_by_actor": "{{name}}이(가) 취소함",
+    "stopped_by_script": "{{name}}의 토큰을 사용한 스크립트가 중지함 · {{reason}}",
+    "stopped_with_account": "{{name}}의 계정으로 중지됨",
+    "no_stop_reason": "입력된 사유 없음",
     "reasons": {
       "queued_expired": "대기열에서 만료됨",
       "runtime_offline": "데몬 오프라인",

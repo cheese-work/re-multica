@@ -50,7 +50,7 @@ func TestPreviewOptionAndAnswer(t *testing.T) {
 	}
 	for _, tc := range []struct{ option, text string }{
 		{"approve", "Answered the appearance review only"},
-		{"wrong_concept", "Return the proposal to design"},
+		{"wrong_concept", `Return the proposal to design and ask a new concept question with "gate": "design"`},
 	} {
 		answers, err := NormalizeAnswers(card, []Answer{{QuestionID: "look", OptionIDs: []string{tc.option}}})
 		if err != nil {

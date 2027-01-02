@@ -82,7 +82,7 @@ import { ActorAvatar } from "../actor-avatar";
 import { PanelDisclosure } from "../../layout/panel-nav";
 import { AttributionBadge } from "../../issues/components/attribution-badge";
 import { plainTriggerSummary, useFormatSpend } from "../../issues/components/task-run-labels";
-import { cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
+import { isScriptCredential, cancellationActorLabel, cancelReasonLabel, failureReasonLabel } from "../../agents/components/tabs/task-failure";
 import { RichContent } from "../../rich-content";
 import { api } from "@multica/core/api";
 import {
@@ -1049,7 +1049,7 @@ export function AgentTranscriptDialog({
             title={cancelStatus}
           >
             <XCircle className="h-3 w-3 shrink-0" />
-            <span className="truncate">{cancelStatus}</span>
+            <span className={isScriptCredential(task?.cancelled_by?.credential_type) ? "min-w-0 wrap-anywhere" : "truncate"}>{cancelStatus}</span>
           </span>
         );
       }
@@ -1378,6 +1378,7 @@ export function AgentTranscriptDialog({
         <TaskModelSource
           taskId={task.id}
           open={open}
+          machine={runtimeInfo && runtimeInfo.id === task.runtime_id ? runtimeDisplayName(runtimeInfo) : task.runtime_id}
           models={(task.usage ?? fetchedUsage)?.map((entry) => entry.model)}
           error={task.status === "failed" ? task.error : null}
         />

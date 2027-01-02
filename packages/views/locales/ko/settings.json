@@ -41,6 +41,7 @@
     "test_cost": "검사는 모델마다 소규모 요청을 한 번 보내며 Sub2API 할당량을 사용할 수 있습니다.",
     "changed": "설정이 변경되었을 수 있습니다. 머신과 검사 결과를 확인한 후 다시 시도하세요.",
     "discard": "변경 취소",
+    "open_step": "설정 단계 열기: {{step}}",
     "setup": "연결 설정",
     "source": "모델 소스",
     "workspace_connection": "워크스페이스 연결",
