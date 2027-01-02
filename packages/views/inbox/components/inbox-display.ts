@@ -111,11 +111,11 @@ export function isRunVerificationNotice(item: Pick<InboxItem, "type" | "issue_id
 }
 
 /**
- * Notices whose stored title is English fallback copy; the reader's locale
- * titles them from the type instead.
+ * Notices titled in the reader's locale by notification type.
  */
 export function isTitledByType(item: Pick<InboxItem, "type" | "issue_id">): boolean {
   return (
+    item.type === "autopilot_report" ||
     item.type === "autopilot_quota_exceeded" ||
     item.type === "app_tool_calls_quota_exceeded" ||
     item.type === "storage_quota_exceeded" ||

@@ -216,6 +216,13 @@ func trackReport(ctx context.Context, pool *pgxpool.Pool, queries *db.Queries, b
 				return err
 			}
 		}
+		if !mayBeReport {
+			_, err := q.GetScheduledAutopilotReportRun(ctx, comment.ID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			mayBeReport = err == nil
+		}
 		if err := recordReport(ctx, q, comment, mayBeReport); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
@@ -368,6 +375,20 @@ func settleReports(
 			if progress == service.RequestRunning {
 				continue
 			}
+			autopilot, err := q.GetScheduledAutopilotReportRun(ctx, report.CommentID)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			// An issue-less run does not appear in the issue's request chain.
+			// Its own persisted run status decides when its report is ready.
+			switch autopilot.Status {
+			case "pending", "running":
+				continue
+			case "failed", "skipped":
+				progress = service.RequestAborted
+			case "completed":
+				progress = service.RequestFinished
+			}
 			// Normally the later comment did this when it was posted, but a server
 			// from before issue_pending_report may have handled that one.
 			replaced, err := q.SupersedePendingReports(ctx, db.SupersedePendingReportsParams{
@@ -406,7 +427,7 @@ func settleReports(
 			}); err != nil {
 				return err
 			}
-			if err := deliverReport(ctx, q, &announcements, workspaceID, issue, report.RequestTaskID, comment, settledElsewhere); err != nil {
+			if err := deliverReport(ctx, q, &announcements, workspaceID, issue, report.RequestTaskID, comment, settledElsewhere, autopilot.AutopilotID); err != nil {
 				return err
 			}
 			result.delivered++
@@ -475,7 +496,7 @@ func isRequestWaiting(ctx context.Context, q *db.Queries, report db.Comment, req
 //
 // It runs inside the settlement's transaction. The fan-out helpers log a failed
 // statement and go on, but that statement also fails the commit.
-func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, workspaceID string, issue db.LockIssueForReportsRow, request pgtype.UUID, comment db.Comment, settledElsewhere bool) error {
+func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, workspaceID string, issue db.LockIssueForReportsRow, request pgtype.UUID, comment db.Comment, settledElsewhere bool, autopilotID pgtype.UUID) error {
 	issueID, authorID := util.UUIDToString(comment.IssueID), util.UUIDToString(comment.AuthorID)
 	waiting, err := isRequestWaiting(ctx, q, comment, request)
 	if err != nil {
@@ -503,6 +524,24 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 			live = append(live, id)
 		}
 	}
+	author := events.Event{
+		Type:        "task:completed",
+		WorkspaceID: workspaceID,
+		ActorType:   "agent",
+		ActorID:     authorID,
+	}
+	toldBefore := maps.Clone(told)
+	if autopilotID.Valid {
+		if err := notifyAutopilotReport(ctx, q, pub, autopilotID, author, issue, comment, told); err != nil {
+			return err
+		}
+		// Questions and explicit handoffs keep their existing live routing.
+		// Their reservation only adds delivery to the autopilot subscribers.
+		if comment.ID != service.FinalReplyID(comment.SourceTaskID) &&
+			!canBeReport(parseMentions(comment.Content), isAgentQuestionPayload(comment.Question)) {
+			return nil
+		}
+	}
 	if len(live) > 0 {
 		if err := q.MarkHandoffAsResult(ctx, db.MarkHandoffAsResultParams{IssueID: comment.IssueID, CommentID: comment.ID, ResultDetails: details}); err != nil {
 			return err
@@ -517,13 +556,6 @@ func deliverReport(ctx context.Context, q *db.Queries, pub inbox.Publisher, work
 		}
 	}
 
-	author := events.Event{
-		Type:        "task:completed",
-		WorkspaceID: workspaceID,
-		ActorType:   "agent",
-		ActorID:     authorID,
-	}
-	toldBefore := maps.Clone(told)
 	mentioned := targetedMemberIDs(parseMentions(comment.Content), authorID)
 	requester, _ := runRequester(ctx, q, workspaceID, issueID, request)
 	asked := false

@@ -107,6 +107,7 @@
     "account_security": "帳號安全",
     "stuck_work_digest": "每日停滯工作",
     "runtime_queue_notice": "代理程式佇列",
+    "autopilot_report": "自動執行報告",
     "scheduled_autopilot_failed": "排程自動執行連續兩次失敗",
     "read_volume_alert": "讀取量異常",
     "issue_assigned": "已分配",

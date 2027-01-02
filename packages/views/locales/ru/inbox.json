@@ -116,6 +116,7 @@
     "account_security": "Безопасность аккаунта",
     "stuck_work_digest": "Ежедневный отчёт о задержках",
     "runtime_queue_notice": "Очередь агента",
+    "autopilot_report": "Отчёт автопилота",
     "scheduled_autopilot_failed": "Запланированный автопилот дважды завершился сбоем",
     "read_volume_alert": "Аномальный объём чтения",
     "issue_assigned": "Назначено",

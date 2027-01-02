@@ -107,6 +107,7 @@
     "account_security": "계정 보안",
     "stuck_work_digest": "일일 작업 정체 현황",
     "runtime_queue_notice": "에이전트 대기열",
+    "autopilot_report": "오토파일럿 보고서",
     "scheduled_autopilot_failed": "예약된 자동 실행이 두 번 실패했습니다",
     "read_volume_alert": "비정상적인 읽기량",
     "issue_assigned": "할당됨",

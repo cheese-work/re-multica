@@ -143,6 +143,27 @@ func (q *Queries) GetReportRun(ctx context.Context, commentID pgtype.UUID) (GetR
 	return i, err
 }
 
+const getScheduledAutopilotReportRun = `-- name: GetScheduledAutopilotReportRun :one
+SELECT r.autopilot_id, r.status
+FROM comment c
+JOIN agent_task_queue t ON t.id = c.source_task_id
+JOIN autopilot_run r ON r.id = t.autopilot_run_id
+JOIN autopilot a ON a.id = r.autopilot_id AND a.workspace_id = c.workspace_id
+WHERE c.id = $1 AND r.source = 'schedule' AND a.execution_mode = 'run_only'
+`
+
+type GetScheduledAutopilotReportRunRow struct {
+	AutopilotID pgtype.UUID `json:"autopilot_id"`
+	Status      string      `json:"status"`
+}
+
+func (q *Queries) GetScheduledAutopilotReportRun(ctx context.Context, id pgtype.UUID) (GetScheduledAutopilotReportRunRow, error) {
+	row := q.db.QueryRow(ctx, getScheduledAutopilotReportRun, id)
+	var i GetScheduledAutopilotReportRunRow
+	err := row.Scan(&i.AutopilotID, &i.Status)
+	return i, err
+}
+
 const getTaskRequest = `-- name: GetTaskRequest :one
 WITH RECURSIVE lineage AS (
     SELECT t.id, 0 AS depth
@@ -373,7 +394,7 @@ SELECT recipient_id,
 FROM inbox_item
 WHERE issue_id = $1
   AND recipient_type = 'member'
-  AND type IN ('new_comment', 'mentioned')
+  AND type IN ('new_comment', 'mentioned', 'autopilot_report', 'agent_question')
   AND details->>'comment_id' = $2::uuid::text
 `
 
@@ -593,6 +614,42 @@ func (q *Queries) ListPendingIssueNotifyCursors(ctx context.Context, rowLimit in
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingIssuesForScheduledAutopilotRun = `-- name: ListPendingIssuesForScheduledAutopilotRun :many
+SELECT DISTINCT c.issue_id
+FROM autopilot_run r
+JOIN autopilot a ON a.id = r.autopilot_id
+JOIN agent_task_queue t ON t.autopilot_run_id = r.id
+JOIN comment c ON c.source_task_id = t.id AND c.workspace_id = a.workspace_id
+JOIN issue_pending_report p ON p.issue_id = c.issue_id AND p.comment_id = c.id
+WHERE r.id = $1 AND a.workspace_id = $2
+  AND r.source = 'schedule' AND r.status = 'completed' AND a.execution_mode = 'run_only'
+`
+
+type ListPendingIssuesForScheduledAutopilotRunParams struct {
+	RunID       pgtype.UUID `json:"run_id"`
+	WorkspaceID pgtype.UUID `json:"workspace_id"`
+}
+
+func (q *Queries) ListPendingIssuesForScheduledAutopilotRun(ctx context.Context, arg ListPendingIssuesForScheduledAutopilotRunParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, listPendingIssuesForScheduledAutopilotRun, arg.RunID, arg.WorkspaceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var issue_id pgtype.UUID
+		if err := rows.Scan(&issue_id); err != nil {
+			return nil, err
+		}
+		items = append(items, issue_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

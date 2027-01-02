@@ -110,6 +110,7 @@
     "account_security": "Sécurité du compte",
     "stuck_work_digest": "Travail bloqué du jour",
     "runtime_queue_notice": "File d’attente de l’agent",
+    "autopilot_report": "Rapport d’automatisation",
     "scheduled_autopilot_failed": "Le pilote automatique planifié a échoué deux fois",
     "read_volume_alert": "Volume de lecture inhabituel",
     "issue_assigned": "Assigné",
