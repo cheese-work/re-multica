@@ -75,6 +75,22 @@ jobs:
           node --test scripts/check-internal-names.test.mjs
           node scripts/check-internal-names.mjs HEAD^1 HEAD
 
+      - name: Check service adapter registrations
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          base=HEAD^1
+          if [[ -n "$GROUP_BASE" ]]; then
+            git fetch --no-tags --depth=1 origin "$GROUP_BASE"
+            base="$GROUP_BASE"
+            if ! git merge-base --is-ancestor "$base" HEAD; then
+              git fetch --no-tags --unshallow origin
+            fi
+          fi
+          node --test scripts/check-service-adapters.test.mjs
+          node scripts/check-service-adapters.mjs "$base" HEAD --fetch-upstream
+
       - name: Admit the newest main push at the batch cutoff
         id: batch
         if: github.event_name == 'push'

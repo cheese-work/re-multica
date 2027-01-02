@@ -19,7 +19,9 @@ test("guards run even when nothing they own changed", () => {
     ["./cmd/migrate", "TestEveryConcurrentUpBuildHasCleanup"],
   ];
   for (const files of [[], ["README.md"], ["apps/web/app/layout.tsx"]]) {
-    const guards = selectChecks(root, files, "base").checks.filter((check) => check.name.startsWith("Guard "));
+    const { checks } = selectChecks(root, files, "base");
+    assert.ok(checks.some((check) => check.name === "Service adapter guard"));
+    const guards = checks.filter((check) => check.name.startsWith("Guard "));
     for (const [pkg, name] of namedGuards) {
       const check = guards.find(({ args }) => args.includes(pkg));
       assert.ok(check, `missing guard for ${pkg}`);
@@ -104,7 +106,7 @@ test("fork size is reported locally for a feature without receipts", async (t) =
   const missing = selectChecks(cwd, [], "origin/main", false);
   assert.ok(!missing.checks.some(c => c.name === "Fork size"));
   assert.ok(missing.skipped.some(reason => /Fork size.*upstream\/main/.test(reason)));
-  for (const script of ["prepush.mjs", "ci-scope.mjs", "run-frontend-quality.mjs"]) {
+  for (const script of ["prepush.mjs", "ci-scope.mjs", "run-frontend-quality.mjs", "check-service-adapters.mjs"]) {
     put(`scripts/${script}`, readFileSync(join(root, "scripts", script)));
   }
   mkdirSync(join(cwd, ".github"));
