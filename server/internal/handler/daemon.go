@@ -3396,7 +3396,7 @@ func (h *Handler) rejectClaimSourceLoad(ctx context.Context, task *db.AgentTaskQ
 		}
 	}
 	failure := claimSourceLoadFailure(task, err, source, sourceID)
-	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, map[string]any{
+	_, retryErr := h.delayClaimRetry(ctx, task, 15*time.Second, true, "claim source load", map[string]any{
 		"claim_source_error": fmt.Sprintf("load %s: %v", source, err)})
 	if retryErr != nil {
 		slog.Error("task claim: could not delay redelivery", "task_id", uuidToString(task.ID), "error", retryErr)
@@ -3417,7 +3417,7 @@ func claimSourceLoadFailure(task *db.AgentTaskQueue, err error, source, sourceID
 
 // Commit the release and its delay together. The cleanup query matches the
 // exact dispatch and handles parked claims whose pending slot was taken.
-func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, fields map[string]any) (bool, error) {
+func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, delay time.Duration, backoff bool, reason string, fields map[string]any) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchClaimRecoveryTimeout)
 	defer cancel()
 	tx, err := h.TxStarter.Begin(ctx)
@@ -3427,7 +3427,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	defer tx.Rollback(ctx)
 
 	requeued, err := h.Queries.WithTx(tx).RequeueTaskForProcessCleanup(ctx, db.RequeueTaskForProcessCleanupParams{
-		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt,
+		TaskID: task.ID, RuntimeID: task.RuntimeID, DispatchedAt: task.DispatchedAt, RequeueReason: reason,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -3457,7 +3457,7 @@ func (h *Handler) delayClaimRetry(ctx context.Context, task *db.AgentTaskQueue, 
 	if err := tx.Commit(ctx); err != nil {
 		return false, err
 	}
-	h.TaskService.PublishRequeuedClaim(ctx, requeued)
+	h.TaskService.PublishRequeuedClaim(ctx, requeued, reason)
 	return true, nil
 }
 
@@ -6314,7 +6314,7 @@ func (h *Handler) StartTask(w http.ResponseWriter, r *http.Request) {
 			if !startTask.StartedAt.Valid {
 				cacheHeld, checkErr := h.Queries.RuntimeCacheHeld(r.Context(), db.RuntimeCacheHeldParams{ID: startTask.RuntimeID})
 				if checkErr == nil && cacheHeld {
-					if _, err := h.TaskService.RequeueTaskForProcessCleanup(r.Context(), startTask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					if _, err := h.TaskService.RequeueUnstartedClaim(r.Context(), startTask, "prompt cache hold"); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 						writeError(w, http.StatusInternalServerError, "failed to requeue task during prompt cache hold")
 						return
 					}
@@ -6527,7 +6527,7 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 	taskID := chi.URLParam(r, "taskId")
 
 	// Verify the caller owns this task's workspace.
-	_, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
+	currentTask, workspaceID, ok := h.requireDaemonTaskAccessWithWorkspace(w, r, taskID)
 	if !ok {
 		return
 	}
@@ -6579,6 +6579,11 @@ func (h *Handler) CompleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := h.checkDraftCIBeforeCompletion(r.Context(), currentTask, req.BranchName); err != nil {
+		slog.Warn("draft CI completion guard", "task_id", taskID, "err", err)
+		writeError(w, http.StatusServiceUnavailable, "draft CI follow-up unavailable")
+		return
+	}
 	result, _ := json.Marshal(req)
 	// MUL-5305: SessionRolloutMissing is applied inside CompleteTask's terminal
 	// transaction (force session_id NULL + flag the row), so an auto-retry the
