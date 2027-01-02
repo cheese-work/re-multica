@@ -2,7 +2,7 @@
 
 - **Status:** delivered
 - **Verdict:** public
-- **PR:** #796
+- **PR:** #834
 - **Gap:** A failed main push can block every pull request borrowing its gates. A later deferred run can look green without validating either gate.
 - **Reproduce:** Replay a completed red main push and its rerun, followed by a deferred run and an exact-head green run.
 - **Scope:** The existing signed GitHub webhook and the repair issue in the existing incident project.
